@@ -106,9 +106,9 @@ export const COMPANIONS = Object.freeze([
   Object.freeze({
     name: '@aiwayds/dsh-topics-memory',
     short: 'topics-memory',
-    declaredRange: '^0.26.0',
+    declaredRange: '^0.27.1',
     defaultOn: true,
-    reason: 'added by the D2 user decision for cross-session topic memory.',
+    reason: 'added by the D2 user decision for cross-session topic memory; 0.27 line adds the web/desktop 主题记忆 panel.',
   }),
   Object.freeze({
     name: '@aiwayds/dsh-cron',

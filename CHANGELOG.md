@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.30.4] - 2026-11-29
+
+### Changed
+
+- Admit `@aiwayds/dsh-topics-memory` `0.27.x` (`^0.27.1`) in the inproc
+  companion guard range — the 0.27 line ships the web/desktop「主题记忆」
+  panel; without this the provisioner wrote 0.27 installs back to 0.26.x
+  on the next start.
+
 ## [0.30.3] - 2026-11-28
 
 ### Added
