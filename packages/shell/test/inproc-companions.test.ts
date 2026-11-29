@@ -43,7 +43,7 @@ describe('inproc companion catalog', () => {
     }
     expect(COMPANIONS.find((entry) => entry.short === 'topics-memory')).toMatchObject({
       name: '@aiwayds/dsh-topics-memory',
-      declaredRange: '^0.26.0',
+      declaredRange: '^0.27.1',
     })
     expect(COMPANIONS.find((entry) => entry.short === 'cron')).toMatchObject({
       name: '@aiwayds/dsh-cron',
