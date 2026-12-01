@@ -149,7 +149,7 @@ describe('provision-inproc-profile.mjs companion step (spawned, offline)', () =>
     const fx = fixture()
     const run = provision(fx)
     expect(run.exitCode).toBe(0)
-    expect(text(run.stdout)).toContain('[5/8] companions — installed 11 of 11')
+    expect(text(run.stdout)).toContain('[5/8] companions — installed 12 of 12')
     expect(stubCalls(fx)).toEqual([`plugin --profile ${DEFAULT_PROFILE} add ${DEFAULT_SPECS.join(' ')}`])
     const manifest = JSON.parse(readFileSync(join(fx.home, 'profiles', DEFAULT_PROFILE, 'package.json'), 'utf8'))
     for (const entry of DEFAULT_COMPANIONS) {
@@ -166,7 +166,7 @@ describe('provision-inproc-profile.mjs companion step (spawned, offline)', () =>
     const manifestBefore = readFileSync(join(fx.home, 'profiles', DEFAULT_PROFILE, 'package.json'), 'utf8')
     const second = provision(fx)
     expect(second.exitCode).toBe(0)
-    expect(text(second.stdout)).toContain('already satisfied (11/11)')
+    expect(text(second.stdout)).toContain('already satisfied (12/12)')
     expect(stubCalls(fx)).toHaveLength(callsAfterFirst)
     expect(readFileSync(join(fx.home, 'profiles', DEFAULT_PROFILE, 'package.json'), 'utf8')).toBe(manifestBefore)
   })
@@ -226,7 +226,7 @@ describe('provision-inproc-profile.mjs companion step (spawned, offline)', () =>
     const run = provision(fx, { DSH_STUB_ADD_FAIL: '1' })
     expect(run.exitCode).toBe(0)
     expect(text(run.stderr)).toContain('companions are optional')
-    expect(text(run.stdout)).toContain('installed 0 of 11')
+    expect(text(run.stdout)).toContain('installed 0 of 12')
   })
 
   test('no global dsh on PATH degrades to WARN-skip and still yields a usable profile', () => {
@@ -320,7 +320,7 @@ describe('provision-inproc-profile.mjs companion step (spawned, offline)', () =>
     const summaryLines = text(run.stderr).split('\n').filter((line) =>
       line.includes('companion(s) skipped (version query failed or outside declared range)'))
     expect(summaryLines).toHaveLength(1)
-    expect(summaryLines[0]).toContain('11 companion(s)')
+    expect(summaryLines[0]).toContain('12 companion(s)')
     expect(summaryLines[0]).toContain(DEFAULT_COMPANION_IDS.join(', '))
     expect(stubCalls(fx)).toEqual([])
   })
@@ -329,7 +329,7 @@ describe('provision-inproc-profile.mjs companion step (spawned, offline)', () =>
     const fx = fixture()
     const run = provision(fx, { DSH_STUB_NPM_FAIL: '1' })
     expect(run.exitCode).toBe(0)
-    expect(text(run.stdout)).toContain('[5/8] companions — installed 11 of 11')
+    expect(text(run.stdout)).toContain('[5/8] companions — installed 12 of 12')
     const summaryLines = text(run.stderr).split('\n').filter((line) =>
       line.includes('companion(s) skipped (version query failed or outside declared range)'))
     expect(summaryLines).toHaveLength(1)
