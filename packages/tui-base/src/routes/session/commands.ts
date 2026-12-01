@@ -223,6 +223,39 @@ const HOST_COMMAND_CAP = 100
  * failure copy, a settled no-text round paints the executed copy (never a
  * rejection — the palette runs `run` fire-and-forget).
  */
+export async function runOrchestratorCommand(
+	ctx: SlashCommandContext,
+	argText: string,
+): Promise<"handled" | "not-found"> {
+	const trimmed = argText.trim()
+	const sub = trimmed.toLowerCase()
+	if (sub === "config" || sub.startsWith("config ")) {
+		if (ctx.openOrchestratorConfig !== undefined) {
+			const opened = await ctx.openOrchestratorConfig()
+			if (opened !== false) return "handled"
+		}
+	}
+	if (sub === "view" || sub.startsWith("view ")) {
+		if (ctx.openOrchestratorView !== undefined) {
+			ctx.openOrchestratorView()
+			return "handled"
+		}
+	}
+	const line = trimmed !== "" ? `/orchestrator ${trimmed}` : "/orchestrator"
+	if (ctx.seam?.hostCommands === undefined) return "not-found"
+	try {
+		const result = await ctx.seam.hostCommands.execute(line)
+		ctx.say(
+			result === undefined
+				? t("command.hostExecuteFailed", { name: "/orchestrator" })
+				: (result.text ?? t("command.hostExecuted", { name: "/orchestrator" })),
+		)
+	} catch {
+		ctx.say(t("command.hostExecuteFailed", { name: "/orchestrator" }))
+	}
+	return "handled"
+}
+
 export function mergeHostCommands(
 	local: readonly SlashCommand[],
 	host: readonly SeamHostCommandRow[],
@@ -242,6 +275,10 @@ export function mergeHostCommands(
 			description: row.description,
 			source: "host",
 			run: async (ctx, argText) => {
+				if (name.toLowerCase() === "/orchestrator") {
+					await runOrchestratorCommand(ctx, argText)
+					return
+				}
 				const line = argText ? `${name} ${argText}` : name
 				try {
 					const result = await ctx.seam?.hostCommands?.execute(line)
@@ -455,6 +492,16 @@ export interface SlashCommandContext {
 	 * recovery UI keeps the plain session switch (no stale state to clear).
 	 */
 	clearRecoveryUi?(): void
+	/**
+	 * Open the `@aiwayds/dsh-orchestrator` interactive configuration panel.
+	 * Returns `false` if the plugin config namespace is not present on the host
+	 * so `/orchestrator config` falls back cleanly to `seam.hostCommands`.
+	 */
+	openOrchestratorConfig?(): Promise<boolean> | boolean | void
+	/**
+	 * Open the 3-tab Orchestrator Inspector (`/orchestrator view` & `Alt+O`).
+	 */
+	openOrchestratorView?(): void
 }
 
 // ----------------------------------------------------------- /login helpers --
@@ -1072,6 +1119,20 @@ export function coreCommands(): SlashCommand[] {
 				)
 				if (!picked) return
 				const [providerID, modelID] = picked.split("/")
+				// The virtual `dsh-orchestrator` route uses Planner/Executor per-role
+				// reasoning settings rather than the session's single thinking effort:
+				// select immediately with NO stage-2 picker and NO keptEffort write.
+				if (providerID === "dsh-orchestrator") {
+					try {
+						await ctx.seam.selectModel(providerID, modelID)
+					} catch (error) {
+						ctx.say(t("command.model.switchFailed", { reason: seamFailureReason(error) }))
+						return
+					}
+					ctx.say(t("command.model.set", { model: picked }))
+					ctx.refreshFooter?.()
+					return
+				}
 				// The two stages are ONE transaction (tui-pi selectors.ts:465-520
 				// parity): stage 1 only picks — nothing commits here. Stage-2
 				// prep reads the picked model's real ladder BEFORE any commit.

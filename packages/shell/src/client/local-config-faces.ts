@@ -55,7 +55,7 @@ import type {
  *  T7 (D1 §对「3 字段缺陷」的修正): the write surface grew to the approval
  *  policy (300s window) and llm-pi-ai.providers (host settings mutation). */
 const SETTINGS_NAMESPACES = [
-	"subagent", "permission", "session-log-deepseek", "dsh-approval-policy", "llm-pi-ai",
+	"subagent", "permission", "session-log-deepseek", "dsh-approval-policy", "llm-pi-ai", "dsh-orchestrator",
 ] as const
 type SettingsNs = (typeof SETTINGS_NAMESPACES)[number]
 
@@ -68,6 +68,16 @@ export const NS_VALUE_FIELDS: Readonly<Record<SettingsNs, readonly string[]>> = 
 	"session-log-deepseek": ["enabled"],
 	"dsh-approval-policy": ["windowSeconds", "origins", "defaultOutcome", "sessions"],
 	"llm-pi-ai": ["providers"],
+	"dsh-orchestrator": [
+		"enabled",
+		"workspaceScoped",
+		"planner",
+		"executor",
+		"executorStepCap",
+		"toolFailThreshold",
+		"maxReviewRounds",
+		"workspaces",
+	],
 }
 /** Host-source defaults (one-hand verified rc.5): subagent/src/index.ts:196
  *  maxDepth default 1; dsh-session-log-deepseek/src/index.ts:60 enabled default
@@ -80,6 +90,7 @@ const NS_DEFAULTS: Readonly<Record<SettingsNs, Readonly<Record<string, unknown>>
 	"session-log-deepseek": { enabled: true },
 	"dsh-approval-policy": {},
 	"llm-pi-ai": { providers: {} },
+	"dsh-orchestrator": {},
 }
 
 /** config.json keys the local preference editor may read/write (oldfox §六.3:
@@ -268,7 +279,11 @@ export class LocalSettingsStore {
 	describe(): SeamSettingsDocument {
 		let lines: readonly string[] = []
 		try { lines = readFileSync(this.#patchPath, "utf8").split("\n") } catch { /* absent patch: defaults only */ }
-		const namespaces: SeamSettingsRow[] = SETTINGS_NAMESPACES.map((ns) => {
+		const namespaces: SeamSettingsRow[] = []
+		for (const ns of SETTINGS_NAMESPACES) {
+			// Optional plugin namespaces (e.g. dsh-orchestrator) only appear when
+			// declared in the profile patch so stock profiles stay untouched.
+			if (ns === "dsh-orchestrator" && nsEntrySpan(lines, ns) === undefined) continue
 			const patchValue = readNsValue(lines, ns)
 			// CONSTRUCT the value from the allow-list only — no spread of a host object.
 			const value: Record<string, unknown> = {}
@@ -286,8 +301,8 @@ export class LocalSettingsStore {
 					schema.defaultPreset = { type: "string", enum: Object.keys(presets as object) }
 				}
 			}
-			return { ns, revision: 1, value, base: { ...value }, schema, secrets: [] }
-		})
+			namespaces.push({ ns, revision: 1, value, base: { ...value }, schema, secrets: [] })
+		}
 		// Describe-only namespaces (the panel's "other" zone): the real patch
 		// entries, but projected to ns+revision ONLY — ZERO value fields cross
 		// the seam for non-whitelisted namespaces (oldfox S4 §六.2). The panel

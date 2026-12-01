@@ -272,6 +272,53 @@ describe("W3-2 discoverModels consumption", () => {
 		expect(lines.some((l) => /unavailable|不可用/.test(l))).toBe(true)
 		expect(lines.some((l) => /discovering|发现/.test(l))).toBe(false)
 	})
+
+	test("/model skips stage-2 effort picker and keptEffort when selecting dsh-orchestrator/orchestrator", async () => {
+		const calls: string[] = []
+		const pickTitles: string[] = []
+		const seam = {
+			lastSelectionError: () => undefined,
+			modelCatalog: async () => [
+				{ providerID: "deepseek", modelID: "deepseek-chat" },
+				{ providerID: "dsh-orchestrator", modelID: "orchestrator" },
+			],
+			currentModelSelection: async () => ({ providerID: "dsh-orchestrator", modelID: "orchestrator" }),
+			selectModel: async (p: string, m: string) => {
+				calls.push(`selectModel:${p}/${m}`)
+			},
+			thinking: {
+				effortsFor: async () => {
+					calls.push("effortsFor")
+					return [{ id: "high", name: "high" }]
+				},
+				currentEffort: async () => {
+					calls.push("currentEffort")
+					return "high"
+				},
+				selectEffort: async (effort: string | undefined) => {
+					calls.push(`selectEffort:${String(effort)}`)
+				},
+			},
+		} as unknown as SessionSeam
+		const lines: string[] = []
+		const ctx: SlashCommandContext = {
+			seam,
+			say: (s) => lines.push(s),
+			clear: () => {},
+			reload: () => {},
+			quit: () => {},
+			refreshFooter: () => calls.push("refreshFooter"),
+			pickOne: async (title) => {
+				pickTitles.push(title)
+				return "dsh-orchestrator/orchestrator"
+			},
+		}
+		const cmd = coreCommands().find((c) => c.name === "/model")!
+		await cmd.run(ctx, "")
+		expect(pickTitles).toEqual(["Select model"])
+		expect(calls).toEqual(["selectModel:dsh-orchestrator/orchestrator", "refreshFooter"])
+		expect(lines.some((l) => l.includes("dsh-orchestrator/orchestrator"))).toBe(true)
+	})
 })
 
 beforeAll(() => {

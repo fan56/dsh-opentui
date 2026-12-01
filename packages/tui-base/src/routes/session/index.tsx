@@ -80,6 +80,8 @@ import { searchOverlayOpen } from "./search-overlay"
 import { sessionsSearchOpen } from "./sessions-search"
 import { historyPanelOpen } from "./history-panel"
 import { subagentsViewerOpen } from "./subagents-viewer"
+import { orchestratorConfigPanelOpen } from "./orchestrator-config"
+import { orchestratorInspectorOpen } from "./orchestrator-inspector"
 import { DialogGoUpsell } from "../../component/dialog-go-upsell"
 import { UsageLimitNotice, useLimitNotice, useUsageAlerts } from "../../component/usage"
 import { useStorage } from "../../context/storage"
@@ -287,7 +289,9 @@ export function Session(props: {
       // omitted yield here let this priority-10 layer eat the browser's Esc
       // on a narrow screen — the sidebar closed while the panel stayed up.
       !historyPanelOpen() &&
-      !subagentsViewerOpen(),
+      !subagentsViewerOpen() &&
+      !orchestratorConfigPanelOpen() &&
+      !orchestratorInspectorOpen(),
     commands: [{ bind: "escape,ctrl+c", title: "Close sidebar", group: "Session", run: props.onToggleSidebar }],
   }))
   const contentWidth = createMemo(() => (props.width ?? dimensions().width - props.verticalTabsWidth) - 4)

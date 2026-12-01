@@ -64,38 +64,28 @@ export interface RemoteSessionOpsOptions {
 // Pure mappers (unit-tested standalone)
 // ---------------------------------------------------------------------------
 
-/**
- * Transcript rows from journal records (host-session.storedTranscript
- * parity, plus the ask_user_question Q&A rows: a durable `tool/call`
- * carrying the tool's questions pairs with its `tool/result` carrying
- * the answer batch into one "ask" row — resume/fork replays the Q&A
- * block the live turn painted. An ask call with no settled result
- * (mid-turn replay, errored read) renders nothing — no fabricated
- * answers).
- */
-export function journalToTranscriptRows(
+/** Transcript row paired with its originating host journal `seq`. */
+export type StoredTranscriptRowWithSeq = StoredTranscriptRow & { seq?: number }
+
+function projectJournalTranscript(
 	entries: readonly RemoteJournalEntry[],
-	skip = 0,
-): StoredTranscriptRow[] {
-	const items: StoredTranscriptRow[] = []
+	skip: number,
+	includeSeq: boolean,
+): StoredTranscriptRowWithSeq[] {
+	const items: StoredTranscriptRowWithSeq[] = []
 	const askCalls = new Map<string, { ids: string[]; questions: ParsedAskQuestion[] }>()
-	// Batch V1: regular (non-ask) tool calls pair call→result into settled
-	// tool rows — resume/fork replays the tool block with its args brief and
-	// result instead of dropping it. Result pairing mirrors the live path
-	// (remote-follow #toolResultEvent): ok is the isError mirror, brief is
-	// the finalized output TEXT (message.content / output), capped at 300 —
-	// never the raw JSON envelope. Calls without a settled result (mid-turn
-	// resume) emit nothing — no fabricated rows.
 	const toolCalls = new Map<string, { name: string; args: string }>()
+	const maybeSeq = (seq: number): { seq: number } | Record<string, never> =>
+		includeSeq ? { seq } : {}
 	for (const entry of skip > 0 ? entries.slice(skip) : entries) {
 		if (entry.type === "user/message") {
 			const kind = sourceKind(entry.data)
 			if (kind !== undefined && kind !== "user") continue
 			const text = blocksText(entry.data.content)
-			if (text) items.push({ kind: "user", text })
+			if (text) items.push({ kind: "user", text, ...maybeSeq(entry.seq) })
 		} else if (entry.type === "assistant/message") {
 			const text = assistantText(entry.data)
-			if (text) items.push({ kind: "assistant", text })
+			if (text) items.push({ kind: "assistant", text, ...maybeSeq(entry.seq) })
 		} else if (entry.type === "tool/call") {
 			const name = String(entry.data.name ?? "")
 			const callId = entry.data.callId === undefined ? "" : String(entry.data.callId)
@@ -127,16 +117,11 @@ export function journalToTranscriptRows(
 						declined: ans.selected.length === 0 && (ans.custom === undefined || ans.custom === "declined"),
 					}
 				})
-				items.push({ kind: "ask", entries: merged })
+				items.push({ kind: "ask", entries: merged, ...maybeSeq(entry.seq) })
 			} else {
-				// Batch V1: a settled regular tool result replays its tool row.
-				// Unknown callId (orphan result) still renders, nameless-args.
 				const known = callId ? toolCalls.get(callId) : undefined
 				if (callId) toolCalls.delete(callId)
 				const ok = entry.data.isError !== true && message.isError !== true
-				// LIVE PARITY: the child log / Ctrl+G panel shows the tool's real
-				// output text (as the live agent.transcript row already does), never
-				// the raw JSON envelope.
 				const brief = toolResultText(entry.data).slice(0, 300)
 				items.push({
 					kind: "tool",
@@ -144,11 +129,35 @@ export function journalToTranscriptRows(
 					args: known?.args ?? "",
 					ok,
 					brief,
+					...maybeSeq(entry.seq),
 				})
 			}
 		}
 	}
 	return items
+}
+
+/**
+ * Transcript rows from journal records (host-session.storedTranscript
+ * parity, plus the ask_user_question Q&A rows).
+ */
+export function journalToTranscriptRows(
+	entries: readonly RemoteJournalEntry[],
+	skip = 0,
+): StoredTranscriptRow[] {
+	return projectJournalTranscript(entries, skip, false)
+}
+
+/**
+ * Same projection as `journalToTranscriptRows`, carrying originating `seq`
+ * numbers so orchestrator transcript hydration can interleave durable phase
+ * and final cards at their exact journal positions.
+ */
+export function journalToTranscriptRowsWithSeq(
+	entries: readonly RemoteJournalEntry[],
+	skip = 0,
+): StoredTranscriptRowWithSeq[] {
+	return projectJournalTranscript(entries, skip, true)
 }
 
 /**

@@ -91,6 +91,19 @@ export function rowSearchText(row: SeamRow): string {
 		// the tree track/glyphs/status are paint, not searchable text.
 		case "subagents":
 			return row.children.map((child) => `${child.label}${child.model ? `(${child.model})` : ""}`).join(" ")
+		case "orchestrator-phase":
+			return [
+				row.entry.role,
+				row.entry.model?.model ?? "",
+				row.entry.latestTool?.name ?? "",
+				row.entry.latestTool?.content ?? "",
+				...row.entry.replies.map((r) => r.text),
+				...row.entry.todos.map((todo) => todo.text),
+			]
+				.filter(Boolean)
+				.join(" ")
+		case "orchestrator-final":
+			return [row.entry.summary, row.entry.plan ?? "", row.entry.notes ?? ""].filter(Boolean).join(" ")
 	}
 }
 

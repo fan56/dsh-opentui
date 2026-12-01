@@ -1702,7 +1702,14 @@ export function WidgetsDock(props: {
 	 * turn end (NOT per visible line, so a 0↔1 line flip never flickers the
 	 * frame, H2). Omitted → derived from the rows (dockTurnActive). */
 	turnActive?: () => boolean
+	/** Suppress native TodosPanel while `@aiwayds/dsh-orchestrator` drives its
+	 * own active progress dock above the composer. */
+	orchestratorActive?: () => boolean
 }): JSX.Element {
+	const rows = (): readonly SeamRow[] =>
+		props.orchestratorActive?.() === true
+			? props.rows.filter((row) => !(row.kind === "tool" && (row.name === "todo_write" || row.name === "todowrite")))
+			: props.rows
 	const dimensions = useTerminalSize()
 	const theme = useThemeOptional()
 	const fgFor = (tone: DockLine["tone"]): string | RGBA =>
@@ -1725,7 +1732,7 @@ export function WidgetsDock(props: {
 		() => {
 			if (!motionAnimationRunning()) return undefined
 			if (untrack(dockHeightAnimating)) return motionFrameRate()
-			return dockNeedsClock(props.rows) ? motionFrameRate() : undefined
+			return dockNeedsClock(rows()) ? motionFrameRate() : undefined
 		},
 		() => {
 			// Advance the shared pass clock BEFORE bumping `dockSpin`: the tick's
@@ -1736,7 +1743,7 @@ export function WidgetsDock(props: {
 		},
 	)
 	const width = () => Math.max(16, dimensions().width - 4)
-	const turnActive = () => props.turnActive?.() ?? dockTurnActive(props.rows)
+	const turnActive = () => props.turnActive?.() ?? dockTurnActive(rows())
 	// Mitigation 1: the frame's Show reads the DEFERRED latch, not the raw
 	// turn liveness — mount/unmount land one render tick after the flip
 	// (see createFrameLatch above). The latch timer dies with the dock.
@@ -1752,9 +1759,9 @@ export function WidgetsDock(props: {
 	createEffect(() =>
 		activityFrameLatch.push(
 			turnActive() ||
-				mergedLowerHasContent(props.rows) ||
-				mergedThinkRows(props.rows, Date.now(), motionDecorationsEnabled()).length > 0 ||
-				mergedToolRows(props.rows, Date.now(), motionDecorationsEnabled()).length > 0,
+				mergedLowerHasContent(rows()) ||
+				mergedThinkRows(rows(), Date.now(), motionDecorationsEnabled()).length > 0 ||
+				mergedToolRows(rows(), Date.now(), motionDecorationsEnabled()).length > 0,
 		),
 	)
 	onCleanup(activityFrameLatch.dispose)
@@ -1783,11 +1790,12 @@ export function WidgetsDock(props: {
 	// keeps the merged lines on the shared animation clock (dockBlocks law).
 	const mergedSource = (now: number): MergedDockData => {
 		void dockSpin()
+		const currentRows = rows()
 		return {
-			think: mergedThinkRows(props.rows, now, motionDecorationsEnabled()),
-			tools: mergedToolRows(props.rows, now, motionDecorationsEnabled()),
-			todos: latestTodos(props.rows),
-			agents: mergedRunningAgents(props.rows),
+			think: mergedThinkRows(currentRows, now, motionDecorationsEnabled()),
+			tools: mergedToolRows(currentRows, now, motionDecorationsEnabled()),
+			todos: latestTodos(currentRows),
+			agents: mergedRunningAgents(currentRows),
 			// 指令4: no explicit todo anchor — `todoBriefLine` uses the unified
 			// text-signature first-seen map (task set establishment time).
 		}
@@ -1830,7 +1838,7 @@ export function WidgetsDock(props: {
 	// share the one height tween and the one width law (fitLine/takeWidth).
 	const tabContentLines = (): MergedDockLine[] => {
 		void dockSpin()
-		return activityDockTab() === "main" ? frameLines() : todoTabLines(props.rows, width(), mergedDockCursor())
+		return activityDockTab() === "main" ? frameLines() : todoTabLines(rows(), width(), mergedDockCursor())
 	}
 	// motion-full regression (2026-11-23): the height-tween FEED must use the
 	// RAW target line count, never `tabContentLines().length`. For the main tab
@@ -1843,7 +1851,7 @@ export function WidgetsDock(props: {
 	// untouched target — same data, no tween clip — so the tween advances to the
 	// exact terminal count. FlatDock already feeds from its raw `allLines()`.
 	const tabTargetLineCount = (): number =>
-		activityDockTab() === "main" ? mergedFrame().lines.length : todoTabLines(props.rows, width(), mergedDockCursor()).length
+		activityDockTab() === "main" ? mergedFrame().lines.length : todoTabLines(rows(), width(), mergedDockCursor()).length
 	createEffect(() => {
 		if (!activityFrameLatch.shown()) return
 		setDockHeightTarget(tabTargetLineCount())
@@ -1888,7 +1896,7 @@ export function WidgetsDock(props: {
 		const base = mergedTitle({
 			tool: lines.some((line) => line.kind === "tool"),
 			think: lines.some((line) => line.kind === "think"),
-			subagent: mergedRunningAgents(props.rows).length > 0,
+			subagent: mergedRunningAgents(rows()).length > 0,
 		})
 		const suffix = mergedPositionSuffix(info)
 		const title = takeWidth(base, titleSlotWidth())
@@ -2022,19 +2030,19 @@ export function WidgetsDock(props: {
 			innerWidth: dimensions().width - 3,
 		})
 	}
-	const compactLower = () => mergedCompactLowerLines(props.rows)
+	const compactLower = () => mergedCompactLowerLines(rows())
 	// R8: the brief row heads the main tab's lower zone (above the todo tree),
 	// replacing the framed scene-A pinned brief on compact terminals. Only
 	// present while a subagent runs; `compactHeight()` counts it via
 	// `compactContent().length`, so the added row is always budgeted.
-	const compactBrief = () => mergedCompactBriefLines(props.rows, Date.now(), width())
+	const compactBrief = () => mergedCompactBriefLines(rows(), Date.now(), width())
 	// main keeps the 2 rule lines + the brief + the lower zone; todo shows the
 	// pure todo tree via the SAME builder the framed todo tab uses. When the tree
 	// is empty both return no content rows — the empty state is the tab bar alone.
 	const compactContent = () =>
 		activityDockTab() === "main"
 			? [...compactBrief(), ...compactLower()]
-			: todoTabLines(props.rows, width(), mergedDockCursor())
+			: todoTabLines(rows(), width(), mergedDockCursor())
 	const compactRuleCount = () => (activityDockTab() === "main" ? 2 : 0)
 	// +1 for the new tab-bar row.
 	const compactHeight = () => 1 + compactRuleCount() + compactContent().length
@@ -2083,7 +2091,7 @@ export function WidgetsDock(props: {
 				when={activityFrameLatch.shown()}
 				fallback={
 					<FlatDock
-						rows={props.rows}
+						rows={rows()}
 						width={width()}
 						fgFor={fgFor}
 						accentFg={accentFg}
@@ -2113,7 +2121,7 @@ export function WidgetsDock(props: {
 								 * zone); only an over-budget tree degrades to one
 								 * summary line. The todo tab drops the rule lines and
 								 * paints only the tree. */}
-							<For each={activityDockTab() === "main" ? activityRuleLines(props.rows) : []}>{lineView}</For>
+							<For each={activityDockTab() === "main" ? activityRuleLines(rows()) : []}>{lineView}</For>
 							<For each={compactContent()}>{mergedLineView}</For>
 							{/* The powerline tab strip is the LAST row, right-aligned. */}
 							<DockTabStripView strip={compactStrip()} />

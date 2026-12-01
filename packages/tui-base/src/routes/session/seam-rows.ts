@@ -67,6 +67,16 @@ import type {
 import { dockRemovalMs } from "./dock-visibility"
 import { motionDecorationsEnabled } from "../../skin/motion"
 import { sessionLockedErrorText } from "../../util/error"
+import {
+	OrchestratorStateFold,
+	cloneFinalCardEntry,
+	clonePhaseCardEntry,
+	type FinalCardEntry,
+	type OrchestratorCardEntry,
+	type OrchestratorSessionEvent,
+	type OrchestratorState,
+	type PhaseCardEntry,
+} from "./orchestrator-state"
 
 /** One projected transcript row (the rebuilt `SessionRow` slice). */
 export type SeamRow =
@@ -174,6 +184,18 @@ export type SeamRow =
 			kind: "ask"
 			entries: SeamAskEntry[]
 	  }
+	| {
+			/** Durable or live `@aiwayds/dsh-orchestrator` Planner / Executor phase card. */
+			key: string
+			kind: "orchestrator-phase"
+			entry: PhaseCardEntry
+	  }
+	| {
+			/** Durable or live `@aiwayds/dsh-orchestrator` final summary card. */
+			key: string
+			kind: "orchestrator-final"
+			entry: FinalCardEntry
+	  }
 
 export function toStoredRow(stored: SeamTranscriptRow, index: number): SeamRow {
 	// ask-outcome hydrate notice: the STORED kind stays `"notice"` (it is never
@@ -245,6 +267,29 @@ export function createSeamRows(
 ) {
 	const [rows, setRows] = createStore<SeamRow[]>([])
 	const [hydrated, setHydrated] = createSignal(false)
+	const orchestratorFold = new OrchestratorStateFold()
+	const [orchestratorState, setOrchestratorState] = createSignal<OrchestratorState>(orchestratorFold.getState())
+	let orchestratorSessionId = ""
+
+	function publishOrchestratorState() {
+		const s = orchestratorFold.getState()
+		setOrchestratorState({
+			...s,
+			cards: [...s.cards],
+			timeline: [...s.timeline],
+			sessionTodos: [...s.sessionTodos],
+		})
+	}
+
+	function toOrchestratorRow(card: OrchestratorCardEntry): SeamRow {
+		return card.kind === "phase"
+			? { key: card.key, kind: "orchestrator-phase", entry: clonePhaseCardEntry(card) }
+			: { key: card.key, kind: "orchestrator-final", entry: cloneFinalCardEntry(card) }
+	}
+
+	function upsertOrchestratorCard(card: OrchestratorCardEntry) {
+		upsert(toOrchestratorRow(card))
+	}
 	/** Batch V2a: the anti-flicker linger for collapsed think summaries (the
 	 * old-stack dock law: turn end schedules the clear so a quick next think
 	 * replaces in place instead of blinking). 0 = immediate drop (the
@@ -280,35 +325,46 @@ export function createSeamRows(
 	 * the timers plus the empty/hydrated row set is the whole cleanup. */
 	function hydrate(stored: SeamTranscriptRow[]) {
 		clearDockFadeTimers()
-		setRows(reconcile(stored.map(toStoredRow), { key: "key" }))
+		const currentId = sessionID()
+		if (orchestratorSessionId !== "" && currentId !== orchestratorSessionId) {
+			orchestratorFold.reset()
+			orchestratorSessionId = ""
+			publishOrchestratorState()
+		}
+		const orchCards = orchestratorFold.getState().cards
+		if (orchCards.length === 0) {
+			setRows(reconcile(stored.map(toStoredRow), { key: "key" }))
+			setHydrated(true)
+			return
+		}
+		const combined: Array<{ seq: number; order: number; row: SeamRow }> = []
+		for (let i = 0; i < stored.length; i++) {
+			const item = stored[i]!
+			combined.push({
+				seq: typeof item.seq === "number" ? item.seq : Number.MAX_SAFE_INTEGER,
+				order: i,
+				row: toStoredRow(item, i),
+			})
+		}
+		for (let j = 0; j < orchCards.length; j++) {
+			const card = orchCards[j]!
+			combined.push({
+				seq: card.kind === "phase" ? card.openSeq : card.seq,
+				order: stored.length + j,
+				row: toOrchestratorRow(card),
+			})
+		}
+		combined.sort((a, b) => a.seq - b.seq || a.order - b.order)
+		setRows(reconcile(combined.map((item) => item.row), { key: "key" }))
 		setHydrated(true)
 	}
 
-	/** Re-hydrate from the seam. Returns the settle promise so callers can
-	 * sequence post-hydrate rows after it (a command feedback row appended
-	 * before hydrate would be wiped by the keyed reconcile).
-	 *
-	 * `sessionIdOverride` (2026-11-10 transcript-loss fix): a staged /resume
-	 * has NO live session id yet — `resumeSession(id)` only records the id and
-	 * `session/create` binds it at the NEXT turn, so `currentSessionId()` is
-	 * still undefined when the command reloads. Reading "" made the fetch
-	 * fail, and the old error-to-[] path then hydrated an EMPTY row set —
-	 * the "/resume wipes the transcript" defect. The caller passes the picked
-	 * id instead.
-	 *
-	 * A FAILED read never clears: hydrate runs only in the success branch and
-	 * the seam's read errors propagate here (remote-session-ops no longer
-	 * turns them into []), so a transient host/RPC failure keeps the rows the
-	 * view already shows. */
 	function load(sessionIdOverride?: string): Promise<void> {
 		const id = sessionIdOverride ?? sessionID()
-		// No session at all (fresh boot, /new, autoResume off or --new): there
-		// is no journal to read, so settle the EMPTY transcript. Reading ""
-		// used to error out; the transcript-loss fix correctly stopped a
-		// failed read from clearing, which left `hydrated` false and pinned
-		// the "Loading session history…" placeholder forever whenever the
-		// store already held other sessions.
 		if (id === "") {
+			orchestratorFold.reset()
+			orchestratorSessionId = ""
+			publishOrchestratorState()
 			hydrate([])
 			return Promise.resolve()
 		}
@@ -527,6 +583,55 @@ export function createSeamRows(
 	function apply(event: SeamSessionEvent) {
 		const details = (event.details ?? {}) as Record<string, unknown>
 		if (typeof details.sessionID === "string" && details.sessionID !== sessionID()) return
+		if (event.type === "orchestrator.replay") {
+			const reset = details.reset !== false
+			const replayRows = Array.isArray(details.rows) ? (details.rows as OrchestratorSessionEvent[]) : []
+			orchestratorSessionId = typeof details.sessionID === "string" ? details.sessionID : sessionID()
+			const changed = orchestratorFold.replayRows(replayRows, reset)
+			if (changed || reset) publishOrchestratorState()
+			if (!reset) {
+				for (const card of orchestratorFold.getState().cards) {
+					upsertOrchestratorCard(card)
+				}
+			}
+			return
+		}
+		if (event.type === "orchestrator.event") {
+			orchestratorSessionId = typeof details.sessionID === "string" ? details.sessionID : sessionID()
+			const foldEvent: OrchestratorSessionEvent = {
+				seq: typeof details.seq === "number" ? details.seq : 0,
+				time: typeof details.time === "number" ? details.time : Date.now(),
+				type: typeof details.eventType === "string" ? details.eventType : "",
+				...(typeof details.surfaceOp === "string" ? { surfaceOp: details.surfaceOp } : {}),
+				data: (details.data ?? {}) as Record<string, unknown>,
+			}
+			const result = orchestratorFold.applyEvent(foldEvent)
+			if (!result.changed) return
+			if (result.openedCard !== undefined && turnOpen && pendingTurns.length > 0) {
+				const activeTurn = pendingTurns[pendingTurns.length - 1]
+				if (activeTurn !== undefined) {
+					dropRows(new Set([activeTurn.assistantKey, activeTurn.reasoningKey]))
+				}
+			}
+			for (const card of result.updatedCards) upsertOrchestratorCard(card)
+			if (result.openedCard !== undefined) upsertOrchestratorCard(result.openedCard)
+			if (result.openedFinalCard !== undefined) upsertOrchestratorCard(result.openedFinalCard)
+			publishOrchestratorState()
+			return
+		}
+		if (event.type === "model.selection") {
+			if (
+				orchestratorFold.applyEvent({
+					seq: 0,
+					time: Date.now(),
+					type: "model/selection",
+					data: details,
+				}).changed
+			) {
+				publishOrchestratorState()
+			}
+			return
+		}
 		// Batch D5: a host relay notice (subagent settled, agent message…) —
 		// a markdown NOTICE row (assistant-kind so the transcript renders it
 		// through <markdown>; `notice:` key so it never takes part in the
@@ -584,6 +689,7 @@ export function createSeamRows(
 			const partType = typeof part.type === "string" ? part.type : "text"
 			const partID = typeof part.id === "string" ? part.id : `${partType}:${messageID}`
 			if (partType === "tool") {
+				if (orchestratorFold.isMutedStreamActive()) return
 				upsert({
 					key: `tool:${messageID}:${partID}`,
 					kind: "tool",
@@ -614,6 +720,7 @@ export function createSeamRows(
 				})
 				return
 			}
+			if (orchestratorFold.isMutedStreamActive()) return
 			// Empty deltas are dropped like the vendored `event.data.delta.trim()` guard.
 			const kind = partType === "text" ? "assistant" : "reasoning"
 			// SETTLE SUPERSEDE: a wire-journal assistant body arriving while no
@@ -732,6 +839,7 @@ export function createSeamRows(
 		}
 		return seam.turn(prompt, {
 			onThinkingDelta: (delta) => {
+				if (orchestratorFold.isMutedStreamActive()) return
 				reasoningText += delta
 				if (!reasoningText.trim()) return
 				// First delta of this turn: open the panel AND clear any previous
@@ -760,6 +868,14 @@ export function createSeamRows(
 				})
 			},
 			onContentDelta: (delta) => {
+				if (orchestratorFold.isMutedStreamActive()) {
+					const updatedCard = orchestratorFold.applyStreamDelta({ type: "text-delta", text: delta })
+					if (updatedCard !== null) {
+						upsertOrchestratorCard(updatedCard)
+						publishOrchestratorState()
+					}
+					return
+				}
 				// The answer is streaming: the thought is done — collapse to the
 				// one-line summary (text first char即收).
 				collapseThinking()
@@ -767,10 +883,8 @@ export function createSeamRows(
 				upsert({ key: assistantKey, kind: "assistant", text: assistantText, final: false })
 			},
 			onToolStart: (start) => {
-				// A tool call ends the think segment — collapse to the summary
-				// the same way a text delta does (the next think delta reopens a
-				// fresh panel below the tool row).
 				collapseThinking()
+				if (orchestratorFold.isMutedStreamActive()) return
 				// Clear old, show new: the previous settled tool lines' linger
 				// ends here (they were still inside their 2s window).
 				clearSettledToolRows()
@@ -791,6 +905,10 @@ export function createSeamRows(
 			// Gap 2: the elapsed freezes at settle (startedAt may be absent on a
 			// result racing a row the store has not seen — elapsed stays off).
 			onToolRun: (run) => {
+				if (orchestratorFold.isMutedStreamActive()) {
+					options?.onToolRun?.(run)
+					return
+				}
 				const existing = rows.find((row) => row.key === `tool:live:${run.callId ?? run.name}`)
 				const startedAt = existing?.kind === "tool" ? existing.startedAt : undefined
 				// Preserve the call's args JSON when the settle carries no pretty
@@ -914,7 +1032,7 @@ export function createSeamRows(
 			})
 	}
 
-	return { rows, hydrated, load, hydrate, apply, send, applySubagentViews }
+	return { rows, hydrated, load, hydrate, apply, send, applySubagentViews, orchestratorState }
 }
 
 /** The projection handle a page shares between transcript and composer. */

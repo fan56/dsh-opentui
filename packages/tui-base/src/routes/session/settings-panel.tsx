@@ -148,7 +148,11 @@ export const HOST_SETTINGS_WHITELIST: readonly HostSettingSpec[] = [
 
 /** Namespaces the panel never lists (the whitelist owns them; `dsh-tui` is
  * not part of the opentui profile at all). */
-const HIDDEN_NAMESPACES = new Set([...HOST_SETTINGS_WHITELIST.map((spec) => spec.ns), "dsh-tui"])
+const HIDDEN_NAMESPACES = new Set([
+	...HOST_SETTINGS_WHITELIST.map((spec) => spec.ns),
+	"dsh-tui",
+	"dsh-orchestrator",
+])
 
 export const LOCAL_SETTING_IDS = [
 	"theme",

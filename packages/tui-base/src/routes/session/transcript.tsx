@@ -54,6 +54,7 @@ import { TuiKeybind } from "../../config/keybind"
 import { motionAnimationRunning, motionDecorationsEnabled, motionFrameRate } from "../../skin/motion"
 import { transcriptFrame, unfocusedBorderColor } from "../../skin/semantic"
 import { mixSkinColor, skinFadeInColor, skinFaintColor, SKIN_FADE_IN_MS, SKIN_PULSE_DIM } from "./widgets-dock"
+import { OrchestratorFinalCard, OrchestratorPhaseCard } from "./orchestrator-cards"
 import {
 	awayFromBottom,
 	keybindLabel,
@@ -547,6 +548,16 @@ export function Transcript(props: TranscriptProps) {
 				return <text fg={color.system()}>{row.text}</text>
 			case "ask":
 				return askRow(row)
+			case "orchestrator-phase":
+				return <OrchestratorPhaseCard entry={row.entry} />
+			case "orchestrator-final":
+				return (
+					<OrchestratorFinalCard
+						entry={row.entry}
+						syntaxStyle={syntaxStyle()}
+						renderNode={skinRenderNode(row.key, true, props.renderNode, renderer, color.codeBorder())}
+					/>
+				)
 			default:
 				return null
 		}
