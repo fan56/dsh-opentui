@@ -20,6 +20,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - 3-tab scrollable Inspector (`/orchestrator view` & `Alt+O` keybind `orchestrator.inspector`) for `Plan & Notes`, `Phase Replies`, and `Activity & Timeline`.
   - `/model` virtual `dsh-orchestrator` route skipping stage-2 effort picker and `keptEffort`, `/orchestrator on|off|status` command routing, and full `en` / `zh-CN` i18n coverage.
 
+### Changed
+
+- Admit `@aiwayds/dsh-subagent-registry` `0.27.x` (`^0.27.0`) and `@aiwayds/dsh-model-sync` `0.16.x` (`^0.16.0`) in the inproc companion guard ranges.
+
 ## [0.30.4] - 2026-11-29
 
 ### Changed
