@@ -13,4 +13,5 @@ export const DEFAULT_COMPANION_IDS = [
   'web-search',
   'topics-memory',
   'cron',
+  'orchestrator',
 ]

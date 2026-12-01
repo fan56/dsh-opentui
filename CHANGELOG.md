@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.31.1] - 2026-12-01
+
+### Changed
+
+- Bundle `@aiwayds/dsh-orchestrator` (`^0.1.0`, id `orchestrator`) as a default
+  companion plugin in `companion-policy.mjs` / `inproc-companions.mjs` for the
+  `opentui-monday` profile (12 default companions total).
+
 ## [0.31.0] - 2026-12-01
 
 ### Added

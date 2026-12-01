@@ -117,6 +117,13 @@ export const COMPANIONS = Object.freeze([
     defaultOn: true,
     reason: 'added by the D2 user decision for scheduled prompts.',
   }),
+  Object.freeze({
+    name: '@aiwayds/dsh-orchestrator',
+    short: 'orchestrator',
+    declaredRange: '^0.1.0',
+    defaultOn: true,
+    reason: 'added as default companion for Planner/Executor multi-agent loop orchestration surfaced in /orchestrator and /model.',
+  }),
 ])
 
 /** True unless the master switch is explicitly disabled. */

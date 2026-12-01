@@ -403,13 +403,13 @@ jobs:
           const bad = required.filter((name) => report.checks.find((check) => check.name === name)?.status !== 'PASS')
           if (report.scenario !== 'all' || report.result !== 'PASS'
               || report.scenarioStatus?.positive !== 'PASS'
-              || report.desiredCompanionIds?.length !== 11 || report.desiredCompanions?.length !== 11
+              || report.desiredCompanionIds?.length !== 12 || report.desiredCompanions?.length !== 12
               || bad.length > 0) {
-            console.error(`pass 2 assertion failed: ${bad.join(', ') || 'positive scenario or 11-companion contract missing'}`)
+            console.error(`pass 2 assertion failed: ${bad.join(', ') || 'positive scenario or 12-companion contract missing'}`)
             process.exit(1)
           }
           const notRun = report.checks.filter((check) => check.status === 'NOT RUN')
-          console.log(`pass 2 PASS: positive scenario installed all 11 policy companions; ${notRun.length} NOT RUN check(s)`)
+          console.log(`pass 2 PASS: positive scenario installed all 12 policy companions; ${notRun.length} NOT RUN check(s)`)
           if (notRun.length === 0) console.log('NOT RUN <none>')
           for (const check of notRun) {
             console.log(`NOT RUN ${check.name}${check.detail ? ` — ${check.detail}` : ''}`)
