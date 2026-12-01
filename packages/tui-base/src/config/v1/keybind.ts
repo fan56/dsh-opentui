@@ -238,6 +238,7 @@ export const Definitions = {
 
   terminal_suspend: keybind("ctrl+z", "Suspend terminal"),
   terminal_title_toggle: keybind("none", "Toggle terminal title"),
+  orchestrator_inspector: keybind("alt+o", "Open orchestrator inspector"),
 } satisfies Record<string, Definition>
 
 type KeybindName = keyof typeof Definitions
@@ -415,6 +416,7 @@ export const CommandMap = {
   history_next: "prompt.history.next",
   terminal_suspend: "terminal.suspend",
   terminal_title_toggle: "terminal.title.toggle",
+  orchestrator_inspector: "orchestrator.inspector",
 } satisfies BindingCommandMap
 const CommandDescriptions = Object.fromEntries(
   Object.entries(Definitions).map(([name, item]) => [

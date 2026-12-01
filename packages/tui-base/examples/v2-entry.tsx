@@ -78,6 +78,13 @@ import { SessionsSearch, openSessionsSearch } from "../src/routes/session/sessio
 import { PluginsPanel, openPluginsPanel } from "../src/routes/session/plugins-panel"
 import { AgentsPanel, openAgentsPanel } from "../src/routes/session/agents-panel"
 import { openSettingsPanel } from "../src/routes/session/settings-panel"
+import { OrchestratorDock } from "../src/routes/session/orchestrator-dock"
+import {
+	OrchestratorConfigHost,
+	hasOrchestratorSettings,
+	openOrchestratorConfigPanel,
+} from "../src/routes/session/orchestrator-config"
+import { OrchestratorInspectorHost, openOrchestratorInspector } from "../src/routes/session/orchestrator-inspector"
 import { HistoryPanel, openHistoryPanel } from "../src/routes/session/history-panel"
 import { SubagentsViewer, openSubagentsViewer } from "../src/routes/session/subagents-viewer"
 import { SettingsModalHost } from "../src/routes/session/settings-modal"
@@ -331,6 +338,10 @@ function V2SessionPageBody(props: {
 	onCleanup(
 		seam.onSessionEvent?.((event: { type: string; details: unknown }) => {
 			turnTracker.onEvent(event)
+			if (event?.type === "model.selection") {
+				void seam.currentModelSelection().then(setModel)
+				refreshFooterData()
+			}
 			if (!recoveryEvents.has(event?.type)) return
 			recovery.handleEvent(event)
 		}) ?? (() => {}),
@@ -1084,6 +1095,17 @@ function V2SessionPageBody(props: {
 		// Gap C3 (tui-pi subagent-viewer parity): /subagents opens the
 		// large-window transcript viewer (the module-bridge panel below).
 		openSubagents: () => openSubagentsViewer(),
+		openOrchestratorConfig: async () => {
+			try {
+				const doc = await seam.settings?.describe()
+				if (!hasOrchestratorSettings(doc)) return false
+				openOrchestratorConfigPanel()
+				return true
+			} catch {
+				return false
+			}
+		},
+		openOrchestratorView: () => openOrchestratorInspector(),
 		// Footer-quickwins bug fix (/think parity with tui-pi): setting commands
 		// (/think, /model) re-run the page's footer refresh right
 		// after the seam mutation settles — the same entry the turn-end effect
@@ -1176,6 +1198,12 @@ function V2SessionPageBody(props: {
 				title: "Subagents activity panel",
 				group: "Session",
 				run: () => slash.interceptSubmit("/subagents"),
+			},
+			{
+				id: "orchestrator.inspector",
+				title: "Open orchestrator inspector",
+				group: "Session",
+				run: () => openOrchestratorInspector(),
 			},
 		],
 	}))
@@ -1458,6 +1486,23 @@ function V2SessionPageBody(props: {
 						if (dialog.stack.length === 0 && composerRef && !composerRef.focused()) composerRef.focus()
 					},
 				}),
+				createComponent(OrchestratorConfigHost, {
+					get seam() {
+						return seam
+					},
+					get cwd() {
+						return props.workspace
+					},
+					onClosed: () => {
+						if (dialog.stack.length === 0 && composerRef && !composerRef.focused()) composerRef.focus()
+					},
+				}),
+				createComponent(OrchestratorInspectorHost, {
+					state: () => projection.orchestratorState(),
+					onClosed: () => {
+						if (dialog.stack.length === 0 && composerRef && !composerRef.focused()) composerRef.focus()
+					},
+				}),
 				createComponent(Transcript, {
 					seam,
 					projection,
@@ -1497,10 +1542,16 @@ function V2SessionPageBody(props: {
 						// scopes keep tracking it (same pattern as WelcomeHero's
 						// state object).
 						turnActive: () => busy(),
+						orchestratorActive: () => projection.orchestratorState().role !== null,
 					}),
 					// Steer/queue batch: queued waits and steer receipts paint at the
 					// bottom of the transcript flow (inside the scrollbox).
 					pending: () => composerPending(),
+				}),
+				createComponent(OrchestratorDock, {
+					state: () => projection.orchestratorState(),
+					isRunning: () => busy(),
+					onInspect: () => openOrchestratorInspector(),
 				}),
 				// Composer seat, lifted out of Transcript's bottom slot into the
 				// page-root column (spec §2): DockSeat is a sibling of Transcript,

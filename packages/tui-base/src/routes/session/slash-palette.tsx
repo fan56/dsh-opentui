@@ -26,7 +26,7 @@ import { t } from "../../i18n"
 import { currentRowColors } from "../../skin/semantic"
 import type { SessionSeam } from "../../seams/session"
 import type { SlashCommand, SlashCommandContext } from "./commands"
-import { coreCommands, dispatchLine, filterCommands, unknownCommandRow } from "./commands"
+import { coreCommands, dispatchLine, filterCommands, runOrchestratorCommand, unknownCommandRow } from "./commands"
 import { completeSlash } from "./slash-complete"
 import { carrySlashHooks } from "./slash-deps"
 import { createCommandUsage, type CommandUsageView } from "./slash-usage"
@@ -428,6 +428,10 @@ export interface SlashHostDeps {
 	openHistory?: SlashCommandContext["openHistory"]
 	/** /subagents transcript viewer opener (gap C3); absent = /subagents says "not mounted". */
 	openSubagents?: SlashCommandContext["openSubagents"]
+	/** /orchestrator config panel opener. */
+	openOrchestratorConfig?: SlashCommandContext["openOrchestratorConfig"]
+	/** /orchestrator view inspector opener. */
+	openOrchestratorView?: SlashCommandContext["openOrchestratorView"]
 	/** Footer-refresh hook (footer-quickwins); absent = setting commands skip
 	 * the immediate footer re-read (turn-end-only refresh, the old behavior). */
 	refreshFooter?: SlashCommandContext["refreshFooter"]
@@ -568,6 +572,13 @@ export function createSlashHost(deps: SlashHostDeps) {
 				return isSkillCommand(dispatch.command) ? false : run(dispatch.command, dispatch.argText)
 			}
 			if (dispatch.kind === "unknown") {
+				if (dispatch.name.toLowerCase() === "/orchestrator") {
+					const argText = buffer.trim().slice(dispatch.name.length).trim()
+					void runOrchestratorCommand(ctx, argText).then((outcome) => {
+						if (outcome === "not-found") deps.say(unknownCommandRow(dispatch.name))
+					})
+					return true
+				}
 				deps.say(unknownCommandRow(dispatch.name))
 				return true
 			}

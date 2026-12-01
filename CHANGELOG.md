@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.31.0] - 2026-12-01
+
+### Added
+
+- Adapt `dsh-opentui` for `@aiwayds/dsh-orchestrator` across the stdio bridge, `BridgeSessionSeam`, incremental state fold, and TUI surfaces:
+  - Whitelisted additive `session.modelSelection` and `orchestrator.event` frames in `packages/bridge` without altering frozen `capir/`, `capcontract/`, or `ledger/` surfaces.
+  - Pure `OrchestratorStateFold` + `seam-rows.ts` incremental folding and `seq`-interleaved replay hydration, keeping intermediate planner/executor thinking/tool/text chatter muted in active phases while preserving ordinary sessions untouched.
+  - Inline Scheme 4 left-accent `Planner` / `Executor` phase cards and `Final reply` Markdown completion cards (`OrchestratorPhaseCard` / `OrchestratorFinalCard`).
+  - Single-line `OrchestratorDock` above the composer (0 rows when idle, width-safe responsive clipping when active) with native `TodosPanel` suppression while active.
+  - Interactive `/orchestrator config` panel (and `/settings` → Plugins jump row) supporting global defaults, per-workspace overrides, model/effort pickers excluding `dsh-orchestrator`, bounds validation, revision-fenced `commitHostWrite`, and unsaved `Esc` guard.
+  - 3-tab scrollable Inspector (`/orchestrator view` & `Alt+O` keybind `orchestrator.inspector`) for `Plan & Notes`, `Phase Replies`, and `Activity & Timeline`.
+  - `/model` virtual `dsh-orchestrator` route skipping stage-2 effort picker and `keptEffort`, `/orchestrator on|off|status` command routing, and full `en` / `zh-CN` i18n coverage.
+
+### Changed
+
+- Admit `@aiwayds/dsh-subagent-registry` `0.27.x` (`^0.27.0`) and `@aiwayds/dsh-model-sync` `0.16.x` (`^0.16.0`) in the inproc companion guard ranges.
+
 ## [0.30.4] - 2026-11-29
 
 ### Changed

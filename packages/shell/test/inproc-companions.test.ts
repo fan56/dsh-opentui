@@ -61,7 +61,7 @@ describe('inproc companion catalog', () => {
 
   test('the two formerly stale 0.x minors now admit their verified npm latest', () => {
     expect(COMPANIONS.find((entry) => entry.short === 'ask-router')?.declaredRange).toBe('^0.8.0')
-    expect(COMPANIONS.find((entry) => entry.short === 'model-sync')?.declaredRange).toBe('^0.11.0')
+    expect(COMPANIONS.find((entry) => entry.short === 'model-sync')?.declaredRange).toBe('^0.16.0')
     // Guard semantics stay intact: the next 0.x minor is still rejected.
     for (const short of ['ask-router', 'model-sync']) {
       const entry = COMPANIONS.find((c) => c.short === short)!
@@ -85,7 +85,7 @@ describe('inproc companion catalog', () => {
     expect(registry?.short).toBe('registry')
     expect(registry?.reason).toContain('use_agent')
     // The guard range must admit the shipped latest but stop the next 0.x minor.
-    expect(registry?.declaredRange).toBe('^0.25.0')
+    expect(registry?.declaredRange).toBe('^0.27.0')
   })
 })
 

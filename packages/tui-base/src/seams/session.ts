@@ -116,6 +116,8 @@ export interface SeamTranscriptRow {
 	 * absent on every other kind — and on older projections, which degrade
 	 * to the assistant text row they used to be. */
 	entries?: SeamAskEntry[]
+	/** Monotonic host journal sequence when projected from durable replay. */
+	seq?: number
 	/**
 	 * ask-outcome hydrate rows only. A stored notice has its OWN kind
 	 * (`"notice"`, never `"assistant"`); this fixed id is the shared

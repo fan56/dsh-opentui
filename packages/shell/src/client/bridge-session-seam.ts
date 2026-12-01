@@ -91,7 +91,7 @@ import type {
 	SessionSeam,
 } from "../../../tui-base/src/seams/session"
 import type { RemoteJournalEntry } from "./remote-session-ops.ts"
-import { RemoteSessionOps, journalToTranscriptRows } from "./remote-session-ops.ts"
+import { RemoteSessionOps, journalToTranscriptRows, journalToTranscriptRowsWithSeq } from "./remote-session-ops.ts"
 // 025-w1a — /export sessionJournal face: HistoryJournalEntry is the /history
 // fold input (the exact shape remote sessionJournal() returns).
 import type { HistoryJournalEntry } from "../../../tui-base/src/routes/session/history-data.ts"
@@ -774,6 +774,33 @@ export interface BridgeRecoveryResult {
  * either. Therefore this seam sends `journal.replay` WITHOUT `from`, reads the
  * whole log, and slices by row count locally (see storedTranscript below).
  */
+function filterOrchestratorReplayEntries(
+	entries: readonly RemoteJournalEntry[],
+	skip: number,
+): { full: RemoteJournalEntry[]; sliced: RemoteJournalEntry[] } {
+	let orchActive = false
+	const full: RemoteJournalEntry[] = []
+	const sliced: RemoteJournalEntry[] = []
+	for (let i = 0; i < entries.length; i++) {
+		const entry = entries[i]!
+		if (entry.type === "plugin:dsh-orchestrator/role") {
+			const role = entry.data.role
+			const reason = typeof entry.data.reason === "string" ? entry.data.reason : undefined
+			orchActive = (role === "planner" || role === "executor") && reason !== "done"
+		} else if (entry.type === "plugin:dsh-orchestrator/phase") {
+			if (entry.data.status === "start" || entry.data.status === "continue") orchActive = true
+		} else if (entry.type === "plugin:dsh-orchestrator/completion") {
+			orchActive = false
+		}
+		if (orchActive && (entry.type === "assistant/message" || entry.type === "tool/call" || entry.type === "tool/result")) {
+			continue
+		}
+		full.push(entry)
+		if (i >= skip) sliced.push(entry)
+	}
+	return { full, sliced }
+}
+
 export function bridgeReplayRowsToSeamTranscript(
 	rows: readonly BridgeReplayRow[],
 	skip = 0,
@@ -789,15 +816,20 @@ export function bridgeReplayRowsToSeamTranscript(
 		time: 0,
 		data: asRecord(row.payload),
 	}))
-	const durable = journalToTranscriptRows(entries, skip)
+	const hasOrchestrator = rows.some((row) => row.type.startsWith("plugin:dsh-orchestrator/"))
+	const filtered = hasOrchestrator ? filterOrchestratorReplayEntries(entries, skip) : undefined
+	const durable = filtered !== undefined
+		? journalToTranscriptRowsWithSeq(filtered.sliced, 0)
+		: journalToTranscriptRows(entries, skip)
 	const stored: SeamTranscriptRow[] = durable.map((row) => {
+		const seqProp = "seq" in row && typeof row.seq === "number" ? { seq: row.seq } : {}
 		if (row.kind === "ask") {
-			return { kind: "ask", text: "", final: true, entries: row.entries }
+			return { kind: "ask", text: "", final: true, entries: row.entries, ...seqProp }
 		}
 		if (row.kind === "tool") {
-			return { kind: "tool", text: row.name, final: true, args: row.args, output: row.brief, ok: row.ok }
+			return { kind: "tool", text: row.name, final: true, args: row.args, output: row.brief, ok: row.ok, ...seqProp }
 		}
-		return { kind: row.kind, text: row.text, final: true }
+		return { kind: row.kind, text: row.text, final: true, ...seqProp }
 	})
 	if (sessionId === undefined || sessionId === "" || sessionId === "unknown") return stored
 
@@ -814,12 +846,13 @@ export function bridgeReplayRowsToSeamTranscript(
 	// the journal prefix up to the anchor produces, then subtract `skip` to get
 	// the insertion point in `stored` — the notice lands right after the row
 	// that carries the anchor (terminal ask row, or the turn/end's last line).
+	const noticeEntries = filtered !== undefined ? filtered.full : entries
 	const prefixCounts = new Map<number, number>()
 	const byInsert = new Map<number, AskOutcomeNoticeView[]>()
 	for (const notice of notices) {
 		let count = prefixCounts.get(notice.anchorSeq)
 		if (count === undefined) {
-			count = journalToTranscriptRows(entries.filter((e) => e.seq <= notice.anchorSeq), 0).length
+			count = journalToTranscriptRows(noticeEntries.filter((e) => e.seq <= notice.anchorSeq), 0).length
 			prefixCounts.set(notice.anchorSeq, count)
 		}
 		const insertAt = Math.max(0, Math.min(stored.length, count - skip))
@@ -830,7 +863,13 @@ export function bridgeReplayRowsToSeamTranscript(
 	const merged: SeamTranscriptRow[] = []
 	for (let i = 0; i <= stored.length; i++) {
 		for (const notice of byInsert.get(i) ?? []) {
-			merged.push({ kind: "notice", id: notice.id, text: notice.text, final: true })
+			merged.push({
+				kind: "notice",
+				id: notice.id,
+				text: notice.text,
+				final: true,
+				...(hasOrchestrator ? { seq: notice.anchorSeq } : {}),
+			})
 		}
 		if (i < stored.length) merged.push(stored[i]!)
 	}
@@ -3474,6 +3513,7 @@ export class BridgeSessionSeam implements SessionSeam {
 		// ONLY when it was a full read; an incremental window only updates an
 		// already-complete cache (else #ensureModelRoute replays from 1).
 		this.#foldModelRouteFromDrain(boundId, drained.rows, from)
+		this.#emitOrchestratorReplay(drained.rows, boundId, from <= 1)
 		// 0.23.0 T1 sweep hook ② (recover): the bridge has no `recover` event, so
 		// the client drives the same host-registry sweep here — after the roster
 		// is restored from the replay so a ghost child can be settled. Best-effort
@@ -5358,6 +5398,7 @@ export class BridgeSessionSeam implements SessionSeam {
 		// fresh boot / resume / session switch paints spawned+settled (and any
 		// start-without-terminal → running) agents even before a frame arrives.
 		this.#foldAgentReplayRows(rows, id)
+		this.#emitOrchestratorReplay(rows, id, true)
 		// P2-1a: a pure resume / viewer open of an OLD session has no turn terminal
 		// to drive #sweepSubagents, so a catalog child whose host session has since
 		// stopped would stay a running ghost. Sweep here too — idempotent, best-
@@ -5517,7 +5558,34 @@ export class BridgeSessionSeam implements SessionSeam {
 	 *  no extra RPC. Creation is gated on a FULL read: `from===1` ONLY — a clamped
 	 *  drain re-reads from `cursor`, NOT from 1, so it is a partial tail (P2-2).
 	 *  A partial window only updates a cache that already belongs to `sessionId`. */
-		#foldModelRouteFromDrain(
+		#emitSessionEvent(event: SeamSessionEvent): void {
+		for (const listener of [...this.#listeners]) {
+			try {
+				listener(event)
+			} catch {
+				/* one stale view listener must not break the feed */
+			}
+		}
+	}
+
+	#emitOrchestratorReplay(rows: readonly BridgeReplayRow[], sessionId: string, reset: boolean): void {
+		if (!rows.some((row) => row.type.startsWith("plugin:dsh-orchestrator/"))) return
+		this.#emitSessionEvent({
+			type: "orchestrator.replay",
+			details: {
+				sessionID: sessionId,
+				reset,
+				rows: rows.map((row) => ({
+					seq: row.seq,
+					time: 0,
+					type: row.type,
+					data: asRecord(row.payload),
+				})),
+			},
+		})
+	}
+
+	#foldModelRouteFromDrain(
 			sessionId: string,
 			rows: readonly BridgeReplayRow[],
 			from: number,
@@ -6485,6 +6553,49 @@ export class BridgeSessionSeam implements SessionSeam {
 		}
 		if (frame.type === "agent.transcript") {
 			this.#foldAgentTranscript(frame)
+			return
+		}
+		if (frame.type === "session.modelSelection") {
+			const payload = asRecord(frame.payload)
+			const route = routeFromSelectionEvent(payload)
+			if (route !== undefined) {
+				const targetSessionId = typeof payload.sessionId === "string" && payload.sessionId !== ""
+					? payload.sessionId
+					: this.#currentSessionId
+				const activeId = this.#currentSessionId ?? this.stagedSessionId()
+				if (targetSessionId !== undefined && activeId !== undefined && targetSessionId === activeId) {
+					let cache = this.#modelRoute
+					if (cache === undefined || cache.sessionId !== activeId) {
+						cache = { sessionId: activeId, complete: false, lastSeq: 0 }
+						this.#modelRoute = cache
+					}
+					cache.pending = route
+				}
+				this.#emitSessionEvent({
+					type: "model.selection",
+					details: {
+						sessionID: targetSessionId,
+						providerID: route.providerID,
+						modelID: route.modelID,
+						...(typeof payload.reasoningEffort === "string" ? { reasoningEffort: payload.reasoningEffort } : {}),
+					},
+				})
+			}
+			return
+		}
+		if (frame.type === "orchestrator.event") {
+			const payload = asRecord(frame.payload)
+			this.#emitSessionEvent({
+				type: "orchestrator.event",
+				details: {
+					sessionID: typeof payload.sessionId === "string" ? payload.sessionId : this.#currentSessionId,
+					seq: typeof payload.seq === "number" ? payload.seq : 0,
+					time: typeof payload.time === "number" ? payload.time : Date.now(),
+					surfaceOp: typeof payload.surfaceOp === "string" ? payload.surfaceOp : undefined,
+					eventType: typeof payload.eventType === "string" ? payload.eventType : "",
+					data: asRecord(payload.data),
+				},
+			})
 			return
 		}
 

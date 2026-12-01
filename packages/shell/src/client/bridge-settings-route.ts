@@ -29,6 +29,16 @@ export const SETTINGS_NS_VALUE_FIELDS: Readonly<Record<string, readonly string[]
 	"session-log-deepseek": ["enabled"],
 	"dsh-approval-policy": ["windowSeconds", "origins", "defaultOutcome", "sessions"],
 	"llm-pi-ai": ["providers"],
+	"dsh-orchestrator": [
+		"enabled",
+		"workspaceScoped",
+		"planner",
+		"executor",
+		"executorStepCap",
+		"toolFailThreshold",
+		"maxReviewRounds",
+		"workspaces",
+	],
 }
 
 function asRecord(value: unknown): Record<string, unknown> {

@@ -1,0 +1,333 @@
+import { beforeAll, describe, expect, test } from "bun:test"
+import { createRoot } from "solid-js"
+import { createComponent, testRender, useRenderer } from "@opentui/solid"
+import { RGBA, SyntaxStyle } from "@opentui/core"
+import { bundledLocalesDir, loadLocales, setLanguages } from "@dsh-opentui/i18n"
+import { createSeamRows } from "../src/routes/session/seam-rows"
+import { OrchestratorDock, buildOrchestratorDockLayout, formatOrchestratorDockPlain } from "../src/routes/session/orchestrator-dock"
+import { OrchestratorFinalCard, OrchestratorPhaseCard } from "../src/routes/session/orchestrator-cards"
+import { buildInspectorTabLines } from "../src/routes/session/orchestrator-inspector"
+import { ORCHESTRATOR_ROLE_RECORD, OrchestratorStateFold } from "../src/routes/session/orchestrator-state"
+import { TuiKeybind } from "../src/config/keybind"
+import { mergeHostCommands, runOrchestratorCommand, type SlashCommandContext } from "../src/routes/session/commands"
+import type { SeamSessionEvent, SessionSeam } from "../src/seams/session"
+import { WidgetsDock } from "../src/routes/session/widgets-dock"
+import { stringWidth } from "../src/util/string-width"
+
+beforeAll(() => {
+	setLanguages(loadLocales({ bundledDir: bundledLocalesDir() }).languages)
+})
+
+function makeMockSeam() {
+	let listener: ((event: SeamSessionEvent) => void) | undefined
+	const calls: string[] = []
+	const seam = {
+		currentSessionId: () => "sess-1",
+		storedTranscript: async () => [
+			{ kind: "user", text: "first prompt", final: true, seq: 1 },
+			{ kind: "user", text: "second prompt", final: true, seq: 10 },
+		],
+		turn: async (_text: string, cb: { onThinkingDelta: (d: string) => void; onContentDelta: (d: string) => void; onToolStart: (s: { name: string; args: string }) => void }) => {
+			cb.onThinkingDelta("muted thinking")
+			cb.onToolStart({ name: "bash", args: "{\"command\":\"ls\"}" })
+			cb.onContentDelta("live answer chunk")
+		},
+		onSessionEvent(fn: (event: SeamSessionEvent) => void) {
+			listener = fn
+			return () => {
+				listener = undefined
+			}
+		},
+		hostCommands: {
+			available: () => true,
+			list: async () => [{ name: "orchestrator", description: "Control orchestrator" }],
+			execute: async (line: string) => {
+				calls.push(`host:${line}`)
+				return { text: `executed ${line}` }
+			},
+			refresh: () => {},
+		},
+	} as unknown as SessionSeam
+
+	return {
+		seam,
+		calls,
+		emit(event: SeamSessionEvent) {
+			listener?.(event)
+		},
+	}
+}
+
+describe("orchestrator UI, seam-rows & routing (E4, E5, E7, E9)", () => {
+	test("seam-rows interleaves replay cards by seq and suppresses noisy live deltas while active", async () => {
+		const mock = makeMockSeam()
+		let rowsHandle!: ReturnType<typeof createSeamRows>
+		const dispose = createRoot((d) => {
+			rowsHandle = createSeamRows(mock.seam, () => "sess-1")
+			return d
+		})
+
+		mock.emit({
+			type: "orchestrator.replay",
+			details: {
+				sessionID: "sess-1",
+				reset: true,
+				rows: [
+					{
+						seq: 2,
+						time: 100,
+						type: ORCHESTRATOR_ROLE_RECORD,
+						data: {
+							role: "planner",
+							prev: null,
+							reason: "new-turn",
+							plan: null,
+							notes: null,
+							reviewRound: 0,
+							selection: { provider: "anthropic", model: "claude-sonnet" },
+						},
+					},
+					{
+						seq: 5,
+						time: 500,
+						type: ORCHESTRATOR_ROLE_RECORD,
+						data: {
+							role: null,
+							prev: "planner",
+							reason: "done",
+							plan: null,
+							notes: null,
+							reviewRound: 0,
+							selection: null,
+							summary: "Direct summary",
+						},
+					},
+				],
+			},
+		})
+		await rowsHandle.load("sess-1")
+		expect(rowsHandle.rows.map((r) => r.kind)).toEqual([
+			"user",
+			"orchestrator-phase",
+			"orchestrator-final",
+			"user",
+		])
+
+		// Activate live phase then run a live turn — assistant/reasoning/tool rows must stay muted
+		mock.emit({
+			type: "orchestrator.event",
+			details: {
+				sessionID: "sess-1",
+				seq: 11,
+				time: 900,
+				eventType: ORCHESTRATOR_ROLE_RECORD,
+				data: {
+					role: "executor",
+					prev: null,
+					reason: "new-turn",
+					plan: "## Steps\n1. Ship",
+					notes: null,
+					reviewRound: 0,
+					selection: { provider: "openai", model: "gpt-5" },
+				},
+			},
+		})
+		await rowsHandle.send("run step")
+		expect(rowsHandle.rows.some((r) => r.kind === "reasoning" || r.kind === "tool" || r.kind === "assistant")).toBe(false)
+		expect(rowsHandle.orchestratorState().openCard?.streamPreview).toBe("live answer chunk")
+		dispose()
+	})
+
+	test("OrchestratorDock renders 0 rows when idle, 1 bounded row when active across narrow and wide widths", async () => {
+		const fold = new OrchestratorStateFold()
+		expect(buildOrchestratorDockLayout(fold.getState(), { innerWidth: 80, isRunning: false })).toBeNull()
+
+		const idleSetup = await testRender(
+			() => createComponent(OrchestratorDock, { state: () => fold.getState(), isRunning: () => false }),
+			{ width: 80, height: 6 },
+		)
+		await idleSetup.renderOnce()
+		expect(idleSetup.captureCharFrame().trim()).toBe("")
+		idleSetup.renderer.destroy()
+
+		fold.applyEvent({
+			seq: 1,
+			time: 100,
+			type: ORCHESTRATOR_ROLE_RECORD,
+			data: {
+				role: "executor",
+				prev: "planner",
+				reason: "handoff",
+				plan: "## Steps\n1. Build\n2. Test",
+				notes: null,
+				reviewRound: 2,
+				selection: { provider: "openai", model: "gpt-5-very-long-identifier", reasoningEffort: "high" },
+			},
+		})
+		for (const width of [50, 80, 106, 120]) {
+			const layout = buildOrchestratorDockLayout(fold.getState(), { innerWidth: width - 4, isRunning: true })
+			expect(layout).not.toBeNull()
+			const plain = formatOrchestratorDockPlain(layout)
+			expect(stringWidth(plain)).toBeLessThanOrEqual(width - 4)
+
+			const setup = await testRender(
+				() => createComponent(OrchestratorDock, { state: () => fold.getState(), isRunning: () => true }),
+				{ width, height: 6 },
+			)
+			await setup.renderOnce()
+			const lines = setup.captureCharFrame().split("\n").filter((l) => l.trim().length > 0)
+			expect(lines.length).toBe(1)
+			setup.renderer.destroy()
+		}
+	})
+
+	test("WidgetsDock suppresses Todos panel while orchestrator is active", async () => {
+		const rows = [
+			{
+				key: "tool:1:1",
+				kind: "tool" as const,
+				name: "todo_write",
+				args: "{\"todos\":[{\"content\":\"Task 1\",\"status\":\"in_progress\"}]}",
+				status: "running" as const,
+			},
+		]
+		const setup = await testRender(
+			() =>
+				createComponent(WidgetsDock, {
+					get rows() {
+						return rows
+					},
+					turnActive: () => false,
+					orchestratorActive: () => true,
+				}),
+			{ width: 80, height: 8 },
+		)
+		await setup.renderOnce()
+		expect(setup.captureCharFrame()).not.toContain("Task 1")
+		setup.renderer.destroy()
+	})
+
+	test("OrchestratorPhaseCard and OrchestratorFinalCard render readable content", async () => {
+		const fold = new OrchestratorStateFold()
+		const opened = fold.applyEvent({
+			seq: 1,
+			time: 100,
+			type: ORCHESTRATOR_ROLE_RECORD,
+			data: {
+				role: "planner",
+				prev: null,
+				reason: "new-turn",
+				plan: "## Steps\n1. Check",
+				notes: null,
+				reviewRound: 1,
+				selection: { provider: "anthropic", model: "claude-opus" },
+			},
+		})
+		const done = fold.applyEvent({
+			seq: 2,
+			time: 900,
+			type: ORCHESTRATOR_ROLE_RECORD,
+			data: {
+				role: null,
+				prev: "planner",
+				reason: "done",
+				plan: "## Steps\n1. Check",
+				notes: "Note line",
+				reviewRound: 1,
+				selection: null,
+				summary: "All complete.",
+			},
+		})
+		const setup = await testRender(
+			() =>
+				createComponent(
+					() => {
+						const renderer = useRenderer()
+						return (
+							<box flexDirection="column" gap={1}>
+								<OrchestratorPhaseCard entry={opened.openedCard!} />
+								<OrchestratorFinalCard
+									entry={done.openedFinalCard!}
+									syntaxStyle={SyntaxStyle.fromStyles(
+										{ default: { fg: RGBA.fromHex("#e6e6e6") } },
+										renderer.nativeScene,
+									)}
+								/>
+							</box>
+						)
+					},
+					{},
+				),
+			{ width: 90, height: 20 },
+		)
+		let frame = ""
+		for (let i = 0; i < 25; i++) {
+			await setup.renderOnce()
+			frame = setup.captureCharFrame()
+			if (frame.includes("All complete.")) break
+			await Bun.sleep(20)
+		}
+		expect(frame).toContain("Planner")
+		expect(frame).toContain("All complete.")
+		setup.renderer.destroy()
+	})
+
+	test("Inspector projections cover all 3 tabs and Alt+O keybind is registered", () => {
+		expect(TuiKeybind.defaultValue("orchestrator.inspector")).toBe("alt+o")
+		const fold = new OrchestratorStateFold()
+		expect(buildInspectorTabLines("plan", fold.getState())[0]).toContain("/orchestrator")
+
+		fold.applyEvent({
+			seq: 1,
+			time: 1000,
+			type: ORCHESTRATOR_ROLE_RECORD,
+			data: {
+				role: "planner",
+				prev: null,
+				reason: "new-turn",
+				plan: "## Steps\n1. Step A",
+				notes: "Keep simple",
+				reviewRound: 1,
+				selection: { provider: "a", model: "m" },
+			},
+		})
+		expect(buildInspectorTabLines("plan", fold.getState()).join("\n")).toContain("Step A")
+		expect(buildInspectorTabLines("plan", fold.getState()).join("\n")).toContain("Keep simple")
+		expect(buildInspectorTabLines("replies", fold.getState()).join("\n")).toContain("Planner")
+		expect(buildInspectorTabLines("activity", fold.getState()).join("\n")).toContain("#1")
+	})
+
+	test("/orchestrator config|view|status routes to panels or falls back to host commands", async () => {
+		const mock = makeMockSeam()
+		const calls: string[] = []
+		const ctx: SlashCommandContext = {
+			seam: mock.seam,
+			say: (msg) => calls.push(`say:${msg}`),
+			clear: () => {},
+			reload: () => {},
+			quit: () => {},
+			pickOne: async () => undefined,
+			openOrchestratorConfig: async () => {
+				calls.push("panel:config")
+				return true
+			},
+			openOrchestratorView: () => {
+				calls.push("panel:view")
+			},
+		}
+		await runOrchestratorCommand(ctx, "config")
+		await runOrchestratorCommand(ctx, "view")
+		await runOrchestratorCommand(ctx, "status")
+		expect(calls).toEqual(["panel:config", "panel:view", "say:executed /orchestrator status"])
+		expect(mock.calls).toEqual(["host:/orchestrator status"])
+
+		// Fall back cleanly when host omits config panel
+		const fallbackCtx: SlashCommandContext = {
+			...ctx,
+			openOrchestratorConfig: async () => false,
+		}
+		const merged = mergeHostCommands([], [{ name: "orchestrator", description: "orch" }], { t: (k) => k })
+		await merged[0]!.run(fallbackCtx, "config")
+		expect(mock.calls).toEqual(["host:/orchestrator status", "host:/orchestrator config"])
+	})
+})

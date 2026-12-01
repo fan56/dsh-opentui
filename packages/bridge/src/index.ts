@@ -142,12 +142,12 @@ import {
 import {
   invokeGenericCap,
   projectGenericWireReply,
-  resolveGenericWireMethod,
-  type GenericCapConfig,
+  resolveGenericWireMethod, type GenericCapConfig,
 } from './cap-generic'
 // 025-w3-2 — hand projection for the one PROJECTED_BY_HAND id; the generic
 // branch below refuses it, so this dedicated branch owns its wire reply.
 import { projectDiscoverModelsForWire } from './cap-discover-models'
+import { forwardOrchestratorEvent, initOrchestratorTracking, seedOrchestratorTracking } from './orchestrator-events'
 // NOTE: the bridge deliberately does NOT import `@deepseek-ai/dsh-llm/message`.
 // Keeping that import external (build script) made a clean npm-prefix install
 // fail at module load with ERR_MODULE_NOT_FOUND: the profile has no host
@@ -3727,7 +3727,7 @@ export function apply(ctx: BridgeContext, config: unknown): unknown {
     const sessionId = idString(s?.id)
     const e = event as { type?: unknown; data?: unknown }
     const type = typeof e?.type === 'string' ? e.type : ''
-    const data = e?.data !== null && typeof e?.data === 'object' ? (e.data as Record<string, unknown>) : {}
+    const data = e?.data !== null && typeof e?.data === 'object' ? (e.data as Record<string, unknown>) : {}; forwardOrchestratorEvent(binding, sessionId, event, emitEvent)
 
     // ---- F1 policy mirror (R2 amended): parent policy switch, unknown-child
     // first live event, and full re-sync hooks. The bridge's root `session/event`
@@ -4588,7 +4588,7 @@ export function apply(ctx: BridgeContext, config: unknown): unknown {
         // The read is async: a close/replace may have moved the binding on.
         // Never repopulate a session that is no longer the active one (I1/A5).
         if (binding?.sessionId !== sessionId) return
-        seedExternalSubagentsFromJournal(sessionId, rows)
+        seedExternalSubagentsFromJournal(sessionId, rows); seedOrchestratorTracking(binding, rows)
         const tools = alwaysGrantToolsFromJournal(sessionId, rows)
         if (tools.length > 0) {
           ask.restoreSessionGrants(sessionId, tools)
@@ -4733,7 +4733,7 @@ export function apply(ctx: BridgeContext, config: unknown): unknown {
         replyError(req.id, 'BAD_PARAMS', 'session.open mode must be "new" or "resume"')
         return
       }
-      binding = { sessionId, handle }
+      binding = initOrchestratorTracking({ sessionId, handle })
       logger.info(
         '[dsh-opentui-bridge] session.open ok id=%s cursor=%d',
         sessionId,
@@ -5881,7 +5881,7 @@ export function apply(ctx: BridgeContext, config: unknown): unknown {
           seedExternalSubagentsFromJournal(sessionId, events.map((event) => ({
             type: typeof event.type === 'string' ? event.type : '',
             payload: event.data,
-          })))
+          }))); seedOrchestratorTracking(binding, events)
         }
 
         let maxSeq = -1

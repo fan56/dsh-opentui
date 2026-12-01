@@ -50,6 +50,13 @@ function makeEntryHooks() {
 		openSubagents: () => {
 			calls.push("openSubagents")
 		},
+		openOrchestratorConfig: async () => {
+			calls.push("openOrchestratorConfig")
+			return true
+		},
+		openOrchestratorView: () => {
+			calls.push("openOrchestratorView")
+		},
 		refreshFooter: () => {
 			calls.push("refreshFooter")
 		},
@@ -208,6 +215,8 @@ describe("verify: entry slash deps", () => {
 				openSettings,
 				openHistory,
 				openSubagents,
+				openOrchestratorConfig,
+				openOrchestratorView,
 				refreshFooter,
 				invalidateFooter,
 				flushQueue,

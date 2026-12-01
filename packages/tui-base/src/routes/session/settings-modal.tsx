@@ -69,6 +69,7 @@ import {
 	type SettingsThemeFace,
 	type SettingsWrite,
 } from "./settings-panel"
+import { hasOrchestratorSettings } from "./orchestrator-config"
 import type {
 	SeamPermissionCatalog,
 	SeamSettingsDocument,
@@ -383,8 +384,22 @@ export function buildSectionRows(id: SettingsSectionId, ctx: SettingsRowContext)
 			// maxDepth, permission.defaultPreset, session-log-deepseek.enabled),
 			// then the describe-only namespaces, read-only by design.
 			return [...buildHostRows(ctx), ...buildOtherRows(ctx)]
+		case "plugins": {
+			const rows = buildCommandRows(id)
+			if (hasOrchestratorSettings(ctx.document)) {
+				rows.push({
+					id: "jump.orchestrator",
+					label: t("settings.jump.orchestrator"),
+					value: "/orchestrator config",
+					kind: "jump",
+					editable: true,
+					note: t("settings.jump.orchestratorNote"),
+					command: "/orchestrator config",
+				})
+			}
+			return rows
+		}
 		case "models":
-		case "plugins":
 		case "presets":
 		case "account":
 			return buildCommandRows(id)

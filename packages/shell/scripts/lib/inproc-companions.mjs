@@ -43,7 +43,7 @@ export const COMPANIONS = Object.freeze([
   Object.freeze({
     name: '@aiwayds/dsh-subagent-registry',
     short: 'registry',
-    declaredRange: '^0.25.0',
+    declaredRange: '^0.27.0',
     defaultOn: true,
     reason: 'registers the `use_agent` (by-name custom-agent dispatch) and `ask_agent` follow-up tools; the inproc delegation roster and the APPEND_SYSTEM.md "subagent" vocabulary need a named dispatch entry. Its own cordis.patch.yml mounts it when its bundle is selected.',
   }),
@@ -71,7 +71,7 @@ export const COMPANIONS = Object.freeze([
   Object.freeze({
     name: '@aiwayds/dsh-model-sync',
     short: 'model-sync',
-    declaredRange: '^0.11.0',
+    declaredRange: '^0.16.0',
     defaultOn: true,
     reason: 'retained by the D2 user decision to keep the profile model list in sync with the provider catalog.',
   }),
