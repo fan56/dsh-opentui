@@ -1224,6 +1224,8 @@
   "orchestrator.config.action.discard": "Discard changes",
   "orchestrator.config.action.resetWorkspace": "Reset workspace to global",
   "orchestrator.config.picker.modelTitle": "Pick model for {role}",
+  "orchestrator.config.picker.filterPlaceholder": "Type to filter models...",
+  "orchestrator.config.picker.noMatches": "No matching models",
   "orchestrator.config.picker.effortTitle": "Pick reasoning effort for {role}",
   "orchestrator.view.title": "Orchestrator Inspector",
   "orchestrator.view.footer": "1-3 / Tab Switch tab · ↑↓/PgUp/PgDn/g/G Scroll · Esc/q Close",

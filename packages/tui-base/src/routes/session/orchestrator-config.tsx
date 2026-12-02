@@ -14,7 +14,7 @@
  */
 import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount, type JSX } from "solid-js"
 import { useTerminalDimensions } from "@opentui/solid"
-import type { BoxRenderable } from "@opentui/core"
+import type { BoxRenderable, ScrollBoxRenderable } from "@opentui/core"
 import {
 	PanelActions,
 	PanelBody,
@@ -329,12 +329,47 @@ interface ConfigFieldRow {
 	editable: boolean
 }
 
-function ConfigFieldLine(props: { row: ConfigFieldRow; selected: boolean; dirtyField?: boolean }): JSX.Element {
+function clampCursorIndex(next: number, total: number): number {
+	if (total <= 0) return 0
+	return Math.max(0, Math.min(next, total - 1))
+}
+
+/** Keep the highlighted list item visible inside its `<scrollbox>` viewport. */
+function syncScrollBoxToCursor(box: ScrollBoxRenderable | undefined, index: number, total: number): void {
+	if (box === undefined || box.isDestroyed || total <= 0) return
+	const clamped = clampCursorIndex(index, total)
+	const child = box.getChildren()[clamped]
+	if (child !== undefined) {
+		box.scrollChildIntoView(child, { align: "nearest" })
+		return
+	}
+	const vpHeight = Math.max(1, box.viewport.height || box.height || 1)
+	const top = box.scrollTop
+	if (clamped < top) {
+		box.scrollTo(clamped)
+	} else if (clamped >= top + vpHeight) {
+		box.scrollTo(clamped - vpHeight + 1)
+	}
+}
+
+function ConfigFieldLine(props: {
+	row: ConfigFieldRow
+	selected: boolean
+	dirtyField?: boolean
+	onSelect?: () => void
+}): JSX.Element {
 	const kitTheme = usePanelTheme()
 	const fgLabel = () => (props.selected ? kitTheme().text.accent : kitTheme().text.base)
 	const fgVal = () => (props.row.editable ? kitTheme().text.code : kitTheme().text.muted)
 	return (
-		<box height={1} flexShrink={0} flexDirection="row" gap={2}>
+		<box
+			height={1}
+			flexShrink={0}
+			width="100%"
+			flexDirection="row"
+			gap={2}
+			{...(props.onSelect !== undefined ? { onMouseUp: props.onSelect } : {})}
+		>
 			<text fg={fgLabel()} wrapMode="none">
 				{`${props.selected ? "› " : "  "}${props.row.label}`}
 			</text>
@@ -378,6 +413,10 @@ function OrchestratorConfigBody(props: {
 	const [editingLimitKey, setEditingLimitKey] = createSignal<LimitKey>("executorStepCap")
 	const [textInput, setTextInput] = createSignal("")
 	let inputBox: { focus(): void; isDestroyed?: boolean } | undefined
+	let mainScroll: ScrollBoxRenderable | undefined
+	let scopeScroll: ScrollBoxRenderable | undefined
+	let modelScroll: ScrollBoxRenderable | undefined
+	let effortScroll: ScrollBoxRenderable | undefined
 
 	const activeCwd = () => props.cwd ?? process.cwd()
 
@@ -909,6 +948,12 @@ function OrchestratorConfigBody(props: {
 				return false
 			},
 			escape: () => {
+				if (view() === "model" && modelFilter() !== "") {
+					setModelFilter("")
+					setModelCursor(0)
+					modelScroll?.scrollTo(0)
+					return true
+				}
 				if (view() !== "main") {
 					setView("main")
 					return true
@@ -920,24 +965,56 @@ function OrchestratorConfigBody(props: {
 		if (dispose !== undefined) onCleanup(dispose)
 	})
 
+	const maxListRows = createMemo(() => Math.max(4, dimensions().height - 13))
+	const modelViewportRows = createMemo(() =>
+		Math.max(4, Math.min(Math.max(1, filteredModels().length), Math.max(4, maxListRows() - 3))),
+	)
+
+	function stepActiveCursor(delta: number, edge?: "start" | "end"): void {
+		const v = view()
+		if (v === "main") {
+			const total = fieldRows().length
+			const next = edge === "start" ? 0 : edge === "end" ? total - 1 : cursor() + delta
+			setCursor(clampCursorIndex(next, total))
+			return
+		}
+		if (v === "scope") {
+			const total = scopeChoices().length
+			const next = edge === "start" ? 0 : edge === "end" ? total - 1 : scopeCursor() + delta
+			setScopeCursor(clampCursorIndex(next, total))
+			return
+		}
+		if (v === "model") {
+			const total = filteredModels().length
+			const next = edge === "start" ? 0 : edge === "end" ? total - 1 : modelCursor() + delta
+			setModelCursor(clampCursorIndex(next, total))
+			return
+		}
+		if (v === "effort") {
+			const total = effortOptions().length
+			const next = edge === "start" ? 0 : edge === "end" ? total - 1 : effortCursor() + delta
+			setEffortCursor(clampCursorIndex(next, total))
+		}
+	}
+
 	Keymap.createLayer(() => ({
 		mode: "global",
 		enabled: props.layerHandle?.ownsInput() === true && (view() === "main" || view() === "scope"),
 		commands: [
 			{
-				id: "orchestrator.config.save",
+				bind: "s",
 				title: t("orchestrator.config.action.save"),
 				group: "Orchestrator",
 				run: () => void saveDraft(),
 			},
 			{
-				id: "orchestrator.config.reset",
+				bind: "r",
 				title: t("orchestrator.config.action.discard"),
 				group: "Orchestrator",
 				run: () => resetCurrentScope(),
 			},
 			{
-				id: "orchestrator.config.deleteScope",
+				bind: "d",
 				title: t("orchestrator.config.scope.remove"),
 				group: "Orchestrator",
 				run: () => {
@@ -951,12 +1028,66 @@ function OrchestratorConfigBody(props: {
 				},
 			},
 		],
-		bindings: [
-			{ bind: "s", command: "orchestrator.config.save" },
-			{ bind: "r", command: "orchestrator.config.reset" },
-			{ bind: "d", command: "orchestrator.config.deleteScope" },
+	}))
+
+	Keymap.createLayer(() => ({
+		mode: "global",
+		enabled:
+			props.layerHandle?.ownsInput() === true
+			&& (view() === "main" || view() === "scope" || view() === "model" || view() === "effort"),
+		commands: [
+			{
+				bind: "pageup",
+				title: "Page Up",
+				group: "Orchestrator",
+				run: () => stepActiveCursor(-Math.max(1, (view() === "model" ? modelViewportRows() : maxListRows()) - 1)),
+			},
+			{
+				bind: "pagedown",
+				title: "Page Down",
+				group: "Orchestrator",
+				run: () => stepActiveCursor(Math.max(1, (view() === "model" ? modelViewportRows() : maxListRows()) - 1)),
+			},
+			{
+				bind: "home",
+				title: "Top",
+				group: "Orchestrator",
+				run: () => stepActiveCursor(0, "start"),
+			},
+			{
+				bind: "end",
+				title: "Bottom",
+				group: "Orchestrator",
+				run: () => stepActiveCursor(0, "end"),
+			},
 		],
 	}))
+
+	createEffect(() => {
+		const len = filteredModels().length
+		if (len === 0) {
+			if (modelCursor() !== 0) setModelCursor(0)
+		} else if (modelCursor() >= len) {
+			setModelCursor(len - 1)
+		}
+	})
+
+	createEffect(() => {
+		if (loading() || view() !== "main") return
+		syncScrollBoxToCursor(mainScroll, cursor(), fieldRows().length)
+	})
+	createEffect(() => {
+		if (loading() || view() !== "scope") return
+		syncScrollBoxToCursor(scopeScroll, scopeCursor(), scopeChoices().length)
+	})
+	createEffect(() => {
+		if (loading() || view() !== "model") return
+		syncScrollBoxToCursor(modelScroll, modelCursor(), filteredModels().length)
+	})
+	createEffect(() => {
+		if (loading() || view() !== "effort") return
+		syncScrollBoxToCursor(effortScroll, effortCursor(), effortOptions().length)
+	})
 
 	const statusColor = () => {
 		const kind = statusKind()
@@ -979,43 +1110,127 @@ function OrchestratorConfigBody(props: {
 			<PanelBody>
 				<Show when={!loading()} fallback={<text fg={kitTheme().text.muted}>{t("settings.loading")}</text>}>
 					<Show when={view() === "main"}>
-						<box flexDirection="column" gap={0}>
+						<scrollbox
+							ref={(el: ScrollBoxRenderable) => {
+								mainScroll = el
+								queueMicrotask(() => syncScrollBoxToCursor(el, cursor(), fieldRows().length))
+							}}
+							scrollX={false}
+							scrollY={true}
+							height={Math.max(1, Math.min(fieldRows().length, maxListRows()))}
+							width={bodyWidth()}
+						>
 							<For each={fieldRows()}>
-								{(row, idx) => <ConfigFieldLine row={row} selected={idx() === cursor()} />}
+								{(row, idx) => (
+									<ConfigFieldLine
+										row={row}
+										selected={idx() === cursor()}
+										onSelect={() => {
+											setCursor(idx())
+											activateRow(row)
+										}}
+									/>
+								)}
 							</For>
-						</box>
+						</scrollbox>
 					</Show>
 
 					<Show when={view() === "scope"}>
 						<box flexDirection="column">
 							<text fg={kitTheme().text.accent}>{t("orchestrator.config.scope.title")}</text>
-							<For each={scopeChoices()}>
-								{(choice, idx) => (
-									<text fg={idx() === scopeCursor() ? kitTheme().text.accent : kitTheme().text.base} wrapMode="none">
-										{`${idx() === scopeCursor() ? "› " : "  "}${choice.label}`}
-									</text>
-								)}
-							</For>
+							<scrollbox
+								ref={(el: ScrollBoxRenderable) => {
+									scopeScroll = el
+									queueMicrotask(() => syncScrollBoxToCursor(el, scopeCursor(), scopeChoices().length))
+								}}
+								scrollX={false}
+								scrollY={true}
+								height={Math.max(1, Math.min(scopeChoices().length, Math.max(4, maxListRows() - 1)))}
+								width={bodyWidth()}
+							>
+								<For each={scopeChoices()}>
+									{(choice, idx) => (
+										<box
+											height={1}
+											flexShrink={0}
+											width="100%"
+											onMouseUp={() => {
+												setScopeCursor(idx())
+												if (choice.id === "__add__") {
+													setTextInput(activeCwd())
+													setView("workspacePath")
+													return
+												}
+												setScope(choice.id)
+												setDraft(undefined)
+												setConfirmEsc(false)
+												setView("main")
+											}}
+										>
+											<text fg={idx() === scopeCursor() ? kitTheme().text.accent : kitTheme().text.base} wrapMode="none">
+												{`${idx() === scopeCursor() ? "› " : "  "}${choice.label}`}
+											</text>
+										</box>
+									)}
+								</For>
+							</scrollbox>
 						</box>
 					</Show>
 
 					<Show when={view() === "model"}>
 						<box flexDirection="column">
 							<text fg={kitTheme().text.accent}>
-								{t("orchestrator.config.picker.modelTitle", { role: t(`orchestrator.role.${pickingRole()}`) })}
+								{`${t("orchestrator.config.picker.modelTitle", { role: t(`orchestrator.role.${pickingRole()}`) })} (${filteredModels().length === 0 ? 0 : modelCursor() + 1}/${filteredModels().length})`}
 							</text>
-							<scrollbox height={Math.min(12, Math.max(4, filteredModels().length))} width={bodyWidth()}>
-								<For each={filteredModels()}>
-									{(item, idx) => (
-										<text
-											fg={idx() === modelCursor() ? kitTheme().text.accent : kitTheme().text.base}
-											wrapMode="none"
-										>
-											{`${idx() === modelCursor() ? "› " : "  "}${item.providerID}/${item.modelID}`}
-										</text>
-									)}
-								</For>
-							</scrollbox>
+							<box flexDirection="row" gap={1} height={1} flexShrink={0}>
+								<text fg={kitTheme().text.muted} wrapMode="none">/</text>
+								<input
+									placeholder={t("orchestrator.config.picker.filterPlaceholder")}
+									value={modelFilter()}
+									onInput={(next: string) => {
+										setModelFilter(next)
+										setModelCursor(0)
+										modelScroll?.scrollTo(0)
+									}}
+									ref={focusInput}
+								/>
+							</box>
+							<Show
+								when={filteredModels().length > 0}
+								fallback={<text fg={kitTheme().text.muted}>{t("orchestrator.config.picker.noMatches")}</text>}
+							>
+								<scrollbox
+									ref={(el: ScrollBoxRenderable) => {
+										modelScroll = el
+										queueMicrotask(() => syncScrollBoxToCursor(el, modelCursor(), filteredModels().length))
+									}}
+									scrollX={false}
+									scrollY={true}
+									height={modelViewportRows()}
+									width={bodyWidth()}
+								>
+									<For each={filteredModels()}>
+										{(item, idx) => (
+											<box
+												height={1}
+												flexShrink={0}
+												width="100%"
+												onMouseUp={() => {
+													setModelCursor(idx())
+													void selectPickedModel(item)
+												}}
+											>
+												<text
+													fg={idx() === modelCursor() ? kitTheme().text.accent : kitTheme().text.base}
+													wrapMode="none"
+												>
+													{`${idx() === modelCursor() ? "› " : "  "}${item.providerID}/${item.modelID}`}
+												</text>
+											</box>
+										)}
+									</For>
+								</scrollbox>
+							</Show>
 						</box>
 					</Show>
 
@@ -1024,13 +1239,38 @@ function OrchestratorConfigBody(props: {
 							<text fg={kitTheme().text.accent}>
 								{t("orchestrator.config.picker.effortTitle", { role: t(`orchestrator.role.${pickingRole()}`) })}
 							</text>
-							<For each={effortOptions()}>
-								{(item, idx) => (
-									<text fg={idx() === effortCursor() ? kitTheme().text.accent : kitTheme().text.base} wrapMode="none">
-										{`${idx() === effortCursor() ? "› " : "  "}${item === "" ? t("orchestrator.config.effortDefault") : item}`}
-									</text>
-								)}
-							</For>
+							<scrollbox
+								ref={(el: ScrollBoxRenderable) => {
+									effortScroll = el
+									queueMicrotask(() => syncScrollBoxToCursor(el, effortCursor(), effortOptions().length))
+								}}
+								scrollX={false}
+								scrollY={true}
+								height={Math.max(1, Math.min(effortOptions().length, Math.max(4, maxListRows() - 1)))}
+								width={bodyWidth()}
+							>
+								<For each={effortOptions()}>
+									{(item, idx) => (
+										<box
+											height={1}
+											flexShrink={0}
+											width="100%"
+											onMouseUp={() => {
+												setEffortCursor(idx())
+												const role = pickingRole()
+												mutateDraft((next) => {
+													next[role] = { ...next[role], effort: item }
+												})
+												setView("main")
+											}}
+										>
+											<text fg={idx() === effortCursor() ? kitTheme().text.accent : kitTheme().text.base} wrapMode="none">
+												{`${idx() === effortCursor() ? "› " : "  "}${item === "" ? t("orchestrator.config.effortDefault") : item}`}
+											</text>
+										</box>
+									)}
+								</For>
+							</scrollbox>
 						</box>
 					</Show>
 
