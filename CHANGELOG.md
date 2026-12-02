@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.31.2] - 2026-12-02
+
+### Fixed
+
+- Scroll `/orchestrator config` `<scrollbox>` viewports automatically to follow the active cursor (and pre-scroll to the configured model on open) across the model, effort, scope, and main lists; wire the inline model filter input, `PageUp`/`PageDown`/`Home`/`End` navigation, and fix `Keymap.createLayer` inline command bindings in `orchestrator-config.tsx` and `orchestrator-inspector.tsx`.
+
 ## [0.31.1] - 2026-12-01
 
 ### Changed
