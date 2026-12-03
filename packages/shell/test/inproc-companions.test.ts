@@ -51,7 +51,7 @@ describe('inproc companion catalog', () => {
     })
     expect(COMPANIONS.find((entry) => entry.short === 'orchestrator')).toMatchObject({
       name: '@aiwayds/dsh-orchestrator',
-      declaredRange: '^0.1.0',
+      declaredRange: '^0.2.0',
     })
   })
 
