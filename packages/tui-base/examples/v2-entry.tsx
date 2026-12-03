@@ -45,6 +45,7 @@ import { createSeamRows } from "../src/routes/session/seam-rows"
 import {
 	initialFooterProbeState,
 	markFooterProbeStarted,
+	resolveVirtualRouteEffort,
 	settleFooterProbe,
 	shouldStartFooterProbe,
 } from "../src/routes/session/footer-refresh"
@@ -205,6 +206,7 @@ function V2SessionPageBody(props: {
 	 * mounted, which the root ErrorBoundary answered with process.exit(2)). */
 	skillsSource: string
 	skillsCurated: string
+	onRendererReady?: (renderer: { isDestroyed?: boolean; destroy(): void; closed?: Promise<void> }) => void
 }) {
 	const seam = props.seam
 	// First-turn footer fix (pure-chat / no-tool path): journal message events
@@ -445,6 +447,7 @@ function V2SessionPageBody(props: {
 	// confirmation lifts it to full. The event may fire before mount, so an
 	// already-present capabilities snapshot applies too.
 	const renderer = useRenderer()
+	props.onRendererReady?.(renderer as unknown as { isDestroyed?: boolean; destroy(): void; closed?: Promise<void> })
 	// Shared resize-reactive terminal size (terminal-size.ts — ONE renderer
 	// listener serves every caller): feeds the splash hero's plugin-block
 	// cap/clip so a mid-splash resize recomputes instead of freezing the boot
@@ -670,21 +673,20 @@ function V2SessionPageBody(props: {
 			// Both sources answered: aggregate, then decide once (current wins
 			// over label; the default only when both are empty).
 			const decision = decideEffort(currentEffortWord, labelEffortWord)
-			// User directive: an unspecified think level defaults to HIGH.
-			// Display half: an explicit word (INCLUDING "off" and provider-native
-			// ids) always wins and is never coerced back; decideEffort has
-			// already resolved the default for the empty case.
 			setEffort(decision.display)
-			if (decision.explicit !== undefined || !seam.thinking) return
+			if (!seam.thinking || decision.explicit !== undefined) return
 			// Behavior half: write the default to the route only when the
-			// model's real ladder exposes "high" (a non-reasoning model keeps
-			// its native behavior). Explicit levels never reach this branch.
+			// model's real ladder exposes "high". Virtual orchestrator routes
+			// fall back to displaying "auto" without overwriting route effort.
 			void seam.thinking
 				.efforts()
 				.then((ladder) => {
 					if (seq !== footerRefreshSeq) return
 					const target = defaultEffortToApply(decision.explicit, ladder.map((entry) => entry.id))
-					return target ? seam.thinking!.selectEffort(target) : undefined
+					if (target !== undefined) return seam.thinking!.selectEffort(target)
+					const virtualEffort = resolveVirtualRouteEffort(ladder, model()?.providerID)
+					if (virtualEffort !== undefined) setEffort(virtualEffort)
+					return undefined
 				})
 				.catch(() => undefined)
 		}
@@ -1769,6 +1771,8 @@ export async function bootClientV2(options: {
 	}
 	/** Injected seam logger (inproc mode). */
 	bridgeCtx?: { logger: { info(...a: unknown[]): void; warn(...a: unknown[]): void; error(...a: unknown[]): void } }
+	/** Test hook overriding stdout write for the exit resume hint. */
+	writeExitHint?: (text: string) => void
 } = {}): Promise<ClientBootV2> {
 	const { shared, rfs, git, seamBootstrap, appendSystem, profileConstants } = await loadShell()
 	const workspace = process.cwd()
@@ -1965,10 +1969,23 @@ export async function bootClientV2(options: {
 	// tracking scopes re-render on the flip.
 	applyI18nConfig(seam.configLoad?.())
 
+	let activeRenderer: { isDestroyed?: boolean; destroy(): void; closed?: Promise<void> } | undefined
 	let shutdownPromise: Promise<void> | null = null
 	const shutdown = (): Promise<void> => {
 		shutdownPromise ??= (async () => {
 			shared.bootCallOrder.push("shutdown")
+			const resumeSessionId = seam.currentSessionId() ?? seam.stagedSessionId?.()
+			if (activeRenderer !== undefined && !activeRenderer.isDestroyed) {
+				try {
+					activeRenderer.destroy()
+					await Promise.race([
+						activeRenderer.closed,
+						new Promise<void>((resolve) => setTimeout(resolve, 250)),
+					])
+				} catch {
+					/* best-effort renderer teardown before printing resume hint */
+				}
+			}
 			// T9: the bridge owns its child-process lifecycle. Only dispose the
 			// seam and close the stdio transport — no heartbeat, watchdog,
 			// last-one grace, host.release() or idle reaper.
@@ -1978,6 +1995,14 @@ export async function bootClientV2(options: {
 				/* best-effort — a dead bridge must not block quit */
 			}
 			options.bridgeTransport?.close?.()
+			const resumeHint = shared.formatExitResumeHint(resumeSessionId)
+			if (resumeHint !== undefined) {
+				try {
+					;(options.writeExitHint ?? ((text: string) => process.stdout.write(text)))(resumeHint)
+				} catch {
+					/* stdout may already be closed on SIGHUP */
+				}
+			}
 		})()
 		return shutdownPromise
 	}
@@ -2043,6 +2068,9 @@ export async function bootClientV2(options: {
 																					// from the children getters (the exit-2 bug).
 																					skillsSource: skillsManagerRoots.source,
 																					skillsCurated: skillsManagerRoots.curated,
+																					onRendererReady: (renderer) => {
+																						activeRenderer = renderer
+																					},
 																				})
 																			},
 																		})

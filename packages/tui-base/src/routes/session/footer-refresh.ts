@@ -107,3 +107,17 @@ export function settleFooterProbe(state: FooterProbeState, infoObtained: boolean
 	if (infoObtained) return initialFooterProbeState()
 	return { ...state, inFlight: false }
 }
+
+/**
+ * Fallback effort for the virtual `dsh-orchestrator` route when no explicit
+ * reasoningEffort has been written onto `model/selection`: prefer `"auto"` (or
+ * the ladder's sole entry) instead of coercing to `"high"`.
+ */
+export function resolveVirtualRouteEffort(
+	ladder: readonly { id: string }[] | readonly string[],
+	providerID?: string,
+): string | undefined {
+	if (providerID !== "dsh-orchestrator") return undefined
+	const ids = ladder.map((entry) => (typeof entry === "string" ? entry : entry.id))
+	return ids.find((id) => id === "auto") ?? ids[0] ?? "auto"
+}

@@ -2780,10 +2780,14 @@ export class BridgeSessionSeam implements SessionSeam {
 			// A live route IS the session's truth: when it carries no effort, the
 			// answer is undefined (that model has no reasoning effort), NOT the
 			// deployment default's effort for a different route.
-			if (live !== undefined) return live.reasoningEffort
+			if (live !== undefined) {
+				if (live.reasoningEffort !== undefined) return live.reasoningEffort
+				return live.providerID === "dsh-orchestrator" ? "auto" : undefined
+			}
 			// No session / journal silent: the deployment default still names an effort.
 			const fallback = await this.#defaultModelRoute()
-			return fallback?.reasoningEffort
+			if (fallback?.reasoningEffort !== undefined) return fallback.reasoningEffort
+			return fallback?.providerID === "dsh-orchestrator" ? "auto" : undefined
 		},
 		selectEffort: async (effort) => {
 			// Mirror selectModel's effort arm: the host's session/selectModel
@@ -3866,7 +3870,8 @@ export class BridgeSessionSeam implements SessionSeam {
 		if (
 			stats.contextWindowKey !== undefined &&
 			stats.selectionKey !== undefined &&
-			stats.contextWindowKey !== stats.selectionKey
+			stats.contextWindowKey !== stats.selectionKey &&
+			!stats.selectionKey.startsWith("dsh-orchestrator/")
 		) return null // window belongs to a different route — degrade, never a wrong denominator
 		return stats.contextWindow
 	}

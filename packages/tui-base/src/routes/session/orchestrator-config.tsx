@@ -298,6 +298,61 @@ export function hasOrchestratorSettings(doc: SeamSettingsDocument | undefined): 
 	return doc?.namespaces.some((ns) => ns.ns === ORCHESTRATOR_CONFIG_NS) === true
 }
 
+/**
+ * Enable `dsh-orchestrator` automatically once both distinct routes are
+ * configured, unless the operator explicitly toggled `enabled` in this edit
+ * pass. Mirrors `dsh-orchestrator`'s own `/orchestrator config` wizard.
+ */
+export function autoEnableIfReady(
+	draft: OrchestratorConfigDraft,
+	enabledExplicitlySet: boolean,
+): OrchestratorConfigDraft {
+	if (
+		!enabledExplicitlySet &&
+		!draft.enabled &&
+		isRouteReady(draft.planner) &&
+		isRouteReady(draft.executor) &&
+		!sameRouteConfig(draft.planner, draft.executor)
+	) {
+		return { ...draft, enabled: true }
+	}
+	return draft
+}
+
+/**
+ * Resolve settings mutation ops to flip `enabled: true` when routes are already
+ * configured & distinct in `doc`, or `undefined` when already enabled or
+ * unconfigured. Used by `/orchestrator on` when `dsh-orchestrator` rejects
+ * activation solely because `enabled` defaulted to `false`.
+ */
+export function enableOrchestratorOpsForDoc(
+	doc: SeamSettingsDocument | undefined,
+	cwd: string,
+): { ops: SeamSettingsOp[]; revision: number | undefined } | undefined {
+	const desc = doc?.namespaces.find((entry) => entry.ns === ORCHESTRATOR_CONFIG_NS)
+	if (desc === undefined) return undefined
+	const raw = isObj(desc.value) ? desc.value : {}
+	const scoped = workspaceScopedOf(raw)
+	const overrides = workspaceOverridesOf(raw)
+	const globalDraft = normalizeOrchestratorConfig(raw)
+	const scopedPath = scoped ? matchWorkspaceKey(overrides, cwd) : undefined
+	const previousOverride = scopedPath === undefined ? undefined : (overrides[scopedPath] ?? {})
+	const effective = scopedPath === undefined ? globalDraft : appliedWorkspaceConfig(globalDraft, previousOverride)
+	if (effective.enabled) return undefined
+	if (!isRouteReady(effective.planner) || !isRouteReady(effective.executor)) return undefined
+	if (sameRouteConfig(effective.planner, effective.executor)) return undefined
+	return {
+		ops: [
+			{
+				op: "set",
+				path: scopedPath !== undefined ? ["workspaces", scopedPath, "enabled"] : ["enabled"],
+				value: true,
+			},
+		],
+		revision: desc.revision,
+	}
+}
+
 export function filterSelectableOrchestratorModels(catalog: readonly SeamProviderModel[]): SeamProviderModel[] {
 	return catalog.filter((m) => m.providerID !== ORCHESTRATOR_PROVIDER)
 }
@@ -398,6 +453,7 @@ function OrchestratorConfigBody(props: {
 	const [status, setStatus] = createSignal<string | undefined>(undefined)
 	const [statusKind, setStatusKind] = createSignal<"info" | "warn" | "error">("info")
 	const [confirmEsc, setConfirmEsc] = createSignal(false)
+	const [enabledExplicitlySet, setEnabledExplicitlySet] = createSignal(false)
 
 	const [view, setView] = createSignal<ConfigView>("main")
 	const [cursor, setCursor] = createSignal(0)
@@ -469,6 +525,7 @@ function OrchestratorConfigBody(props: {
 				setStatus(t("orchestrator.config.unavailable"))
 				setStatusKind("warn")
 			}
+			setEnabledExplicitlySet(false)
 		} catch (error) {
 			setStatus(error instanceof Error ? error.message : String(error))
 			setStatusKind("error")
@@ -657,6 +714,7 @@ function OrchestratorConfigBody(props: {
 			}
 			setDraft(undefined)
 			setConfirmEsc(false)
+			setEnabledExplicitlySet(false)
 			setStatus(t("orchestrator.config.saved"))
 			setStatusKind("info")
 		} catch (error) {
@@ -720,12 +778,15 @@ function OrchestratorConfigBody(props: {
 
 	async function selectPickedModel(picked: SeamProviderModel): Promise<void> {
 		const role = pickingRole()
+		const explicitEnabled = enabledExplicitlySet()
 		mutateDraft((next) => {
 			next[role] = {
 				provider: picked.providerID,
 				model: picked.modelID,
 				effort: "",
 			}
+			const updated = autoEnableIfReady(next, explicitEnabled)
+			next.enabled = updated.enabled
 		})
 		await openEffortPicker(role)
 	}
@@ -745,6 +806,7 @@ function OrchestratorConfigBody(props: {
 			if (outcome.document !== undefined) setDoc(outcome.document)
 			if (scope() === path) setScope(GLOBAL_SCOPE)
 			setDraft(undefined)
+			setEnabledExplicitlySet(false)
 			setStatus(t("orchestrator.config.workspaceRemoved", { path }))
 			setStatusKind("info")
 		} catch (error) {
@@ -760,6 +822,7 @@ function OrchestratorConfigBody(props: {
 		if (draft() !== undefined && current.scopedPath === undefined) {
 			setDraft(undefined)
 			setConfirmEsc(false)
+			setEnabledExplicitlySet(false)
 			setStatus(t("orchestrator.config.discarded"))
 			setStatusKind("info")
 			return
@@ -771,6 +834,7 @@ function OrchestratorConfigBody(props: {
 				executor: { ...current.globalDraft.executor },
 			})
 			setConfirmEsc(false)
+			setEnabledExplicitlySet(false)
 			setStatus(t("orchestrator.config.workspaceResetStaged"))
 			setStatusKind("info")
 		}
@@ -784,6 +848,7 @@ function OrchestratorConfigBody(props: {
 				setView("scope")
 				return
 			case "enabled":
+				setEnabledExplicitlySet(true)
 				mutateDraft((next) => {
 					next.enabled = !next.enabled
 				})
@@ -858,6 +923,7 @@ function OrchestratorConfigBody(props: {
 		if (clean !== "") {
 			setScope(clean)
 			setDraft(undefined)
+			setEnabledExplicitlySet(false)
 		}
 		setView("main")
 	}
@@ -919,6 +985,7 @@ function OrchestratorConfigBody(props: {
 					setScope(picked.id)
 					setDraft(undefined)
 					setConfirmEsc(false)
+					setEnabledExplicitlySet(false)
 					setView("main")
 					return true
 				}
@@ -931,8 +998,11 @@ function OrchestratorConfigBody(props: {
 					const choice = effortOptions()[effortCursor()]
 					if (choice !== undefined) {
 						const role = pickingRole()
+						const explicitEnabled = enabledExplicitlySet()
 						mutateDraft((next) => {
 							next[role] = { ...next[role], effort: choice }
+							const updated = autoEnableIfReady(next, explicitEnabled)
+							next.enabled = updated.enabled
 						})
 					}
 					setView("main")

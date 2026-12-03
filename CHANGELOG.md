@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.31.3] - 2026-12-03
+
+### Changed
+
+- Admit `@aiwayds/dsh-orchestrator` `0.2.x` (`^0.2.0`) in `inproc-companions.mjs`.
+
+### Fixed
+
+- Auto-enable `dsh-orchestrator` (`enabled: true`) when routes are ready via `/orchestrator config` save or `/orchestrator on` retry, and refresh the footer immediately.
+- Adapt footer for virtual `dsh-orchestrator` routes by preserving `contextWindow` from `request/context` and defaulting omitted `reasoningEffort` to `auto`.
+- Guard `verticalScrollBar.off` cleanup in `transcript.tsx`, `session-tabs.tsx`, and `autocomplete.tsx` against destroyed renderer/scrollbox instances (`SessionClosed`).
+- Print `dsh-opentui --session <id>` resume hint on exit when a session ID is active.
+
 ## [0.31.2] - 2026-12-02
 
 ### Fixed

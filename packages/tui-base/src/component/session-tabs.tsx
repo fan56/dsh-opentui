@@ -637,7 +637,9 @@ function VerticalSessionTabs(props: {
   let rail: { screenX: number; screenY: number } | undefined
   let scroll: ScrollBoxRenderable | undefined
   const updateScroll = () => setScrollTop(scroll?.scrollTop ?? 0)
-  onCleanup(() => scroll?.verticalScrollBar.off("change", updateScroll))
+  onCleanup(() => {
+    if (!renderer.isDestroyed && scroll && !scroll.isDestroyed) scroll.verticalScrollBar.off("change", updateScroll)
+  })
   let didDrag = false
   let addPressed = false
   // A captured drag ends with a synthetic up on its drop target; do not turn that into a click.

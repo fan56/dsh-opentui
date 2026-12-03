@@ -3,7 +3,9 @@ import { bundledLocalesDir, loadLocales, setLanguages } from "@dsh-opentui/i18n"
 import {
 	ORCHESTRATOR_LIMITS,
 	appliedWorkspaceConfig,
+	autoEnableIfReady,
 	diffOrchestratorOps,
+	enableOrchestratorOpsForDoc,
 	filterSelectableOrchestratorModels,
 	hasOrchestratorSettings,
 	normalizeOrchestratorConfig,
@@ -108,5 +110,67 @@ describe("orchestrator configuration logic (E6)", () => {
 			"/plugins",
 			"/orchestrator config",
 		])
+	})
+
+	test("autoEnableIfReady enables once distinct planner & executor are set unless explicitly toggled", () => {
+		const incomplete = normalizeOrchestratorConfig({
+			planner: { provider: "a", model: "m1", effort: "" },
+		})
+		expect(autoEnableIfReady(incomplete, false).enabled).toBe(false)
+
+		const ready = normalizeOrchestratorConfig({
+			planner: { provider: "a", model: "m1", effort: "" },
+			executor: { provider: "b", model: "m2", effort: "" },
+		})
+		expect(autoEnableIfReady(ready, false).enabled).toBe(true)
+		expect(autoEnableIfReady(ready, true).enabled).toBe(false)
+
+		const same = normalizeOrchestratorConfig({
+			planner: { provider: "a", model: "m1", effort: "" },
+			executor: { provider: "a", model: "m1", effort: "" },
+		})
+		expect(autoEnableIfReady(same, false).enabled).toBe(false)
+	})
+
+	test("enableOrchestratorOpsForDoc resolves global or workspace enable ops when routes are ready", () => {
+		const doc = {
+			writable: true,
+			namespaces: [
+				{
+					ns: "dsh-orchestrator",
+					revision: 4,
+					value: {
+						planner: { provider: "zai", model: "glm-5.4", effort: "high" },
+						executor: { provider: "zai", model: "glm-5.3-flash", effort: "max" },
+					},
+				},
+			],
+		}
+		expect(enableOrchestratorOpsForDoc(doc, "/repo/a")).toEqual({
+			ops: [{ op: "set", path: ["enabled"], value: true }],
+			revision: 4,
+		})
+
+		const scopedDoc = {
+			writable: true,
+			namespaces: [
+				{
+					ns: "dsh-orchestrator",
+					revision: 7,
+					value: {
+						workspaceScoped: true,
+						planner: { provider: "zai", model: "glm-5.4", effort: "high" },
+						executor: { provider: "zai", model: "glm-5.3-flash", effort: "max" },
+						workspaces: {
+							"/repo/a": { enabled: false },
+						},
+					},
+				},
+			],
+		}
+		expect(enableOrchestratorOpsForDoc(scopedDoc, "/repo/a/sub")).toEqual({
+			ops: [{ op: "set", path: ["workspaces", "/repo/a", "enabled"], value: true }],
+			revision: 7,
+		})
 	})
 })

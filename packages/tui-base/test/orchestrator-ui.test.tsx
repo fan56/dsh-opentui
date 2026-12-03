@@ -9,7 +9,7 @@ import { OrchestratorFinalCard, OrchestratorPhaseCard } from "../src/routes/sess
 import { buildInspectorTabLines } from "../src/routes/session/orchestrator-inspector"
 import { ORCHESTRATOR_ROLE_RECORD, OrchestratorStateFold } from "../src/routes/session/orchestrator-state"
 import { TuiKeybind } from "../src/config/keybind"
-import { mergeHostCommands, runOrchestratorCommand, type SlashCommandContext } from "../src/routes/session/commands"
+import { coreCommands, mergeHostCommands, runOrchestratorCommand, type SlashCommandContext } from "../src/routes/session/commands"
 import type { SeamSessionEvent, SessionSeam } from "../src/seams/session"
 import { WidgetsDock } from "../src/routes/session/widgets-dock"
 import { stringWidth } from "../src/util/string-width"
@@ -329,5 +329,110 @@ describe("orchestrator UI, seam-rows & routing (E4, E5, E7, E9)", () => {
 		const merged = mergeHostCommands([], [{ name: "orchestrator", description: "orch" }], { t: (k) => k })
 		await merged[0]!.run(fallbackCtx, "config")
 		expect(mock.calls).toEqual(["host:/orchestrator status", "host:/orchestrator config"])
+	})
+
+	test("/orchestrator on auto-enables settings and retries when host rejects only for disabled config", async () => {
+		let enabled = false
+		let footerRefreshes = 0
+		const mutateCalls: Array<{ ns: string; ops: unknown[]; revision?: number }> = []
+		const calls: string[] = []
+		const seam = {
+			hostCommands: {
+				available: () => true,
+				list: async () => [{ name: "orchestrator", description: "Control orchestrator" }],
+				execute: async (line: string) => {
+					calls.push(`host:${line}`)
+					if (line === "/orchestrator on" && !enabled) {
+						return { text: "Orchestrator is disabled (config `enabled`)." }
+					}
+					return { text: "Orchestrator on — you are the planner." }
+				},
+				refresh: () => {},
+			},
+			settings: {
+				describe: async () => ({
+					writable: true,
+					namespaces: [
+						{
+							ns: "dsh-orchestrator",
+							revision: 3,
+							value: {
+								enabled,
+								planner: { provider: "zai", model: "glm-5.4", effort: "high" },
+								executor: { provider: "zai", model: "glm-5.3-flash", effort: "max" },
+							},
+						},
+					],
+				}),
+				mutate: async (ns: string, ops: unknown[], revision?: number) => {
+					mutateCalls.push({ ns, ops, revision })
+					enabled = true
+					return { ok: true, revision: 4 }
+				},
+			},
+		} as unknown as SessionSeam
+
+		const said: string[] = []
+		const ctx: SlashCommandContext = {
+			seam,
+			say: (msg) => said.push(msg),
+			clear: () => {},
+			reload: () => {},
+			quit: () => {},
+			pickOne: async () => undefined,
+			refreshFooter: () => {
+				footerRefreshes += 1
+			},
+		}
+		await runOrchestratorCommand(ctx, "on")
+		expect(mutateCalls).toEqual([
+			{ ns: "dsh-orchestrator", ops: [{ op: "set", path: ["enabled"], value: true }], revision: 3 },
+		])
+		expect(calls).toEqual(["host:/orchestrator on", "host:/orchestrator on"])
+		expect(said).toEqual(["Orchestrator on — you are the planner."])
+		expect(footerRefreshes).toBe(1)
+	})
+
+	test("/model selecting dsh-orchestrator/orchestrator switches model without overwriting effort", async () => {
+		const selectedEfforts: Array<string | undefined> = []
+		const selectedModels: Array<[string, string]> = []
+		let footerRefreshes = 0
+		const seam = {
+			modelCatalog: async () => [{ providerID: "dsh-orchestrator", modelID: "orchestrator" }],
+			currentModelSelection: async () => ({ providerID: "zai", modelID: "glm-5.4" }),
+			selectModel: async (p: string, m: string) => {
+				selectedModels.push([p, m])
+			},
+			thinking: {
+				efforts: async () => [{ id: "auto", name: "Auto" }],
+				effortsFor: async () => [{ id: "auto", name: "Auto" }],
+				currentEffort: async () => undefined,
+				selectEffort: async (effort: string | undefined) => {
+					selectedEfforts.push(effort)
+				},
+			},
+		} as unknown as SessionSeam
+
+		const modelCmd = coreCommands().find((c) => c.name === "/model")!
+		const said: string[] = []
+		const ctx: SlashCommandContext = {
+			seam,
+			say: (msg) => said.push(msg),
+			clear: () => {},
+			reload: () => {},
+			quit: () => {},
+			pickOne: async () => "dsh-orchestrator/orchestrator",
+			refreshFooter: () => {
+				footerRefreshes += 1
+			},
+		}
+		await modelCmd.run(ctx, "")
+		await modelCmd.run(ctx, "dsh-orchestrator/orchestrator")
+		expect(selectedModels).toEqual([
+			["dsh-orchestrator", "orchestrator"],
+			["dsh-orchestrator", "orchestrator"],
+		])
+		expect(selectedEfforts).toEqual([])
+		expect(footerRefreshes).toBe(2)
 	})
 })

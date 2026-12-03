@@ -14,6 +14,16 @@ export const SHUTDOWN_GRACE_MS = 2_500
 /** Order the boot ran in (tests assert start-before-render etc.). */
 export const bootCallOrder: string[] = []
 
+/**
+ * Format the CLI resume command printed after TUI exit so the user can jump
+ * directly back into the exited session (`dsh-opentui --session <id>`).
+ */
+export function formatExitResumeHint(sessionId: string | undefined): string | undefined {
+	const trimmed = sessionId?.trim()
+	if (!trimmed) return undefined
+	return `\nResume this session:\n  dsh-opentui --session ${trimmed}\n`
+}
+
 /** Route every client exit path (/quit, Ctrl+C, Ctrl+D, SIGTERM…) through
  * the clean shutdown, force-completing after the grace. `target` is the
  * process-like surface (injectable for tests). */

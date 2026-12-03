@@ -564,7 +564,9 @@ export function Transcript(props: TranscriptProps) {
 	}
 
 	onCleanup(() => {
-		if (transcriptScroll && !transcriptScroll.isDestroyed) transcriptScroll.verticalScrollBar.off("change", syncAway)
+		if (!renderer.isDestroyed && transcriptScroll && !transcriptScroll.isDestroyed) {
+			transcriptScroll.verticalScrollBar.off("change", syncAway)
+		}
 		props.scrollRef?.(undefined)
 	})
 
