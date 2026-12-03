@@ -390,9 +390,11 @@ jobs:
               --scenario=all --json > "$REPORT"
           VERIFIER_RC=$?
           set -e
-          node - "$REPORT" <<'NODE'
-          const fs = require('node:fs')
+          node --input-type=module - "$REPORT" "$GITHUB_WORKSPACE" <<'NODE'
+          import fs from 'node:fs'
           const report = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'))
+          const { DEFAULT_COMPANION_IDS } = await import(`${process.argv[3]}/packages/shell/scripts/lib/companion-policy.mjs`)
+          const expected = DEFAULT_COMPANION_IDS.length
           const required = [
             'positive:exit0',
             'profile:exists',
@@ -403,13 +405,13 @@ jobs:
           const bad = required.filter((name) => report.checks.find((check) => check.name === name)?.status !== 'PASS')
           if (report.scenario !== 'all' || report.result !== 'PASS'
               || report.scenarioStatus?.positive !== 'PASS'
-              || report.desiredCompanionIds?.length !== 12 || report.desiredCompanions?.length !== 12
+              || report.desiredCompanionIds?.length !== expected || report.desiredCompanions?.length !== expected
               || bad.length > 0) {
-            console.error(`pass 2 assertion failed: ${bad.join(', ') || 'positive scenario or 12-companion contract missing'}`)
+            console.error(`pass 2 assertion failed: ${bad.join(', ') || `positive scenario or ${expected}-companion contract missing`}`)
             process.exit(1)
           }
           const notRun = report.checks.filter((check) => check.status === 'NOT RUN')
-          console.log(`pass 2 PASS: positive scenario installed all 12 policy companions; ${notRun.length} NOT RUN check(s)`)
+          console.log(`pass 2 PASS: positive scenario installed all ${expected} policy companions; ${notRun.length} NOT RUN check(s)`)
           if (notRun.length === 0) console.log('NOT RUN <none>')
           for (const check of notRun) {
             console.log(`NOT RUN ${check.name}${check.detail ? ` — ${check.detail}` : ''}`)
