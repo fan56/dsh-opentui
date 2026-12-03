@@ -124,6 +124,48 @@ export const COMPANIONS = Object.freeze([
     defaultOn: true,
     reason: 'added as default companion for Planner/Executor multi-agent loop orchestration surfaced in /orchestrator and /model.',
   }),
+  Object.freeze({
+    name: '@aiwayds/dsh-agent-dispatch',
+    short: 'agent-dispatch',
+    declaredRange: '^0.3.1',
+    defaultOn: true,
+    reason: 'added as default companion for pre-tool agent dispatch (Jev-keyed) routing follow-up work to named subagents through the registry roster.',
+  }),
+  Object.freeze({
+    name: '@aiwayds/dsh-dcp',
+    short: 'dcp',
+    declaredRange: '^0.15.0',
+    defaultOn: true,
+    reason: 'added as default companion for context compression (/dcp) with pressure, round and model-switch triggers.',
+  }),
+  Object.freeze({
+    name: '@aiwayds/dsh-feishu',
+    short: 'feishu',
+    declaredRange: '^0.18.1',
+    defaultOn: true,
+    reason: 'added as default companion for Feishu/Lark bot onboarding, card interactions and background push.',
+  }),
+  Object.freeze({
+    name: '@aiwayds/dsh-workflow',
+    short: 'workflow',
+    declaredRange: '^0.2.3',
+    defaultOn: true,
+    reason: 'added as default companion for durable declarative YAML workflows (/workflow run with phases and foreach fan-out); dropped from the default roster on 2026-11-24, re-admitted 2026-12 per user request.',
+  }),
+  Object.freeze({
+    name: '@aiwayds/dsh-web-search-tavily',
+    short: 'web-search-tavily',
+    declaredRange: '^0.7.0',
+    defaultOn: true,
+    reason: 'added as default companion for Tavily-backed web search alongside the keyless anysearch row.',
+  }),
+  Object.freeze({
+    name: '@aiwayds/dsh-llm-proxy',
+    short: 'llm-proxy',
+    declaredRange: '^0.8.1',
+    defaultOn: true,
+    reason: 'added as default companion for process-level LLM request routing (undici dispatcher) behind the inproc network surface.',
+  }),
 ])
 
 /** True unless the master switch is explicitly disabled. */

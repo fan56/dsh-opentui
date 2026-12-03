@@ -31,13 +31,13 @@ describe('inproc companion catalog', () => {
   test('policy IDs and default-on catalog IDs match exactly', () => {
     const catalogIds = COMPANIONS.map((entry) => entry.short)
     const defaultOnIds = COMPANIONS.filter((entry) => entry.defaultOn).map((entry) => entry.short)
-    expect(DEFAULT_COMPANION_IDS).toHaveLength(12)
+    expect(DEFAULT_COMPANION_IDS).toHaveLength(18)
     expect(new Set(DEFAULT_COMPANION_IDS).size).toBe(DEFAULT_COMPANION_IDS.length)
     expect([...DEFAULT_COMPANION_IDS].sort()).toEqual([...defaultOnIds].sort())
     for (const id of DEFAULT_COMPANION_IDS) expect(catalogIds).toContain(id)
   })
 
-  test('the eight former opt-ins plus topics-memory, cron, and orchestrator are default-on', () => {
+  test('every default-roster ID is default-on (former opt-ins plus the 2026-12 re-admitted six)', () => {
     for (const id of DEFAULT_COMPANION_IDS.filter((id) => id !== 'registry')) {
       expect(COMPANIONS.find((entry) => entry.short === id)?.defaultOn).toBe(true)
     }
@@ -99,13 +99,13 @@ describe('companion selection + switch', () => {
     expect(defaults).toEqual(DEFAULT_COMPANION_IDS)
     expect(selectCompanions({ [COMPANIONS_ENV]: '' }).map((entry) => entry.short)).toEqual(DEFAULT_COMPANION_IDS)
     expect(defaults).toContain('registry')
-    expect(defaults).not.toContain('workflow')
+    expect(defaults).toContain('workflow')
   })
 
   test('unset or truthy master switch enables; 0/false/off disables', () => {
-    expect(selectCompanions({})).toHaveLength(12)
-    expect(selectCompanions({ [COMPANION_LATEST_ENV]: '' })).toHaveLength(12)
-    expect(selectCompanions({ [COMPANION_LATEST_ENV]: '1' })).toHaveLength(12)
+    expect(selectCompanions({})).toHaveLength(18)
+    expect(selectCompanions({ [COMPANION_LATEST_ENV]: '' })).toHaveLength(18)
+    expect(selectCompanions({ [COMPANION_LATEST_ENV]: '1' })).toHaveLength(18)
     for (const value of ['0', 'false', 'OFF', ' off ']) {
       expect(selectCompanions({ [COMPANION_LATEST_ENV]: value })).toEqual([])
     }
