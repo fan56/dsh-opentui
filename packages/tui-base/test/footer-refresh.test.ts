@@ -12,6 +12,7 @@ import {
 	FOOTER_PROBE_MIN_INTERVAL_MS,
 	initialFooterProbeState,
 	markFooterProbeStarted,
+	resolveVirtualRouteEffort,
 	settleFooterProbe,
 	shouldRefreshFooter,
 	shouldStartFooterProbe,
@@ -146,4 +147,10 @@ test("first-turn transition: unknown count hides 💬; one re-read paints the ms
 	expect(state.inFlight).toBe(false)
 	remote = { messageCount: 11, msgCount: 9 }
 	expect(sessionFooterSegments({ msg: remote.msgCount }).some((s) => s.text === "💬 9 msgs")).toBe(true)
+})
+
+test("resolveVirtualRouteEffort picks auto for dsh-orchestrator and ignores normal providers", () => {
+	expect(resolveVirtualRouteEffort([{ id: "auto" }], "dsh-orchestrator")).toBe("auto")
+	expect(resolveVirtualRouteEffort([{ id: "auto" }], "openai")).toBeUndefined()
+	expect(resolveVirtualRouteEffort([], "dsh-orchestrator")).toBe("auto")
 })

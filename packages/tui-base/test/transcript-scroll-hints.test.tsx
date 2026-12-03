@@ -529,4 +529,25 @@ describe("away hint real render", () => {
 		expect(h.scroll().scrollTop).toBe(h.max())
 		expect(h.frame()).not.toContain("Jump to latest")
 	})
+
+	test("Transcript teardown during renderer.destroy() does not throw SessionClosed", async () => {
+		const seam = new NullSessionSeam()
+		const originalConsoleError = console.error
+		const errors: unknown[] = []
+		console.error = (...args: unknown[]) => {
+			errors.push(args)
+		}
+		try {
+			const setup = await testRender(
+				() => <Transcript seam={seam} scrollbar={true} focused={() => false} />,
+				{ width: 80, height: 24, useMouse: false },
+			)
+			await setup.renderOnce()
+			setup.renderer.destroy()
+			await Bun.sleep(20)
+			expect(errors.some((entry) => String(entry).includes("SessionClosed"))).toBe(false)
+		} finally {
+			console.error = originalConsoleError
+		}
+	})
 })

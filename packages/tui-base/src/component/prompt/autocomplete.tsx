@@ -851,7 +851,9 @@ export function Autocomplete(props: {
   })
 
   let scroll: ScrollBoxRenderable | undefined
-  onCleanup(() => scroll?.verticalScrollBar.off("change", syncSelectionWindow))
+  onCleanup(() => {
+    if (!renderer.isDestroyed && scroll && !scroll.isDestroyed) scroll.verticalScrollBar.off("change", syncSelectionWindow)
+  })
   const scrollAcceleration = createMemo(() => getScrollAcceleration(config))
   const emptyMessage = createMemo(() => {
     const fileSearch = visibleFiles()

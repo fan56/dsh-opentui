@@ -9,6 +9,7 @@ import {
 	type BridgeReplayRow,
 	type BridgeTransport,
 } from "../src/client/bridge-session-seam.ts"
+import { formatExitResumeHint } from "../src/client/boot-shared.ts"
 import type { SeamSessionEvent } from "../../tui-base/src/seams/session.ts"
 
 function createMockTransport(replayRows: BridgeReplayRow[]) {
@@ -148,6 +149,77 @@ describe("BridgeSessionSeam orchestrator integration (E2)", () => {
 				seq: 3,
 				eventType: "step/start",
 			})
+		} finally {
+			await seam.dispose()
+			rmSync(home, { recursive: true, force: true })
+		}
+	})
+
+	test("contextWindow survives when virtual dsh-orchestrator route wraps real request/context model", async () => {
+		const replayRows: BridgeReplayRow[] = [
+			{ seq: 1, type: "model/selection", payload: { provider: "dsh-orchestrator", model: "orchestrator" } },
+			{ seq: 2, type: "request/context", payload: { provider: "zai-coding-cn", model: "glm-5.4", contextWindow: 1000000 } },
+			{ seq: 3, type: "assistant/message", payload: { usage: { total: 4200, prompt: 4000, cacheRead: 0, cacheWrite: 0 } } },
+		]
+		let onEvent: ((frame: BridgeEventFrame) => void) | undefined
+		const transport: BridgeTransport = {
+			async request(method: string) {
+				if (method === "journal.replay") return { rows: replayRows, cursor: replayRows.length + 1 }
+				if (method === "session.open") return { sessionId: "sess-orch-1" }
+				if (method === "session.send") return { turnId: "t-ctx-1" }
+				if (method === "session.list") return { items: [] }
+				if (method === "model.currentSelection") return { selected: { provider: "dsh-orchestrator", model: "orchestrator" } }
+				return {}
+			},
+			onEvent(cb) {
+				onEvent = cb
+				return () => {
+					onEvent = undefined
+				}
+			},
+		}
+		const home = mkdtempSync(join(tmpdir(), "dsh-orch-ctx-"))
+		const seam = new BridgeSessionSeam({
+			transport,
+			ctx: { logger: { info() {}, warn() {}, error() {} } },
+			dshHome: home,
+		})
+		try {
+			seam.resumeSession("sess-orch-1")
+			const turnDone = seam.turn("hi", {})
+			await Bun.sleep(5)
+			onEvent?.({ type: "turn.end", payload: { turnId: "t-ctx-1", text: "" } })
+			await turnDone
+			const info = await seam.sessionInfo()
+			expect(info?.model).toBe("dsh-orchestrator/orchestrator")
+			expect(info?.contextWindow).toBe(1000000)
+			expect(seam.contextWindow()).toBe(1000000)
+		} finally {
+			await seam.dispose()
+			rmSync(home, { recursive: true, force: true })
+		}
+	})
+
+	test("formatExitResumeHint prints --session <id> command only when sessionId is present", () => {
+		expect(formatExitResumeHint(undefined)).toBeUndefined()
+		expect(formatExitResumeHint("   ")).toBeUndefined()
+		expect(formatExitResumeHint("sess-abc-123")).toBe("\nResume this session:\n  dsh-opentui --session sess-abc-123\n")
+	})
+
+	test("thinking.currentEffort defaults to auto for dsh-orchestrator when reasoningEffort is omitted", async () => {
+		const replayRows: BridgeReplayRow[] = [
+			{ seq: 1, type: "model/selection", payload: { provider: "dsh-orchestrator", model: "orchestrator" } },
+		]
+		const mock = createMockTransport(replayRows)
+		const home = mkdtempSync(join(tmpdir(), "dsh-orch-effort-"))
+		const seam = new BridgeSessionSeam({
+			transport: mock.transport,
+			ctx: { logger: { info() {}, warn() {}, error() {} } },
+			dshHome: home,
+		})
+		try {
+			seam.resumeSession("sess-orch-1")
+			expect(await seam.thinking.currentEffort()).toBe("auto")
 		} finally {
 			await seam.dispose()
 			rmSync(home, { recursive: true, force: true })

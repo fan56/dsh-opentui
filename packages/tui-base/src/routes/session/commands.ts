@@ -94,6 +94,8 @@ import {
 } from "./command-families/prune"
 import { findPresetRow, presetNextRow } from "./command-families/preset"
 import { cwdBasename, isRiskPermissionPreset } from "./command-families/permission-cwd"
+import { ORCHESTRATOR_CONFIG_NS, enableOrchestratorOpsForDoc } from "./orchestrator-config"
+import { commitHostWrite } from "./settings-panel"
 
 export {
 	pruneReasonLabel,
@@ -244,7 +246,33 @@ export async function runOrchestratorCommand(
 	const line = trimmed !== "" ? `/orchestrator ${trimmed}` : "/orchestrator"
 	if (ctx.seam?.hostCommands === undefined) return "not-found"
 	try {
-		const result = await ctx.seam.hostCommands.execute(line)
+		let result = await ctx.seam.hostCommands.execute(line)
+		if (
+			sub === "on" &&
+			typeof result?.text === "string" &&
+			/disabled\s*\(config/i.test(result.text) &&
+			ctx.seam.settings !== undefined
+		) {
+			try {
+				const doc = await ctx.seam.settings.describe()
+				const auto = doc.writable ? enableOrchestratorOpsForDoc(doc, process.cwd()) : undefined
+				if (auto !== undefined) {
+					const face = ctx.seam.settings
+					const outcome = await commitHostWrite({
+						mutate: (ns, ops, rev) => face.mutate(ns, ops, rev),
+						describe: () => face.describe(),
+						ns: ORCHESTRATOR_CONFIG_NS,
+						ops: auto.ops,
+						revision: auto.revision,
+					})
+					if (outcome.result.ok) {
+						result = await ctx.seam.hostCommands.execute(line)
+					}
+				}
+			} catch {
+				/* fall back to host error message when settings auto-enable cannot run */
+			}
+		}
 		ctx.say(
 			result === undefined
 				? t("command.hostExecuteFailed", { name: "/orchestrator" })
@@ -253,6 +281,7 @@ export async function runOrchestratorCommand(
 	} catch {
 		ctx.say(t("command.hostExecuteFailed", { name: "/orchestrator" }))
 	}
+	ctx.refreshFooter?.()
 	return "handled"
 }
 
