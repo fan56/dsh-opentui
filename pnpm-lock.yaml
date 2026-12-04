@@ -73,28 +73,6 @@ importers:
         specifier: ^5.7.0
         version: 5.9.3
 
-  packages/runtime:
-    dependencies:
-      '@deepseek-ai/cordis':
-        specifier: 4.1.0
-        version: 4.1.0(@deepseek-ai/cordis-plugin-include@1.1.0)(@deepseek-ai/cordis-plugin-loader@1.1.0)
-      '@opentui/core':
-        specifier: 0.8.1
-        version: 0.8.1(typescript@5.9.3)(web-tree-sitter@0.25.10)
-      '@opentui/solid':
-        specifier: 0.8.1
-        version: 0.8.1(solid-js@1.9.17)(typescript@5.9.3)(web-tree-sitter@0.25.10)
-      solid-js:
-        specifier: 1.9.17
-        version: 1.9.17
-    devDependencies:
-      '@types/bun':
-        specifier: latest
-        version: 1.4.4
-      typescript:
-        specifier: ^5.7.0
-        version: 5.9.3
-
   packages/shell:
     dependencies:
       '@opentui/core':
@@ -125,9 +103,6 @@ importers:
       '@deepseek-ai/schemastery':
         specifier: ~3.19.0
         version: 3.19.0
-      '@dsh-opentui/runtime':
-        specifier: workspace:*
-        version: link:../runtime
       '@types/bun':
         specifier: latest
         version: 1.4.4
@@ -189,22 +164,6 @@ importers:
       '@types/bun':
         specifier: 1.4.3
         version: 1.4.3
-      typescript:
-        specifier: ^5.7.0
-        version: 5.9.3
-
-  starter:
-    dependencies:
-      '@deepseek-ai/cordis':
-        specifier: 4.1.0
-        version: 4.1.0(@deepseek-ai/cordis-plugin-include@1.1.0)(@deepseek-ai/cordis-plugin-loader@1.1.0)
-      '@dsh-opentui/runtime':
-        specifier: workspace:*
-        version: link:../packages/runtime
-    devDependencies:
-      '@types/bun':
-        specifier: latest
-        version: 1.4.4
       typescript:
         specifier: ^5.7.0
         version: 5.9.3
