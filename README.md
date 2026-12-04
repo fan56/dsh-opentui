@@ -14,9 +14,11 @@ flag was removed earlier, in 0.23.0.
 
 | Package | What it is |
 |---|---|
-| `@dsh-opentui/runtime` | Engine lifecycle, cordis `surface` service, stdout capture, protocol types |
-| `@dsh-opentui/kit` | Shared components: theme tokens, `t()` i18n seam, status bar, panel, line |
-| `@dsh-opentui/shell` | **Usable chat TUI**: ask → thinking stream → tool approval → reply |
+| `@aiwayds/dsh-opentui` | **Usable chat TUI** (`packages/shell`): ask → thinking stream → tool approval → reply |
+| `@aiwayds/dsh-opentui-bridge` | Session seam: drives the in-process dsh host over a stdio JSON-lines channel |
+| `@dsh-opentui/tui-base` | The view stack: routes, components, keymap, i18n seam, config |
+| `@dsh-opentui/panel-kit` | Panel primitives shared by the view stack |
+| `@dsh-opentui/i18n` | Message catalog and locale registry |
 
 See [CONTEXT.md](CONTEXT.md) for the glossary and [docs/adr/](docs/adr/)
 for decisions: Solid (0001), two integration channels with no compat shim

@@ -3,24 +3,23 @@
 The controlled vocabulary of this repo. Keep `CONTEXT.md` a glossary only;
 decisions live in `docs/adr/`.
 
-## Runtime
-
-The Solid host plus plugin mount points plus host-seam bridging — the
-"architecture" deliverable. Owns the OpenTUI renderer lifecycle, the
-surface service, and stdout capture. Package: `@dsh-opentui/runtime`.
-
 ## Shell
 
-The minimal TUI this repo ships to prove the architecture runs —
-transcript, input line, status bar. Deliberately small; it is a consumer
-of Runtime, not a container for features. Package:
-`@dsh-opentui/shell`.
+The TUI this repo ships: transcript, input line, status bar — ask →
+thinking stream → tool approval → reply. Package: `@aiwayds/dsh-opentui`
+(`packages/shell`). It hosts the view stack, it is not a container for
+features.
 
-## Starter
+## Tui-base
 
-The copyable template for new plugins (`starter/`): consumes the surface
-protocol with zero build step, degrades headless when no surface service
-exists. Doubles as the integration-test fixture.
+The view stack the Shell renders: routes, components, keymap, i18n seam
+and config (`packages/tui-base`, package `@dsh-opentui/tui-base`).
+
+## Bridge
+
+The session seam. Runs inside the dsh host process and exposes it to the
+Shell over a stdio JSON-lines channel; there is no other seam
+(`packages/bridge`, package `@aiwayds/dsh-opentui-bridge`).
 
 ## Adaptation
 
@@ -79,8 +78,8 @@ this is the singleton instance record).
 ## Render surface
 
 This repo's plugin UI seam: surface declarations / Solid components rendered
-by Runtime. _Avoid_: "surface" alone — the host uses that word for product
-entry variants (see Product surface).
+by the view stack (tui-base). _Avoid_: "surface" alone — the host uses that
+word for product entry variants (see Product surface).
 
 ## Product surface
 

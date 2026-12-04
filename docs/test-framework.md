@@ -273,9 +273,8 @@ defense, not something adjacent.
 ## 6. Adding a new test
 
 1. **Place it** next to its package: `packages/shell/test/`,
-   `packages/tui-base/test/`, `packages/panel-kit/test/`,
-   `packages/runtime/test/`. Never outside a workspace package (the tier
-   runner rejects that).
+   `packages/tui-base/test/`, `packages/panel-kit/test/`. Never outside a
+   workspace package (the tier runner rejects that).
 2. **Name it.** Renderer/assembly tests: `<topic>-ft.test.tsx` (the `-ft`
    suffix makes the tier explicit; the runner also auto-detects
    `@opentui/core/testing` / `testRender(` / `createTestRenderer(` / `verify:`
