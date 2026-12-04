@@ -1902,9 +1902,9 @@ function parseUsage(value: unknown): Partial<UsageAccumulator> {
  * One durable `assistant/message.data.usage` row → the same canonical fields
  * plus the host's authoritative `totalTokens` (billed input + output; on
  * cache-splitting adapters input = prompt + cacheRead + cacheWrite). This is
- * the 🧠 numerator's source: remote's `ContextTokenMeter` billed base
- * (`#billedInput + #billedOutput`, token-estimate.ts:65-71) is exactly
- * `input + cacheRead + cacheWrite + output` = `totalTokens`.
+ * the 🧠 numerator's source: the host's own billed base
+ * (`input + cacheRead + cacheWrite + output`, see `stats.contextTokens =
+ * usage.total` below) is exactly `totalTokens`.
  */
 function journalUsage(payload: unknown): (Partial<UsageAccumulator> & { total: number }) | undefined {
 	const usage = asRecord(asRecord(payload).usage)
@@ -3863,7 +3863,7 @@ export class BridgeSessionSeam implements SessionSeam {
 
 	/**
 	 * 🧠 numerator — the latest billed journal usage row's input+output
-	 * (`totalTokens`, remote `ContextTokenMeter` billed base). null until a
+	 * (`totalTokens`, the host's authoritative billed base). null until a
 	 * usage row has been drained for the live session (honest omission, same
 	 * gate as the other footer counters).
 	 */
@@ -3992,8 +3992,8 @@ export class BridgeSessionSeam implements SessionSeam {
 						if (cacheWrite > 0) stats.cacheWrite += cacheWrite
 						const billed = prompt + cacheRead + cacheWrite
 						if (billed > 0) stats.lastCacheHitRate = (cacheRead / billed) * 100
-						// 🧠 numerator: latest billed request's input+output — remote's
-						// ContextTokenMeter billed base (totalTokens when disclosed).
+						// 🧠 numerator: the latest billed request's input+output —
+						// the host's authoritative totalTokens.
 						stats.contextTokens = usage.total
 					}
 				} else if (row.type === "request/context") {

@@ -27,7 +27,6 @@ retired. They are not runtime fallbacks.
 | `local-config-faces.ts` | Local profile config, settings, agents, presets, and login faces, with field-level allow-lists. |
 | `profile-constants.ts` | Re-export the shared in-process profile name used by client file access and host spawning. |
 | `seam-types.ts` | Transcript row types shared with the v2 view without importing its source graph. |
-| `token-estimate.ts` | CJK-aware token estimation for context occupancy. |
 | `workspace-config.ts` | Workspace-local `.dsh/config.yml` overlay and env/profile merge rules. |
 | `mux-frame.ts` | Pure mux frame and `$events` validation, plus the retained `MuxSocket` / `MuxSocketFactory` types. These types moved here when the HTTP mux events pump was removed; the stdio bridge does not open a mux socket. |
 
@@ -43,9 +42,10 @@ HTTP remote-session stack.
 | `remote-agent-profiles.ts` | Local agent/profile composition helpers remain in use through `local-config-faces.ts`. |
 | `remote-follow.ts` | Legacy HTTP stream implementation is not wired into production; pure text/error helpers remain reused by journal projection. |
 | `remote-session-ops.ts` | Legacy HTTP operations are not wired into production; `RemoteJournalEntry` and `journalToTranscriptRows` remain reused by the bridge seam. |
-| `remote-stream.ts`, `remote-btw.ts`, `remote-model.ts`, `remote-settings.ts` | Retired HTTP runtime helpers; not used by the stdio bridge. |
+| `remote-stream.ts`, `remote-btw.ts` | Retired HTTP runtime helpers; not used by the stdio bridge. |
+| `remote-model.ts` | Only the `RemoteModelSelection` type, imported by `remote-btw.ts`. |
 | Retired HTTP lifecycle/carrier/session stubs | Removed in T12 Batch 1 with the legacy e2e scripts; use `StdioBridgeTransport` + `BridgeSessionSeam`. |
-| `remote-attachments.ts`, `remote-exec-mode.ts`, `remote-git.ts` | Legacy helpers retained outside the stdio runtime path. |
+| `remote-git.ts` | LIVE: `v2-entry.tsx` loads it by computed dynamic import and calls `probeGitBranchOrSha` for the powerline git segment. |
 
 In short: legacy helpers retained for pure projection functions and local file
 operations; HTTP runtime retired.
