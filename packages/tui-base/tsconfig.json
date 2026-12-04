@@ -17,10 +17,7 @@
       "@opencode/theme/tui/*": ["src/vendor/theme/src/tui/*"],
       "@opencode/util/*": ["src/vendor/util/src/*"],
       "#global-roots": ["src/vendor/util/src/global-roots.ts"],
-      "#attention-sounds": ["src/attention-sounds.bun.ts"],
       "#string-width": ["src/util/string-width.bun.ts"],
-      "#zed-sqlite": ["src/editor-zed-sqlite.bun.ts"],
-      "#runtime-plugin-support": ["src/plugin/runtime-plugin-support.node.ts"],
       "@dsh-opentui/panel-kit": ["../panel-kit/src/index.ts"],
       "@dsh-opentui/panel-kit/*": ["../panel-kit/src/*"]
     }

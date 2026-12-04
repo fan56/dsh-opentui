@@ -124,9 +124,6 @@ importers:
       '@opentui/solid':
         specifier: 0.8.1
         version: 0.8.1(solid-js@1.9.17)(typescript@5.9.3)(web-tree-sitter@0.25.10)
-      '@solid-primitives/event-bus':
-        specifier: 1.1.2
-        version: 1.1.2(solid-js@1.9.17)
       '@standard-schema/spec':
         specifier: 1.1.0
         version: 1.1.0
@@ -457,16 +454,6 @@ packages:
     resolution: {integrity: sha512-jnGtUnPrySoTSYkM669yGXVzps0GKLuLPkeFnmqxn9cwmelcSEMH3M8FHu4OLpRP9yF48lPg7zRVBSVQTtVxPA==}
     peerDependencies:
       solid-js: ^1.9.12
-
-  '@solid-primitives/event-bus@1.1.2':
-    resolution: {integrity: sha512-l+n10/51neGcMaP3ypYt21bXfoeWh8IaC8k7fYuY3ww2a8S1Zv2N2a7FF5Qn+waTu86l0V8/nRHjkyqVIZBYwA==}
-    peerDependencies:
-      solid-js: ^1.6.12
-
-  '@solid-primitives/utils@6.4.1':
-    resolution: {integrity: sha512-ISSB5QX1qP2ynrheIpYwc4oKR5Ny4siNuUyf1qZniy+Il+p/PtDB0QK1Dnle8noiHpwRD3gpPdubOC3qI/Zamg==}
-    peerDependencies:
-      solid-js: ^1.6.12
 
   '@standard-schema/spec@1.1.0':
     resolution: {integrity: sha512-l2aFy5jALhniG5HgqrD6jXLi/rUWrKvqN/qJx6yoJsgKhblVd+iqqU4RCXavm/jPityDo5TCvKMnpjKnOriy0w==}
@@ -1258,15 +1245,6 @@ snapshots:
       - supports-color
       - typescript
       - web-tree-sitter
-
-  '@solid-primitives/event-bus@1.1.2(solid-js@1.9.17)':
-    dependencies:
-      '@solid-primitives/utils': 6.4.1(solid-js@1.9.17)
-      solid-js: 1.9.17
-
-  '@solid-primitives/utils@6.4.1(solid-js@1.9.17)':
-    dependencies:
-      solid-js: 1.9.17
 
   '@standard-schema/spec@1.1.0': {}
 

@@ -289,11 +289,9 @@ describe("wiring shape", () => {
 		expect(transcript).toMatch(/t\(newMessageCopyKey\(count\), \{ count, keys \}\)/)
 	})
 
-	test("vendored route untouched by this slice", () => {
-		const vendored = src("src/routes/session/index.tsx")
-		expect(vendored).not.toContain("transcript.scroll.newMessages")
-		expect(vendored).not.toContain("session.scroll.to_bottom")
-	})
+	// "vendored route untouched by this slice" retired: it asserted absence of
+	// two strings in src/routes/session/index.tsx, which is deleted with the
+	// app.tsx closure. An absence check on a missing file proves nothing.
 })
 
 // ---------------------------------------------------------------------------
