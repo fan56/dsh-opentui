@@ -12,9 +12,7 @@
  * Scanned roots: tui-base/src and panel-kit/src (the facet migration scope).
  * Sanctioned exclusions (intentional Chinese that is NOT UI chrome):
  * - tui-base/src/routes/quotes.ts — the daily quote pool, ported verbatim
- *   from dsh-tui-pi (its header documents this); content, not copy;
- * - tui-base/src/mini/demo.ts — excluded from the migration scope by the
- *   design (§4 T11 "mini 面板（除 demo.ts）").
+ *   from dsh-tui-pi (its header documents this); content, not copy.
  *
  * RED LINES untouched (§5.3/§6): this file adds no `t()` behavior and cannot
  * weaken the never-throw pinning in t.test.ts.
@@ -39,8 +37,7 @@ const SCANNED_ROOTS: Record<string, string> = {
 	"panel-kit": join(PACKAGES, "panel-kit", "src"),
 }
 
-const EXCLUDED = (file: string): boolean =>
-	file.endsWith(join("routes", "quotes.ts")) || file.endsWith(join("mini", "demo.ts"))
+const EXCLUDED = (file: string): boolean => file.endsWith(join("routes", "quotes.ts"))
 
 interface BaselineEntry {
 	cjkLines: number

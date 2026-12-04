@@ -5751,9 +5751,9 @@ export class BridgeSessionSeam implements SessionSeam {
 	 * `commands.list` / `commands.execute` are agentId-addressed. A fresh
 	 * client that never sent a message has NO binding, so the slash palette
 	 * would stay empty forever (hostCommandsList used to early-return []).
-	 * This is the seam-side precedent of tui-base mini runtime's ensureSession
-	 * (packages/tui-base/src/mini/runtime.ts): a non-turn UI path resolves the
-	 * session before acting.
+	 * This follows the same rule the deleted tui-base mini runtime's
+	 * ensureSession used: a non-turn UI path resolves the session before
+	 * acting.
 	 *
 	 * WHY it does NOT replace turn()'s open: turn() still routes through this
 	 * exact block (extracted verbatim), keeping its error semantics — an open
