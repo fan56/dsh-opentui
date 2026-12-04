@@ -16,8 +16,21 @@ import {
 import { Locale } from "../util/locale"
 import { stringWidth } from "../util/string-width"
 import { go } from "../logo"
-import { monoTruncate } from "./mono"
-import type { RunSplashTheme } from "./theme"
+
+/** The three splash colours. Was mini/theme.ts; inlined when the rest of
+ *  mini/ was deleted (this file is the sole survivor). */
+export type RunSplashTheme = {
+  left: ColorInput
+  right: ColorInput
+  leftShadow: ColorInput
+}
+
+/** Was mini/mono.ts. Only this one helper was ever used here. */
+function monoTruncate(value: string, width: number, mono: boolean): string {
+  if (!mono || value.length <= width) return value
+  if (width <= 3) return ".".repeat(Math.max(0, width))
+  return value.slice(0, width - 3) + "..."
+}
 
 const SPLASH_TITLE_LIMIT = 50
 const SPLASH_TITLE_FALLBACK = "Untitled session"
