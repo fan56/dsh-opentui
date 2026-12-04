@@ -1,8 +1,8 @@
 // T9 retarget — the client-local clusters that survive the HTTP host removal:
-// /agents + /repair over a scratch dsh home, the git probe, the preset-document
-// executionMode scan, attachment staging helpers, and the LOCAL config seam
-// (LocalConfigStore replaces legacy HTTP facade.configLoad/configSave). The
-// HTTP-backed facade cases were deleted with legacy HTTP facade.
+// /agents + /repair over a scratch dsh home, the git probe, and the LOCAL
+// config seam (LocalConfigStore replaces legacy HTTP facade.configLoad/
+// configSave). The HTTP-backed facade cases were deleted with legacy HTTP
+// facade.
 import { afterAll, describe, expect, test } from "bun:test"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -11,8 +11,6 @@ import { zstdCompressSync } from "node:zlib"
 
 import { listAgentFiles, repairScanSessions, scanBrokenSessionLogs, setAgentField } from "../src/client/remote-local-fs.ts"
 import { probeGitBranchOrSha } from "../src/client/remote-git.ts"
-import { toolPresentationModeFromPresetDocument } from "../src/client/remote-exec-mode.ts"
-import { attachmentIdsOfPromptContent, imagePromptPart } from "../src/client/remote-attachments.ts"
 import { LocalConfigStore } from "../src/client/local-config-faces.ts"
 
 const scratchDirs: string[] = []
@@ -70,36 +68,11 @@ describe("row 31 + C13 — /repair via client-local scan", () => {
 	})
 })
 
-describe("row 37 + 39 — local probes", () => {
-	const PTC_DOC = [
-		"- id: tools",
-		'  name: "@deepseek-ai/dsh-tools"',
-		"- id: pres",
-		'  name: "@deepseek-ai/dsh-agent-tool-presentation"',
-		"  config:",
-		"    mode: ptc",
-	].join("\n")
-
-	test("toolPresentationModeFromPresetDocument reads the row", () => {
-		expect(toolPresentationModeFromPresetDocument(PTC_DOC)).toBe("ptc")
-		expect(toolPresentationModeFromPresetDocument(PTC_DOC.replace("mode: ptc", "mode: native"))).toBe("native")
-		expect(toolPresentationModeFromPresetDocument("")).toBeUndefined()
-	})
-
+describe("row 39 — local git probe", () => {
+	// remote-git.ts stays: v2-entry loads it by computed dynamic import and
+	// calls probeGitBranchOrSha for the powerline git segment.
 	test("git probe resolves to a string in a repo", async () => {
 		expect(typeof (await probeGitBranchOrSha(process.cwd()))).toBe("string")
-	})
-})
-
-describe("rows 35/36 — attachment helpers", () => {
-	test("imagePromptPart + attachmentIdsOfPromptContent round-trip an admitted ref", () => {
-		const part = imagePromptPart({ data: "QUJD", mediaType: "image/png", name: "pixel.png", bytes: 3 })
-		expect(part).toEqual({ type: "image", mediaType: "image/png", data: "QUJD", name: "pixel.png" })
-		expect(attachmentIdsOfPromptContent([
-			{ type: "text", text: "caption" },
-			{ type: "image", attachment: { attachmentId: "att-1", mediaType: "image/png" } },
-			{ type: "image" },
-		])).toEqual(["att-1"])
 	})
 })
 
