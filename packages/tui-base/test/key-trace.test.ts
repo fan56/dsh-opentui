@@ -99,15 +99,12 @@ describe("B2 opt-in key/input trace", () => {
     expect(new Set(written.map((line) => line.from))).toEqual(new Set(SOURCES))
     expect(written.every((line) => line.len === 0)).toBe(true)
 
-    const prompt = src("src/component/prompt/index.tsx")
-    for (const from of SOURCES) expect(prompt).toContain(`"${from}"`)
-    expect(prompt).toContain("keyTrace?.composerSet")
-    expect(prompt).toContain("keyTrace?.contentChange")
-    // Every programmatic assignment is immediately followed by a trace label.
-    const rows = prompt.split("\n")
-    const setRows = rows.flatMap((row, i) => (/^\s*input\.(setText|insertText|clear)\(/.test(row) ? [i] : []))
-    expect(setRows.length).toBeGreaterThanOrEqual(14)
-    for (const i of setRows) expect(rows[i + 1]).toContain("traceSet(")
+    // The source-shape half of this case pinned the old vendored
+    // component/prompt/index.tsx instrumentation, which is deleted with the
+    // app.tsx closure. The live composer (SessionComposer) covers only a
+    // subset of these sources and has no contentChange hook, so retargeting
+    // would assert less, not the same thing — the shape pin goes with its
+    // subject. The sink contract above is what E4 is actually about.
   })
 
   test("E5: unwritable path is silent — no throw on any call", () => {

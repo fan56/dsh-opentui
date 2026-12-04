@@ -16,7 +16,6 @@ import { createTraceSink, keyTrace, resolveTraceFromEnv } from "../src/util/key-
 const src = (relative: string) => readFileSync(join(import.meta.dir, "..", relative), "utf8")
 const COMPOSER = "src/routes/session/session-composer.tsx"
 const TRACE = "src/util/key-trace.ts"
-const V1_PROMPT = "src/component/prompt/index.tsx"
 
 const SOURCES = [
   "draft-restored",
@@ -120,11 +119,9 @@ describe("V3: every programmatic assignment carries its frozen source", () => {
     expect(composer.match(/traceSet\("other",/g)).toHaveLength(3)
   })
 
-  test("v1 Prompt instrumentation is preserved untouched", () => {
-    const prompt = src(V1_PROMPT)
-    expect(prompt).toContain("keyTrace?.composerSet")
-    expect(prompt).toContain("keyTrace?.contentChange")
-  })
+  // "v1 Prompt instrumentation is preserved untouched" retired with the file
+  // it inspected (component/prompt/index.tsx, deleted with the app.tsx
+  // closure). The live composer's traceSet calls are covered below.
 })
 
 describe("V4: disabled env = zero behaviour change", () => {

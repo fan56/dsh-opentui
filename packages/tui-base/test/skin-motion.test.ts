@@ -1,7 +1,7 @@
 /**
  * Skin lane β tests: identity gradient interpolation (skin/identity.ts),
  * motion tier + auto-degradation + frame gating (skin/motion.ts), the
- * comet track bounce math (status-bar.tsx), the gradient text font
+ * comet track bounce math (comet-track.tsx), the gradient text font
  * fallback (component/gradient-text.tsx), and the powerline rolling-number
  * fixed-width math (powerline.tsx). Pure logic only — no renderer.
  */
@@ -34,7 +34,7 @@ import {
 	setMotionBusy,
 	setMotionTier,
 } from "../src/skin/motion"
-import { cometPosition, cometRampChar } from "../src/routes/session/status-bar"
+import { cometPosition, cometRampChar } from "../src/routes/session/comet-track"
 import { pickAsciiFont, stripFontTags } from "../src/component/gradient-text"
 import {
 	elapsedSegment,
@@ -211,7 +211,7 @@ describe("skin/motion tier + frame gating (module API)", () => {
 	})
 })
 
-describe("comet track math (status-bar)", () => {
+describe("comet track math (comet-track)", () => {
 	const TRACK_COLS = 15
 	const ASSEMBLY = 2
 
