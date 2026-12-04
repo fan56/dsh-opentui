@@ -192,11 +192,11 @@ describe("focus-router: integration guards (no behaviour drift, no scope creep)"
   })
 
   test("existing keybinds and layer priorities unchanged", () => {
-    const keybind = src("src/config/v1/keybind.ts")
-    expect(keybind).toMatch(/app_exit: keybind\("ctrl\+c,ctrl\+d,<leader>q"/)
-    expect(keybind).toMatch(/session_tab_select_1: keybind\("<leader>1,ctrl\+1"/)
-    expect(keybind).toMatch(/command_list: keybind\("ctrl\+p"/)
-    expect(keybind).toMatch(/messages_page_up: keybind\("pageup,ctrl\+alt\+b"/)
+    const keybind = src("src/config/keybind.ts")
+    expect(keybind).toMatch(/"app\.exit": keybind\("ctrl\+c,ctrl\+d,<leader>q"/)
+    expect(keybind).toMatch(/"session\.tab\.select\.1": keybind\("<leader>1,ctrl\+1"/)
+    expect(keybind).toMatch(/"command\.palette\.show": keybind\("ctrl\+p"/)
+    expect(keybind).toMatch(/"session\.page\.up": keybind\("pageup,ctrl\+alt\+b"/)
     expect(src("src/routes/session/pane-focus.tsx")).toMatch(/priority: 1/)
     expect(src("src/routes/session/agents-panel.tsx")).toMatch(/priority: 2/)
   })

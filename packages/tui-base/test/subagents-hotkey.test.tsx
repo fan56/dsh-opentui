@@ -13,7 +13,6 @@ import { bundledLocalesDir, loadLocales, setLanguage, setLanguages } from "@dsh-
 import { createBindingLookup } from "@opentui/keymap/extras"
 import { testRender } from "@opentui/solid"
 import { TuiKeybind } from "../src/config/keybind"
-import * as V1 from "../src/config/v1/keybind"
 import { Keymap } from "../src/context/keymap"
 import { DEFAULT_FOOTER_HINTS, HintsLine, setFooterHints, setHintsShown } from "../src/routes/session/hints-line"
 
@@ -34,13 +33,6 @@ describe("keybind: ctrl+g belongs to the subagents panel in both definitions", (
 		// was free in the full table before this handover (verified by exhaust).
 		expect(all.filter((leg) => leg === "ctrl+g")).toHaveLength(1)
 		expect(all.filter((leg) => leg === "ctrl+home")).toHaveLength(1)
-	})
-
-	test("vendored v1 definition mirrors the handover", () => {
-		const defs = V1.Definitions
-		expect(legs(defs.subagents.default)).toEqual(["ctrl+g"])
-		expect(legs(defs.messages_first.default)).toEqual(["ctrl+home", "home", "alt+home"])
-		expect(V1.CommandMap.subagents).toBe("session.subagents")
 	})
 })
 
