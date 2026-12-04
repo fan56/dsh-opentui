@@ -201,11 +201,12 @@ describe("wiring source guards", () => {
 		expect(overlay).toContain("sticky.restore()")
 	})
 
-	test("runtime engine enables mouse reporting and keeps autoFocus", () => {
-		const engine = join(import.meta.dir, "..", "..", "runtime", "src", "engine.ts")
-		const source = readFileSync(engine, "utf8")
-		expect(source).toMatch(/autoFocus: true/)
-		expect(source).toMatch(/useMouse: true/)
+	test("product entry enables mouse reporting", () => {
+		// autoFocus is the renderer default, not a v2-entry option — asserting it
+		// here only ever worked because the deleted runtime/engine.ts wrote it
+		// out explicitly. The product entry pins mouse reporting on the render.
+		const entry = src("examples/v2-entry.tsx")
+		expect(entry).toMatch(/useMouse: true/)
 	})
 })
 
