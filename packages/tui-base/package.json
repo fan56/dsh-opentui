@@ -32,7 +32,6 @@
     },
     "#string-width": {
       "bun": "./src/util/string-width.bun.ts",
-      "node": "./src/util/string-width.node.ts",
       "default": "./src/util/string-width.bun.ts"
     },
     "#zed-sqlite": {
@@ -56,7 +55,6 @@
     "@solid-primitives/event-bus": "1.1.2",
     "effect": "4.1.0",
     "fuzzysort": "3.1.0",
-    "get-east-asian-width": "1.6.0",
     "open": "11.0.4",
     "remeda": "2.26.0",
     "solid-js": "1.9.17",

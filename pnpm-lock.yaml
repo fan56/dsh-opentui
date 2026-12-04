@@ -139,9 +139,6 @@ importers:
       fuzzysort:
         specifier: 3.1.0
         version: 3.1.0
-      get-east-asian-width:
-        specifier: 1.6.0
-        version: 1.6.0
       open:
         specifier: 11.0.4
         version: 11.0.4

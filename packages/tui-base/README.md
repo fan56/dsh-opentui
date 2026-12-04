@@ -41,8 +41,8 @@ seam work, not a vendoring concern (ADR-0006 negative-consequence note).
 `catalog:` pins resolved from upstream `package.json` workspaces catalog:
 `@opentui/core@0.8.1`, `@opentui/keymap@0.8.1`, `@opentui/solid@0.8.1`,
 `solid-js@1.9.17`, `effect@4.1.0`, `fuzzysort@3.1.0`,
-`get-east-asian-width@1.6.0`, `remeda@2.26.0`, `string-width@7.2.0`;
-literals kept: `@solid-primitives/event-bus@1.1.2`, `strip-ansi@7.1.2`;
+`remeda@2.26.0`, `string-width@7.2.0`;
+literals kept: `strip-ansi@7.1.2`;
 added from vendored util's closure: `open@11.0.4`.
 
 ## Adaptations (non-source)
