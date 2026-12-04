@@ -12,7 +12,6 @@ import { readFileSync } from "node:fs"
 import { join } from "node:path"
 
 const source = readFileSync(join(import.meta.dir, "..", "examples", "v2-entry.tsx"), "utf8")
-const sessionSource = readFileSync(join(import.meta.dir, "..", "examples", "session.tsx"), "utf8")
 
 describe("v2-entry reactive-prop law", () => {
 	test("HUD merge: no StatusBar mount; HintsLine busy is a stable getter function", () => {
@@ -36,17 +35,17 @@ describe("v2-entry reactive-prop law", () => {
 })
 
 describe("examples reactive-prop law (batch 10e, the same family)", () => {
-	test("session.tsx StatusBar phase rides a getter, not an eager busy() read", () => {
-		expect(sessionSource).not.toMatch(/<StatusBar\s+phase=\{busy\(\)/)
-		expect(sessionSource).toMatch(/createComponent\(StatusBar,\s*\{\s*get phase\(\)/)
-	})
+	// "session.tsx StatusBar phase rides a getter" retired with examples/
+	// session.tsx. v2-entry mounts no StatusBar at all (the busy comet moved
+	// into the hints row — see the first case in this file), so there is no
+	// equivalent mount to pin.
 
-	test("session.tsx PowerlineFooter left/right ride getters, not eager segments()/now() reads", () => {
-		expect(sessionSource).not.toMatch(/<PowerlineFooter\s/)
-		expect(sessionSource).not.toMatch(/left=\{segments\(\)\}/)
-		expect(sessionSource).not.toMatch(/right=\{clock\(now\(\)\)\}/)
-		expect(sessionSource).toMatch(/createComponent\(PowerlineFooter,\s*\{\s*get left\(\)/)
-		expect(sessionSource).toMatch(/get right\(\)\s*\{\s*return clock\(now\(\)\)/)
+	test("v2-entry PowerlineFooter left/right ride getters, not eager segments()/now() reads", () => {
+		expect(source).not.toMatch(/<PowerlineFooter\s/)
+		expect(source).not.toMatch(/left=\{segments\(\)\}/)
+		expect(source).not.toMatch(/right=\{clock\(now\(\)\)\}/)
+		expect(source).toMatch(/createComponent\(PowerlineFooter,\s*\{\s*get left\(\)/)
+		expect(source).toMatch(/get right\(\)\s*\{\s*return clock\(now\(\)\)/)
 	})
 })
 

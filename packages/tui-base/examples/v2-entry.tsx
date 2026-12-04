@@ -10,7 +10,7 @@
  * package's own bare specifiers. Run from packages/shell with deep
  * imports, the identical composition dies at `useRenderer` ("No renderer
  * found") — the entry has to be babel-processed in tui-base's resolution
- * context like examples/session.tsx. It carries NO JSX: the tree
+ * context (this is the only example left in the tree). It carries NO JSX: the tree
  * composes through @opentui's createComponent with COMPILED-JSX CHILDREN
  * GETTERS (`get children()`), because eager children are created in the
  * parent's owner scope and miss every context the provider sets.

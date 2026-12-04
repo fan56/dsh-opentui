@@ -116,10 +116,9 @@ describe("transcript scroll keys wiring", () => {
 		expect(source).toMatch(/\{ useMouse: true(, exitOnCtrlC: false)? \}/)
 	})
 
-	test("session.tsx bench carries the same wiring (v2-entry parity)", () => {
-		const source = src("examples/session.tsx")
-		expect(source).toMatch(/scrollRef=\{\(value\) => \(transcriptScroll = value\)\}/)
-		expect(source).toMatch(/<TranscriptScrollKeys scroll=\{\(\) => transcriptScroll\} enabled=\{\(\) => dialog\.stack\.length === 0\} \/>/)
-		expect(source).toMatch(/useMouse: true/)
-	})
+	// "session.tsx bench carries the same wiring (v2-entry parity)" retired
+	// with examples/session.tsx. It was a parity check between the demo page
+	// and v2-entry; with the demo gone, the v2-entry case above IS the
+	// assertion, and the old `dialog.stack.length === 0` gate it quoted was
+	// superseded by the pageOwns predicate pinned there.
 })
