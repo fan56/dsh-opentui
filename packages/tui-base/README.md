@@ -15,7 +15,7 @@ Vendored TUI base layer. This is **@opencode/tui@2.2.5** from
 3. Copy siblings per the pruning table below into `src/vendor/`.
 4. Re-run `src/vendor/stubs.d.ts` regeneration against the new import set.
 5. `pnpm install`, `pnpm --filter @dsh-opentui/tui-base typecheck`,
-   `bun examples/hello.tsx` in tmux, commit as a snapshot bump.
+   `bun examples/v2-entry.tsx` in tmux, commit as a snapshot bump.
 
 ## Dependency pruning (ADR-0006 decision 1)
 
@@ -57,13 +57,13 @@ added from vendored util's closure: `open@11.0.4`.
   is authored against the former.
 - Un-resolvable-at-runtime seams (stubbed `@opencode/*` siblings, mp3 asset
   specifiers) are typed but not runtime-wired; the view rebuild resolves
-  them. `examples/hello.tsx` exercises only the engine path (`@opentui/*`),
-  which is fully wired.
+  them. `examples/v2-entry.tsx` is the only example left; it boots the real
+  view against the stdio bridge.
 
 ## Smoke
 
 ```sh
-bun examples/hello.tsx   # scrollbox stickyScroll session shape; auto-quits
+bun examples/v2-entry.tsx   # the product entry; needs a live dsh host
 ```
 
 ## Typecheck status

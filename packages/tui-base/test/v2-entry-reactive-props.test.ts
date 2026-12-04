@@ -13,7 +13,6 @@ import { join } from "node:path"
 
 const source = readFileSync(join(import.meta.dir, "..", "examples", "v2-entry.tsx"), "utf8")
 const sessionSource = readFileSync(join(import.meta.dir, "..", "examples", "session.tsx"), "utf8")
-const helloSource = readFileSync(join(import.meta.dir, "..", "examples", "hello.tsx"), "utf8")
 
 describe("v2-entry reactive-prop law", () => {
 	test("HUD merge: no StatusBar mount; HintsLine busy is a stable getter function", () => {
@@ -48,11 +47,6 @@ describe("examples reactive-prop law (batch 10e, the same family)", () => {
 		expect(sessionSource).not.toMatch(/right=\{clock\(now\(\)\)\}/)
 		expect(sessionSource).toMatch(/createComponent\(PowerlineFooter,\s*\{\s*get left\(\)/)
 		expect(sessionSource).toMatch(/get right\(\)\s*\{\s*return clock\(now\(\)\)/)
-	})
-
-	test("hello.tsx For each rides a getter, not an eager rows() read", () => {
-		expect(helloSource).not.toMatch(/<For\s+each=\{rows\(\)\}/)
-		expect(helloSource).toMatch(/createComponent\(For,\s*\{\s*get each\(\)/)
 	})
 })
 
