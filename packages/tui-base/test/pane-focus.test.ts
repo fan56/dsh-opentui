@@ -186,13 +186,9 @@ describe("wiring source guards", () => {
 		expect(entry).toMatch(/\{ useMouse: true, exitOnCtrlC: false \}/)
 	})
 
-	test("session.tsx bench carries the same pane wiring", () => {
-		const entry = src("examples/session.tsx")
-		expect(entry).toContain("createPaneFocus({")
-		expect(entry).toContain("<PaneFocusKeys")
-		expect(entry).toMatch(/focused=\{paneFocus\.transcriptFocused\}/)
-		expect(entry).toMatch(/useMouse: true/)
-	})
+	// "session.tsx bench carries the same pane wiring" retired with
+	// examples/session.tsx — it only asserted the demo mirrored the v2-entry
+	// wiring that the case above already pins.
 
 	test("search overlay restores sticky follow on close (not just on jump)", () => {
 		const overlay = src("src/routes/session/search-overlay.tsx")
