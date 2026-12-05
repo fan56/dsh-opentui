@@ -5957,12 +5957,34 @@ export class BridgeSessionSeam implements SessionSeam {
 				// session was attached): attached stays false and the intent is
 				// NOT restored, so the next ensure/turn() re-stages {mode:"new"}
 				// via the !sessionAttached branch above and self-heals.
-				const opened = asRecord(await this.#transport.request("session.open", params))
-					if (typeof opened.sessionId === "string") {
-						this.#currentSessionId = opened.sessionId
-						if (this.#rebindExternalSession(opened.sessionId)) this.#emitSubagentViews()
-						this.#resetHostCommands()
+				//
+				// RESUME IS DIFFERENT — restore the staged intent on open failure
+				// (agy Q1, PR #42): the /new path self-heals from the
+				// `!sessionAttached` branch, but a resume has NO such fallback —
+				// it would re-stage {mode:"new"} instead and silently swap the
+				// session the user asked for. `#pendingOpen` was consumed at the
+				// top of this block, so without this restore a failed open (locked
+				// session, transient transport error) permanently drops the target.
+				// The hostCommands palette now drives this open too (a non-turn
+				// face), so pressing `/` on a --session/--resume-last startup that
+				// fails to bind used to hijack the next open into a NEW session.
+				// Guards: only for resume; only when nothing re-staged a target
+				// while the open was in flight (a concurrent newSession()/
+				// resumeSession(other) must win); never on a torn-down seam.
+				let opened: Record<string, unknown>
+				try {
+					opened = asRecord(await this.#transport.request("session.open", params))
+				} catch (err) {
+					if (pending.mode === "resume" && this.#pendingOpen === undefined && !this.#disposed) {
+						this.#pendingOpen = pending
 					}
+					throw err
+				}
+				if (typeof opened.sessionId === "string") {
+					this.#currentSessionId = opened.sessionId
+					if (this.#rebindExternalSession(opened.sessionId)) this.#emitSubagentViews()
+					this.#resetHostCommands()
+				}
 
 				// A4: lastAppliedSeq is per-session. A different binding starts a
 				// fresh journal, so the next recovery must replay from 1.

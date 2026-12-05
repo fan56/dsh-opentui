@@ -57,6 +57,10 @@ function makeHarness(confirmClock?: BridgeConfirmClock) {
 	const requests: { method: string; params?: Record<string, unknown> }[] = []
 	const replies = new Map<string, Reply>()
 	const logs: LogCall[] = []
+	// Real listener fan-out (parity with bridge-session-seam.test.ts): the
+	// turn() cases below need `turn.end` to reach the seam, or the done waiter
+	// never resolves.
+	const eventListeners: ((frame: BridgeEventFrame) => void)[] = []
 
 	const transport: BridgeTransport = {
 		async request(method, params) {
@@ -72,8 +76,12 @@ function makeHarness(confirmClock?: BridgeConfirmClock) {
 			if (reply.kind === "error") throw reply.error
 			return reply.value
 		},
-		onEvent() {
-			return () => {}
+		onEvent(listener) {
+			eventListeners.push(listener)
+			return () => {
+				const i = eventListeners.indexOf(listener)
+				if (i >= 0) eventListeners.splice(i, 1)
+			}
 		},
 	}
 
@@ -99,7 +107,9 @@ function makeHarness(confirmClock?: BridgeConfirmClock) {
 		requests,
 		replies,
 		logs,
-		emit(_frame: BridgeEventFrame) {},
+		emit(frame: BridgeEventFrame) {
+			for (const l of [...eventListeners]) l(frame)
+		},
 		warnFor(member: string) {
 			return logs.filter((l) => l.level === "warn" && l.args.map(String).join(" ").includes(member))
 		},
@@ -111,6 +121,15 @@ function makeHarness(confirmClock?: BridgeConfirmClock) {
 
 const ROWS_A1: SeamHostCommandRow[] = [{ name: "compact", description: "Compact the context" }]
 const ROWS_A2: SeamHostCommandRow[] = [{ name: "plugin-cmd", description: "plugin one" }]
+
+// agy Q1: the staged-target tests below drive a real turn() to prove the
+// palette's failed open cannot hijack the next binding.
+const turnCb = () => ({
+	onThinkingDelta() {},
+	onContentDelta() {},
+	onApprove: async () => "allowed-once" as const,
+	onError() {},
+})
 
 describe("BridgeSessionSeam.hostCommands (027)", () => {
 	test("list maps rows through the dedicated ops; the transport sees the dotted name, never the raw slash name", async () => {
@@ -452,6 +471,10 @@ describe("BridgeSessionSeam.hostCommands (027)", () => {
 		})
 
 		expect(await h.seam.hostCommands.list()).toEqual([])
+		// agy Q1 (PR #42): a failed resume open must NOT consume the staged
+		// target. Before the restore fix this was undefined and the retry below
+		// silently opened {mode:"new"} — this assertion is what catches that.
+		expect(h.seam.stagedSessionId()).toBe("a1")
 
 		// Once session.open succeeds, a subsequent list() self-heals (never latched)
 		h.replies.set("session.open", { kind: "value", value: { sessionId: "a1" } })
@@ -459,6 +482,121 @@ describe("BridgeSessionSeam.hostCommands (027)", () => {
 		expect(await h.seam.hostCommands.list()).toEqual(ROWS_A1)
 		expect(h.seam.hostCommands.available()).toBe(true)
 		expect(h.seam.hostCommands.lastError?.()).toBeUndefined()
+		// The restore means the retry no longer needs an open at all: the staged
+		// id is still addressable, so commands.list goes straight to a1. Before
+		// the fix the staged id was gone, the retry re-entered ensureSession and
+		// sent session.open({mode:"new"}) — a silent fallback create.
+		const opens = h.requests.filter((r) => r.method === "session.open")
+		expect(opens).toHaveLength(1)
+		expect(opens[0]?.params).toEqual({ mode: "resume", id: "a1" })
+		expect(h.requests.some((r) => r.method === "session.open" && r.params?.mode === "new")).toBe(false)
+	})
+
+	test("a failed open during a palette list() keeps the resume target for the next turn() (agy Q1)", async () => {
+		const h = makeHarness()
+		h.seam.resumeSession("a1")
+		let listCalls = 0
+		// Keep every list failing on scope so the ensure() retry is the only path
+		// that reaches session.open from a non-turn face.
+		h.replies.set("commands.list", {
+			kind: "async",
+			fn: async () => {
+				listCalls += 1
+				return {
+					kind: "error",
+					error: new BridgeProtocolError(
+						"BAD_PARAMS",
+						`commands.list agentId scope lookup agent failed for id "a1" (call ${listCalls})`,
+					),
+				}
+			},
+		})
+		h.replies.set("session.open", {
+			kind: "error",
+			error: new BridgeProtocolError("SESSION_LOCKED", "held by another client"),
+		})
+
+		expect(await h.seam.hostCommands.list()).toEqual([])
+		expect(h.seam.hostCommands.available()).toBe(true)
+		expect(h.seam.stagedSessionId()).toBe("a1")
+
+		// The subsequent turn() must still target a1. Before the fix staged id was
+		// gone, so ensure() re-staged {mode:"new"} and the user's resume was
+		// silently swapped for a brand-new session.
+		h.replies.set("session.open", { kind: "value", value: { sessionId: "a1" } })
+		h.replies.set("session.send", { kind: "value", value: { turnId: "t1" } })
+		const done = h.seam.turn("hi", {
+			onThinkingDelta() {},
+			onContentDelta() {},
+			onApprove: async () => "allowed-once",
+			onError() {},
+		})
+		await Bun.sleep(0)
+		const lastOpen = h.lastRequest("session.open")
+		expect(lastOpen?.params).toEqual({ mode: "resume", id: "a1" })
+		expect(h.requests.some((r) => r.method === "session.open" && r.params?.mode === "new")).toBe(false)
+		h.emit({ type: "turn.end", payload: { turnId: "t1", text: "ok" } })
+		await done
+	})
+
+	test("a target re-staged while the open is in flight is NOT overwritten by the failed open's restore (agy Q1)", async () => {
+		const h = makeHarness()
+		h.seam.resumeSession("a1")
+		const gate = deferred<Reply>()
+		h.replies.set("session.open", { kind: "async", fn: () => gate.promise })
+		h.replies.set("commands.list", {
+			kind: "error",
+			error: new BridgeProtocolError(
+				"BAD_PARAMS",
+				'commands.list agentId scope lookup agent failed for id "a1"',
+			),
+		})
+
+		const listing = h.seam.hostCommands.list()
+		await Bun.sleep(0)
+		expect(h.lastRequest("session.open")?.params).toEqual({ mode: "resume", id: "a1" })
+
+		// The user picks another target while a1's open is still pending.
+		h.seam.resumeSession("b2")
+		gate.resolve({
+			kind: "error",
+			error: new BridgeProtocolError("SESSION_LOCKED", "held by another client"),
+		})
+
+		expect(await listing).toEqual([])
+		// The stale failure must not resurrect a1 over the newer b2 staging.
+		expect(h.seam.stagedSessionId()).toBe("b2")
+	})
+
+	test("a failed /new open still falls back to a fresh session (the restore is resume-only)", async () => {
+		const h = makeHarness()
+		// Bind a session first so newSession() stages {mode:"new"} with an owed close.
+		h.replies.set("session.open", { kind: "value", value: { sessionId: "old" } })
+		h.seam.resumeSession("old")
+		const first = h.seam.turn("1", turnCb())
+		await Bun.sleep(0)
+		h.emit({ type: "turn.end", payload: { turnId: "t1", text: "" } })
+		await first
+		expect(h.seam.currentSessionId()).toBe("old")
+
+		h.seam.newSession()
+		h.replies.set("session.close", { kind: "value", value: {} })
+		h.replies.set("session.open", {
+			kind: "error",
+			error: new BridgeProtocolError("SESSION_LOCKED", "held by another client"),
+		})
+		await expect(h.seam.turn("2", turnCb())).rejects.toMatchObject({ code: "SESSION_LOCKED" })
+		// new intentionally does NOT restore: nothing is staged and the next
+		// open re-stages {mode:"new"} from the !sessionAttached branch.
+		expect(h.seam.stagedSessionId()).toBeUndefined()
+
+		h.replies.set("session.open", { kind: "value", value: { sessionId: "fresh" } })
+		const second = h.seam.turn("3", turnCb())
+		await Bun.sleep(0)
+		expect(h.lastRequest("session.open")?.params).toEqual({ mode: "new" })
+		h.emit({ type: "turn.end", payload: { turnId: "t2", text: "" } })
+		await second
+		expect(h.seam.currentSessionId()).toBe("fresh")
 	})
 
 	test("refresh() drops the SUCCESS cache so the next list() re-probes the wire", async () => {
