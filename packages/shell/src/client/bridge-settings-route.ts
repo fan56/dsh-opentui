@@ -20,6 +20,7 @@ import type {
 	SeamSettingsMutateResult,
 	SeamSettingsRow,
 } from "../../../tui-base/src/seams/session"
+import { asRecord } from "./record.ts"
 
 /** The ONLY value fields allowed per whitelisted namespace (mirrors
  *  local-config-faces.ts NS_VALUE_FIELDS — the two tables must stay in sync). */
@@ -39,12 +40,6 @@ export const SETTINGS_NS_VALUE_FIELDS: Readonly<Record<string, readonly string[]
 		"maxReviewRounds",
 		"workspaces",
 	],
-}
-
-function asRecord(value: unknown): Record<string, unknown> {
-	return value !== null && typeof value === "object" && !Array.isArray(value)
-		? (value as Record<string, unknown>)
-		: {}
 }
 
 /** A short single-line reason (no stack / no newline / bounded length). */

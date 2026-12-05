@@ -17,6 +17,8 @@
  * `ask.response` uses the ask-specific `ASK_INVALID_RESPONSE` (ADR-0011 §5).
  */
 
+import { isRecord } from "./record"
+
 // ---------------------------------------------------------------------------
 // Frame names (ADR-0011 D3) — the five `ask.*` point-separated event names.
 // ---------------------------------------------------------------------------
@@ -211,10 +213,6 @@ export type AskOutboundFrame =
 export type ParseOk<T> = { ok: true; value: T }
 export type ParseErr = { ok: false; code: string; message: string }
 export type ParseResult<T> = ParseOk<T> | ParseErr
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value)
-}
 
 function bad(code: string, message: string): ParseErr {
   return { ok: false, code, message }

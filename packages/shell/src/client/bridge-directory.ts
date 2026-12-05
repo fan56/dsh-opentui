@@ -21,16 +21,11 @@
 import type {
   SeamPermissionCatalog,
 } from "../../../tui-base/src/seams/session"
+import { asRecord } from "./record.ts"
 
 const MAX_TEXT = 4096
 const MAX_SHORT = 240
 const MAX_ROWS = 512
-
-function asRecord(value: unknown): Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-    ? value as Record<string, unknown>
-    : {}
-}
 
 /** The generic wire layer wraps arrays/primitives as `{ value: ... }` and
  *  returns plain objects directly. Accept BOTH shapes (same helper shape as

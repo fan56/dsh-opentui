@@ -20,18 +20,13 @@ import type {
 	SeamGoalRef,
 	SeamGoalView,
 } from "../../../tui-base/src/seams/session"
+import { asRecord } from "./record.ts"
 
 const MAX_TEXT = 4096
 const MAX_SHORT = 240
 
 const PHASES = ["active", "paused", "blocked", "complete"] as const
 const ACTIVATIONS = ["armed", "disarmed"] as const
-
-function asRecord(value: unknown): Record<string, unknown> {
-	return value !== null && typeof value === "object" && !Array.isArray(value)
-		? value as Record<string, unknown>
-		: {}
-}
 
 /** The generic wire layer wraps null/arrays/primitives as `{ value: ... }` and
  *  returns plain objects directly. Accept BOTH shapes so the seam never depends

@@ -8,16 +8,12 @@
  * a SECOND whitelist on top (`bridge-directory.ts`).
  */
 
+import { asRecord } from "./record"
+
 const MAX_SHORT = 240
 const MAX_TEXT = 4096
 const MAX_ROWS = 512
 const MAX_NUM = 10_000_000
-
-function asRecord(value: unknown): Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-    ? value as Record<string, unknown>
-    : {}
-}
 
 function text(value: unknown, max = MAX_TEXT): string | undefined {
   return typeof value === "string" ? value.slice(0, max) : undefined

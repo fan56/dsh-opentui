@@ -32,6 +32,7 @@ import {
 	BridgeBootstrapError,
 	verifyRecoveryHandshake,
 } from "./seam-bootstrap.ts"
+import { asRecord } from "./record.ts"
 
 /** The minimal child-process surface the transport needs. */
 export interface SpawnedBridgeChild {
@@ -90,11 +91,6 @@ interface PendingRequest {
 	reject(err: unknown): void
 	timer: ReturnType<typeof setTimeout>
 }
-
-const asRecord = (value: unknown): Record<string, unknown> =>
-	value !== null && typeof value === "object" && !Array.isArray(value)
-		? (value as Record<string, unknown>)
-		: {}
 
 /** Turn a recovery-path throw into a structured DEAD cause. Handshake-check
  *  failures (`BridgeBootstrapError`) are PERMANENT and carry the concrete

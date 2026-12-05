@@ -48,6 +48,7 @@ import type {
 	SeamSettingsOp,
 	SeamSettingsRow,
 } from "../../../tui-base/src/seams/session"
+import { asRecord } from "./record.ts"
 
 // --- field-level allow-lists (explicit enumeration, not stripping) ---------
 
@@ -128,12 +129,6 @@ const CONFIG_KEY_SET = new Set<string>(CONFIG_KEYS)
  * seam's `Record<string, unknown>` contract.
  */
 type AwaitableConfigView = Record<string, unknown> & PromiseLike<Record<string, unknown>>
-
-function asRecord(value: unknown): Record<string, unknown> {
-	return value !== null && typeof value === "object" && !Array.isArray(value)
-		? (value as Record<string, unknown>)
-		: {}
-}
 
 // ---------------------------------------------------------------------------
 // Line-level patch editing (conservative, like append-system.ts — the patch is

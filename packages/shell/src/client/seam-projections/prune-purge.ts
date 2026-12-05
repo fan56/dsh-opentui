@@ -6,12 +6,7 @@ import type {
 	SessionPurgePrepareResult,
 } from "../../../../tui-base/src/seams/session"
 import { BridgeProtocolError } from "./bridge-protocol-error.ts"
-
-function asRecord(value: unknown): Record<string, unknown> {
-	return value !== null && typeof value === "object" && !Array.isArray(value)
-		? (value as Record<string, unknown>)
-		: {}
-}
+import { asRecord } from "../record.ts"
 
 /** retention P1 — read-only prune plan (dry run). The wire reply is projected
  *  through a whitelist: no host path or extra field leaks past these shapes,

@@ -17,6 +17,7 @@
  *    bridge generic arm appends an owned, never-aborted AbortSignal).
  */
 import { randomUUID } from "node:crypto"
+import { asRecord } from "./record.ts"
 
 /** Minimal unary RPC carrier (the BridgeTransport.request subset used here). */
 export type SideSessionRpc = (method: string, params?: Record<string, unknown>) => Promise<unknown>
@@ -54,11 +55,6 @@ export class SideSessionError extends Error {
     this.name = "SideSessionError"
   }
 }
-
-const asRecord = (value: unknown): Record<string, unknown> =>
-  value !== null && typeof value === "object" && !Array.isArray(value)
-    ? value as Record<string, unknown>
-    : {}
 
 /** Classify an RPC rejection: absence/unsupported => explicit UNAVAILABLE, never a fake answer. */
 function classify(err: unknown, stage: string): SideSessionError {

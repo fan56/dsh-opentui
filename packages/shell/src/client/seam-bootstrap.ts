@@ -35,6 +35,7 @@ import {
 // A3: the host-compat window has ONE source (the provisioning gate). Reuse it
 // in the recovery handshake instead of a second literal range in the client.
 import { HOST_PEER_RANGE, isHostVersionSupported } from "../../scripts/lib/host-compat.mjs"
+import { asRecord } from "./record.ts"
 
 export { BRIDGE_APPEND_PRESET_NOTICE, BRIDGE_REPAIR_COMMAND }
 export { BRIDGE_REPAIR_HINT } from "../../scripts/lib/bridge-failfast-text.mjs"
@@ -110,12 +111,6 @@ export interface BridgeFingerprint {
 	protocolVersion: number
 	bridgeVersion: string
 	hostVersion: string
-}
-
-function asRecord(value: unknown): Record<string, unknown> {
-	return value !== null && typeof value === "object" && !Array.isArray(value)
-		? (value as Record<string, unknown>)
-		: {}
 }
 
 /**
