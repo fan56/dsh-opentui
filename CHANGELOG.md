@@ -18,14 +18,14 @@ an equivalence-preserving swap: no user-visible behaviour changes.
 - `config/v1/` — 618 lines reachable only through the dead export map and two test assertions; `v1/keybind.ts` was a 469-line near-copy of `config/keybind.ts`. The two assertions now pin `config/keybind.ts`.
 - tui-base's `mini/` frontend — 40 files / ~18k lines reachable only through the unused `./mini` export. `mini/splash.ts` is kept (the one-cell spinner uses it).
 - The `app.tsx` closure — `app.tsx` + `src/index.tsx` and the context/plugin/config modules only they reached (~7.5k lines). The product boots `v2-entry.tsx` via `client-entry.tsx`.
-- Dead shell client modules — `RemoteSettingsClient`, `remote-attachments.ts`, `remote-exec-mode.ts`, `remote-model.ts`, `token-estimate.ts`, `remote-git.ts`, `ws.d.ts`.
+- Dead shell client modules — `RemoteSettingsClient` (`remote-settings.ts`), `remote-attachments.ts`, `remote-exec-mode.ts`, `token-estimate.ts`, `ws.d.ts`, and every unused export of `remote-model.ts` (only the `RemoteModelSelection` type survives). `remote-git.ts` is kept: `v2-entry.tsx` reaches it through a computed dynamic import, so a static `grep` cannot see the reference.
 - `examples/session.tsx`, `examples/hello.tsx`, `examples/tool-spin-demo.tsx` — manual demos superseded by `v2-entry.tsx`; the two regex assertions that read `session.tsx` now assert on `v2-entry.tsx`.
 - `util/string-width.node.ts` — a path `#string-width` never resolves to.
 - Dependencies: `ws` (shell; zero imports), `get-east-asian-width`, `@solid-primitives/event-bus`, `remeda` (tui-base), `@dsh-opentui/runtime` (shell devDependency).
 
 ### Changed
 
-- Merged the `asRecord` / `isRecord` predicates copy-pasted across 15 shell/bridge modules and re-defined 5× in tui-base into one `record.ts` per package. Shell, bridge and tui-base each keep their own copy on purpose (documented in each file header): shell's only cross-package import into tui-base is `import type`, so a runtime import would add the first real shell → tui-base edge to the published client bundle.
+- Merged the `asRecord` / `isRecord` predicates copy-pasted across 15 shell/bridge modules and re-defined 5× in tui-base into one `record.ts` per package. Shell, bridge and tui-base each keep their own copy on purpose (documented in each file header): shell's only cross-package import into tui-base is `import type`, so a runtime import would make tui-base part of shell's source graph. `build-client.mjs` already bundles tui-base into the published `dist/client`, so this is about the source/tsc graph, not the shipped bytes.
 - `dialog-select.tsx` now uses stdlib instead of remeda: `Object.groupBy` (same plain-object ordering, integer-like keys first) and `node:util.isDeepStrictEqual`.
 - Admit 6 opt-out companions (`agent-dispatch` `^0.3.1`, `dcp` `^0.15.0`, `feishu` `^0.18.1`, `workflow` `^0.2.3`, `web-search-tavily` `^0.7.0`, `llm-proxy` `^0.8.1`) in `inproc-companions.mjs` / `companion-policy.mjs` for the `opentui-monday` profile. Non-catalog packages were pruned from `dsh.profile.bundles` by `managedBundles()` on every launch ("installed but not mounted") — `dcp`/`compaction-basic` was the example; catalog admission makes step [2/8] keep them and step [5/8] install them. (Shipped in the 0.32.0 tag without a version heading; recorded here.)
 

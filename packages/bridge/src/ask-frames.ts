@@ -17,7 +17,7 @@
  * `ask.response` uses the ask-specific `ASK_INVALID_RESPONSE` (ADR-0011 §5).
  */
 
-import { isRecord } from "./record"
+import { isRecord } from './record'
 
 // ---------------------------------------------------------------------------
 // Frame names (ADR-0011 D3) — the five `ask.*` point-separated event names.

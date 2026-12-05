@@ -71,6 +71,8 @@ export interface RecoveryUiOptions {
 	onQuit?: () => void
 }
 
+// Deliberately NOT util/record's asRecord: that one also excludes arrays.
+// Merging would change behaviour the day an `event.details` is an array.
 function asRecord(value: unknown): Record<string, unknown> {
 	return typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {}
 }

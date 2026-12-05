@@ -11,7 +11,7 @@
  *   `dsh-orchestrator` internal notices and `user-question-reply` answers.
  */
 
-import { isRecord } from "./record"
+import { isRecord } from './record'
 
 export const ORCHESTRATOR_PLUGIN_RECORD_TYPES: ReadonlySet<string> = new Set([
   'plugin:dsh-orchestrator/role',

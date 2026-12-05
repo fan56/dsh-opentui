@@ -9,9 +9,11 @@
  *
  * Deliberately NOT imported from `tui-base/src/util/record`: shell's only
  * cross-package imports into tui-base are `import type` (erased at compile),
- * so taking a RUNTIME function from there would add the first real
- * shell → tui-base runtime edge to the published client bundle. Same rule for
- * bridge, which owns its own copy in packages/bridge/src/record.ts.
+ * so taking a RUNTIME function from there would pull tui-base into shell's
+ * source graph / tsc program. (`build-client.mjs` already bundles tui-base
+ * into the published `dist/client`; this is about the source graph, not the
+ * shipped bytes.) Same rule for bridge, which owns its own copy in
+ * packages/bridge/src/record.ts.
  */
 
 export function isRecord(value: unknown): value is Record<string, unknown> {

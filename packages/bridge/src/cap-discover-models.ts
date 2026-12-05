@@ -8,7 +8,7 @@
  * a SECOND whitelist on top (`bridge-directory.ts`).
  */
 
-import { asRecord } from "./record"
+import { asRecord } from './record'
 
 const MAX_SHORT = 240
 const MAX_TEXT = 4096
