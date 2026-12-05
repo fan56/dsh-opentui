@@ -90,7 +90,6 @@ import type {
 	SessionPurgePrepareResult,
 	SessionSeam,
 } from "../../../tui-base/src/seams/session"
-import { formatHostCommandError } from "../../../tui-base/src/seams/session"
 import type { RemoteJournalEntry } from "./remote-session-ops.ts"
 import { RemoteSessionOps, journalToTranscriptRows, journalToTranscriptRowsWithSeq } from "./remote-session-ops.ts"
 // 025-w1a — /export sessionJournal face: HistoryJournalEntry is the /history
@@ -197,6 +196,28 @@ function writeConfirmed(confirm: PluginWriteConfirm | undefined): boolean {
 }
 const CONFIRM_REQUIRED = (method: string) =>
 	new BridgeProtocolError("CONFIRM_REQUIRED", `${method}: write requires a confirmed TUI modal token`)
+
+/**
+ * 027 — seam-side host-command error formatter (structural mirror of
+ * `tui-base/src/seams/session.ts`). Kept local so shell never imports a
+ * runtime value from tui-base (bundle-boundary safety, same as writeConfirmed).
+ */
+function formatHostCommandError(err: unknown): {
+	code: string | undefined
+	message: string
+	reason: string
+} {
+	const code =
+		err !== null && typeof err === "object" && typeof (err as { code?: unknown }).code === "string"
+			? (err as { code: string }).code
+			: undefined
+	const message = err instanceof Error ? err.message : String(err)
+	const clean = message.replace(/\s+/g, " ").replace(/ for id "[^"]*"/g, "").trim()
+	const body = code && clean.startsWith(`${code}:`) ? clean.slice(code.length + 1).trim() : clean
+	const raw = code ? (body ? `${code}: ${body}` : code) : body || "unknown"
+	const reason = raw.length > 48 ? `${raw.slice(0, 47)}…` : raw
+	return { code, message, reason }
+}
 
 // 027 — hostCommands cache tuning: 15s TTL measured from request initiation
 // (palette re-opens inside the window ride the cache, keystrokes never hit the
@@ -2475,17 +2496,22 @@ export class BridgeSessionSeam implements SessionSeam {
 						return Promise.reject(new Error(`hostCommands: unexpected wire method ${method}`))
 					}
 					// Observe wire-round outcome: a settled round flips available=true
-					// and clears lastError + once-warn latches; only a service-absent
-					// failure flips available=false, while scope BAD_PARAMS and other
-					// commands.list errors keep available=true and record lastError.
+					// and clears the service-absent latch; only a settled commands.list
+					// clears lastError + list-side once-warn latches (a successful
+					// commands.execute must not erase a prior list failure trace).
+					// Only a service-absent failure flips available=false, while scope
+					// BAD_PARAMS and other commands.list errors keep available=true and
+					// record lastError.
 					return this.#transport.request(dotted, args ?? {}).then(
 						(value: unknown) => {
 							this.#hostCommandsAvailable = true
-							this.#hostCommandsLastError = undefined
 							this.#degradedOnce.delete("hostCommands.service")
-							this.#degradedOnce.delete("hostCommands.scope")
-							this.#degradedOnce.delete("hostCommands.list")
-							this.#degradedOnce.delete("hostCommands.ensure")
+							if (dotted === "commands.list") {
+								this.#hostCommandsLastError = undefined
+								this.#degradedOnce.delete("hostCommands.scope")
+								this.#degradedOnce.delete("hostCommands.list")
+								this.#degradedOnce.delete("hostCommands.ensure")
+							}
 							return value
 						},
 						(err: unknown) => {

@@ -25,7 +25,6 @@ import { useThemeOptional } from "../../context/theme"
 import { t } from "../../i18n"
 import { currentRowColors } from "../../skin/semantic"
 import { formatHostCommandError, type SeamHostCommandRow, type SessionSeam } from "../../seams/session"
-export { formatHostCommandError }
 import type { SlashCommand, SlashCommandContext } from "./commands"
 import { coreCommands, dispatchLine, filterCommands, runOrchestratorCommand, unknownCommandRow } from "./commands"
 import { completeSlash } from "./slash-complete"

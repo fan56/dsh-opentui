@@ -573,6 +573,26 @@ describe("hostCommandsStatusLine & createHostCommandsPull", () => {
 			}),
 		).toBe(t("command.hostUnavailableReason", { reason: t("command.hostUnavailableReason.service") }))
 
+		// Scope BAD_PARAMS reason with available=true classifies to the localized scope status line
+		expect(
+			hostCommandsStatusLine({
+				hostRowCount: 0,
+				localRowCount: 20,
+				available: true,
+				reason: 'BAD_PARAMS: commands.list agentId scope lookup agent failed for id "x"',
+			}),
+		).toBe(t("command.hostUnavailableReason", { reason: t("command.hostUnavailableReason.scope") }))
+
+		// Service-class reason with available=true classifies to the localized service status line
+		expect(
+			hostCommandsStatusLine({
+				hostRowCount: 0,
+				localRowCount: 20,
+				available: true,
+				reason: "UNAVAILABLE: commands service absent",
+			}),
+		).toBe(t("command.hostUnavailableReason", { reason: t("command.hostUnavailableReason.service") }))
+
 		// Any present host row suppresses the status line
 		expect(
 			hostCommandsStatusLine({

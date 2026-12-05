@@ -59,7 +59,12 @@ function makeHarness(confirmClock?: BridgeConfirmClock) {
 			requests.push({ method, params })
 			const reply = replies.get(method)
 			if (reply === undefined) return {}
-			if (reply.kind === "async") return (await reply.fn(params)).value
+			if (reply.kind === "async") {
+				const resolved = await reply.fn(params)
+				if (resolved.kind === "error") throw resolved.error
+				if (resolved.kind === "value") return resolved.value
+				return undefined
+			}
 			if (reply.kind === "error") throw reply.error
 			return reply.value
 		},
@@ -359,6 +364,72 @@ describe("BridgeSessionSeam.hostCommands (027)", () => {
 		h.replies.set("commands.list", { kind: "value", value: ROWS_A1 })
 		expect(await h.seam.hostCommands.list()).toEqual(ROWS_A1)
 		expect(h.seam.hostCommands.lastError?.()).toBeUndefined()
+		expect(h.requests.map((r) => r.method)).toEqual([
+			"commands.list",
+			"session.open",
+			"commands.list",
+			"commands.list",
+		])
+	})
+
+	test("scope BAD_PARAMS runs one bounded ensureSession + retry and recovers in the same list() call", async () => {
+		const h = makeHarness()
+		h.seam.resumeSession("a1")
+		let listCalls = 0
+		h.replies.set("commands.list", {
+			kind: "async",
+			fn: async () => {
+				listCalls += 1
+				if (listCalls === 1) {
+					return {
+						kind: "error",
+						error: new BridgeProtocolError(
+							"BAD_PARAMS",
+							'commands.list agentId scope lookup agent failed for id "a1"',
+						),
+					}
+				}
+				return { kind: "value", value: ROWS_A1 }
+			},
+		})
+		h.replies.set("session.open", { kind: "value", value: { sessionId: "a1" } })
+
+		const rows = await h.seam.hostCommands.list()
+		expect(rows).toEqual(ROWS_A1)
+		expect(h.seam.hostCommands.available()).toBe(true)
+		expect(h.seam.hostCommands.lastError?.()).toBeUndefined()
+		expect(h.requests.filter((r) => r.method === "commands.list")).toHaveLength(2)
+		expect(h.requests.map((r) => r.method)).toEqual(["commands.list", "session.open", "commands.list"])
+	})
+
+	test("successful commands.execute does not clear lastError() from a failed commands.list", async () => {
+		const h = makeHarness()
+		h.seam.resumeSession("a1")
+		h.replies.set("session.open", { kind: "value", value: { sessionId: "a1" } })
+		h.replies.set("commands.list", {
+			kind: "error",
+			error: new BridgeProtocolError(
+				"BAD_PARAMS",
+				'commands.list agentId scope lookup agent failed for id "a1"',
+			),
+		})
+		h.replies.set("commands.execute", {
+			kind: "value",
+			value: { commandId: "c1", result: { kind: "success", text: "ok" } },
+		})
+
+		expect(await h.seam.hostCommands.list()).toEqual([])
+		const listErr = h.seam.hostCommands.lastError?.()
+		expect(listErr).toBeTruthy()
+
+		// A successful execute must preserve the list failure trace
+		expect(await h.seam.hostCommands.execute("/compact")).toEqual({ text: "ok" })
+		expect(h.seam.hostCommands.lastError?.()).toBe(listErr)
+
+		// Only a subsequent successful commands.list clears lastError()
+		h.replies.set("commands.list", { kind: "value", value: ROWS_A1 })
+		expect(await h.seam.hostCommands.list()).toEqual(ROWS_A1)
+		expect(h.seam.hostCommands.lastError?.()).toBeUndefined()
 	})
 
 	test("resume-staged session self-heals after session.open (no latch)", async () => {
@@ -386,8 +457,12 @@ describe("BridgeSessionSeam.hostCommands (027)", () => {
 		expect(h.seam.hostCommands.lastError?.()).toBeUndefined()
 	})
 
-	test("degraded face re-probes once per palette open", async () => {
-		const h = makeHarness()
+	test("refresh() drops failed cache state and clears lastError() on recovery", async () => {
+		const clock = { now: 1_000 }
+		const h = makeHarness({
+			sleep: async () => {},
+			now: () => clock.now,
+		})
 		try {
 			h.seam.resumeSession("a1")
 			h.replies.set("commands.list", {
@@ -395,24 +470,21 @@ describe("BridgeSessionSeam.hostCommands (027)", () => {
 				error: new BridgeProtocolError("UNAVAILABLE", "commands service absent"),
 			})
 
-			// Open edge 1 (degraded): wire count = 1
-			h.seam.hostCommands.refresh()
+			// Initial failure records lastError() and flips available() false
 			expect(await h.seam.hostCommands.list()).toEqual([])
 			expect(h.seam.hostCommands.available()).toBe(false)
+			expect(h.seam.hostCommands.lastError?.()).toContain("UNAVAILABLE")
 			expect(h.requests.filter((r) => r.method === "commands.list")).toHaveLength(1)
 
-			// Open edge 2 (still degraded): re-probes once, wire count = 2
-			h.seam.hostCommands.refresh()
-			expect(await h.seam.hostCommands.list()).toEqual([])
-			expect(h.requests.filter((r) => r.method === "commands.list")).toHaveLength(2)
-
-			// Open edge 3 (recovered): re-probes once, rows visible in the same open
+			// Service recovers inside the TTL window: refresh() drops cached state,
+			// the next list() hits the wire, restores available(), and zeroes lastError()
+			clock.now += 1_000
 			h.replies.set("commands.list", { kind: "value", value: ROWS_A1 })
 			h.seam.hostCommands.refresh()
 			expect(await h.seam.hostCommands.list()).toEqual(ROWS_A1)
 			expect(h.seam.hostCommands.available()).toBe(true)
 			expect(h.seam.hostCommands.lastError?.()).toBeUndefined()
-			expect(h.requests.filter((r) => r.method === "commands.list")).toHaveLength(3)
+			expect(h.requests.filter((r) => r.method === "commands.list")).toHaveLength(2)
 		} finally {
 			h.seam.dispose()
 		}
