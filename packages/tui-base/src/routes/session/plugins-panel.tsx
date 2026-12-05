@@ -33,6 +33,7 @@ import { useTerminalDimensions } from "@opentui/solid"
 import {
 	PanelActions,
 	PanelBody,
+	resolvePanelChrome,
 	resolvePanelWidth,
 	useControlKeys,
 	usePanelTheme,
@@ -960,7 +961,7 @@ function PluginsPanelBody(props: {
 		],
 	}))
 
-	const dividerColor = () => kitTheme().border.divider
+	const dividerColor = () => resolvePanelChrome(kitTheme()).divider
 	const mutedFg = () => theme?.text.muted ?? kitTheme().text.muted
 	const baseFg = () => theme?.text.base ?? kitTheme().text.base
 	const accentFg = () => kitTheme().text.accent
@@ -1042,11 +1043,11 @@ function PluginsPanelBody(props: {
 										flexShrink={0}
 										width="100%"
 										flexDirection="row"
-										backgroundColor={selected() ? kitTheme().background.activeBg : undefined}
+										backgroundColor={selected() ? kitTheme().row.activeBg : undefined}
 										onMouseUp={() => setCursor(index())}
 									>
 										<text
-											fg={selected() ? kitTheme().background.activeFg : baseFg()}
+											fg={selected() ? kitTheme().row.activeFg : baseFg()}
 											attributes={selected() ? TextAttributes.BOLD : TextAttributes.NONE}
 											wrapMode="none"
 										>
