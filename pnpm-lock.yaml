@@ -136,9 +136,6 @@ importers:
       open:
         specifier: 11.0.4
         version: 11.0.4
-      remeda:
-        specifier: 2.26.0
-        version: 2.26.0
       solid-js:
         specifier: 1.9.17
         version: 1.9.17
@@ -800,9 +797,6 @@ packages:
     resolution: {integrity: sha512-C+y9x90UElAddDZmV4qOx9W53B61PO7cIqWz2dQsWlwswuq4mr8NEwytdGKboYbQlGZ3awrkTeNvcZiZNHnQ8A==}
     engines: {node: '>=20'}
 
-  remeda@2.26.0:
-    resolution: {integrity: sha512-lmNNwtaC6Co4m0WTTNoZ/JlpjEqAjPZO0+czC9YVRQUpkbS4x8Hmh+Mn9HPfJfiXqUQ5IXXgSXSOB2pBKAytdA==}
-
   reselect@4.1.8:
     resolution: {integrity: sha512-ab9EmR80F/zQTMNeneUr4cv+jSwPJgIlvEmVwLerwrWVbpLlBuls9XHzIeTFy4cegU2NHBp3va0LKOzU5qFEYQ==}
 
@@ -846,10 +840,6 @@ packages:
   supports-preserve-symlinks-flag@1.0.0:
     resolution: {integrity: sha512-ot0WnXS9fgdkgIcePe6RHNk1WA8+muPa6cSjeR3V8K27q9BB1rTE3R1p7Hv0z1ZyAc8s6Vvv8DIyWf681MAt0w==}
     engines: {node: '>= 0.4'}
-
-  type-fest@4.41.0:
-    resolution: {integrity: sha512-TeTSQ6H5YHvpqVwBRcnLDCBnDOHWYu7IvGbHT6N8AOymcr9PJGjc1GTtiWZTYg0NCgYwvnYWEkVChQAr9bjfwA==}
-    engines: {node: '>=16'}
 
   typescript@5.9.3:
     resolution: {integrity: sha512-jl1vZzPDinLr9eUt3J/t7V6FgNEw9QjvBPdysz9KfQDD41fQrC2Y4vKQdiaUpFT4bXlb1RHhLpp8wtm6M5TgSw==}
@@ -1546,10 +1536,6 @@ snapshots:
 
   powershell-utils@0.2.1: {}
 
-  remeda@2.26.0:
-    dependencies:
-      type-fest: 4.41.0
-
   reselect@4.1.8: {}
 
   resolve@1.22.13:
@@ -1588,8 +1574,6 @@ snapshots:
       ansi-regex: 6.4.0
 
   supports-preserve-symlinks-flag@1.0.0: {}
-
-  type-fest@4.41.0: {}
 
   typescript@5.9.3: {}
 
