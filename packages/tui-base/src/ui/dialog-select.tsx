@@ -1,12 +1,11 @@
 import { CliRenderEvents, InputRenderable, RGBA, ScrollBoxRenderable, TextAttributes } from "@opentui/core"
 import { Keymap, type KeymapCommand } from "../context/keymap"
 import { useTheme } from "../context/theme"
-import { entries, filter, flatMap, groupBy, pipe } from "remeda"
 import { batch, createEffect, createMemo, createSignal, For, Show, type JSX, on, onCleanup, onMount } from "solid-js"
 import { createStore } from "solid-js/store"
 import { useRenderer, useTerminalDimensions } from "@opentui/solid"
 import * as fuzzysort from "fuzzysort"
-import { isDeepEqual } from "remeda"
+import { isDeepStrictEqual as isDeepEqual } from "node:util"
 import {
   DIALOG_INSET,
   DIALOG_LIST_INSET,
@@ -213,10 +212,7 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
     if (props.search) return props.search(store.filter).filter((x) => x.disabled !== true)
     if (props.skipFilter || props.renderFilter === false) return props.options.filter((x) => x.disabled !== true)
     const needle = store.filter.toLowerCase()
-    const options = pipe(
-      props.options,
-      filter((x) => x.disabled !== true),
-    )
+    const options = props.options.filter((x) => x.disabled !== true)
     if (!needle) return options
 
     // prioritize title matches (weight: 2) over category and supplemental search text matches (weight: 1).
@@ -236,21 +232,14 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
 
   const grouped = createMemo<[string, DialogSelectOption<T>[]][]>(() => {
     if (flatten()) return filtered().length ? [["", filtered()]] : []
-    const result = pipe(
-      filtered(),
-      groupBy((x) => x.category ?? ""),
-      // mapValues((x) => x.sort((a, b) => a.title.localeCompare(b.title))),
-      entries(),
-    )
-    return result
+    // Object.groupBy keeps remeda's groupBy semantics: first-occurrence order
+    // for string keys, and plain-object (integer-like keys first) ordering,
+    // which Map.groupBy would not. Every key it just produced has a value.
+    const groups = Object.groupBy(filtered(), (x) => x.category ?? "")
+    return Object.entries(groups) as [string, DialogSelectOption<T>[]][]
   })
 
-  const flat = createMemo(() => {
-    return pipe(
-      grouped(),
-      flatMap(([_, options]) => options),
-    )
-  })
+  const flat = createMemo(() => grouped().flatMap(([_, options]) => options))
 
   const rows = createMemo(() => {
     const headers = grouped().reduce((acc, [category], i) => {
