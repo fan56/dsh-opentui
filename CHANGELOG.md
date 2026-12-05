@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Admit `@aiwayds/dsh-orchestrator` `0.6.x` (`^0.6.0`) in `inproc-companions.mjs`.
 - Admit 6 opt-out companions (`agent-dispatch` `^0.3.1`, `dcp` `^0.15.0`, `feishu` `^0.18.1`, `workflow` `^0.2.3`, `web-search-tavily` `^0.7.0`, `llm-proxy` `^0.8.1`) in `inproc-companions.mjs` / `companion-policy.mjs` for the `opentui-monday` profile. Non-catalog packages were pruned from `dsh.profile.bundles` by `managedBundles()` on every launch ("installed but not mounted") — `dcp`/`compaction-basic` was the example; catalog admission makes step [2/8] keep them and step [5/8] install them.
 
 ## [0.31.3] - 2026-12-03
