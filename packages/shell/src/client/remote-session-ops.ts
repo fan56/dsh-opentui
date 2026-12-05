@@ -478,28 +478,24 @@ export class RemoteSessionOps {
 		}
 	}
 
-	/** Host slash commands (row 26) — agent-scoped; [] without a session. */
+	/** Host slash commands (row 26) — agent-scoped; propagates wire errors to the caller. */
 	async commandsList(sessionId: string): Promise<{ name: string; description: string }[]> {
-		try {
-			const reply = (await this.#rpc("commands/list", { agentId: sessionId })) as unknown
-			// The bridge's generic arm wraps non-record results as `{ value: T }`
-			// (cap-generic.ts projectGenericWireReply: the host's plain ARRAY
-			// cannot cross as a bare array) and passes plain records through.
-			// Accept BOTH shapes — same convention as unwrapWireValue in
-			// bridge-plugins-manager / bridge-directory.
-			const unwrapped =
-				reply !== null && typeof reply === "object" && !Array.isArray(reply) && "value" in reply
-					? (reply as { value: unknown }).value
-					: reply
-			return (Array.isArray(unwrapped) ? unwrapped : [])
-				.map((c) => {
-					const row = (typeof c === "object" && c !== null ? c : {}) as Record<string, unknown>
-					return { name: String(row.name ?? ""), description: String(row.description ?? "") }
-				})
-				.filter((c) => c.name)
-		} catch {
-			return []
-		}
+		const reply = (await this.#rpc("commands/list", { agentId: sessionId })) as unknown
+		// The bridge's generic arm wraps non-record results as `{ value: T }`
+		// (cap-generic.ts projectGenericWireReply: the host's plain ARRAY
+		// cannot cross as a bare array) and passes plain records through.
+		// Accept BOTH shapes — same convention as unwrapWireValue in
+		// bridge-plugins-manager / bridge-directory.
+		const unwrapped =
+			reply !== null && typeof reply === "object" && !Array.isArray(reply) && "value" in reply
+				? (reply as { value: unknown }).value
+				: reply
+		return (Array.isArray(unwrapped) ? unwrapped : [])
+			.map((c) => {
+				const row = (typeof c === "object" && c !== null ? c : {}) as Record<string, unknown>
+				return { name: String(row.name ?? ""), description: String(row.description ?? "") }
+			})
+			.filter((c) => c.name)
 	}
 
 	/** Execute one host slash command line (row 26). */

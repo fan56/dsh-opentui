@@ -24,7 +24,8 @@ import type { KeyEvent } from "@opentui/core"
 import { useThemeOptional } from "../../context/theme"
 import { t } from "../../i18n"
 import { currentRowColors } from "../../skin/semantic"
-import type { SessionSeam } from "../../seams/session"
+import { formatHostCommandError, type SeamHostCommandRow, type SessionSeam } from "../../seams/session"
+export { formatHostCommandError }
 import type { SlashCommand, SlashCommandContext } from "./commands"
 import { coreCommands, dispatchLine, filterCommands, runOrchestratorCommand, unknownCommandRow } from "./commands"
 import { completeSlash } from "./slash-complete"
@@ -65,6 +66,119 @@ export function overflowHint(total: number, offset = 0): string | undefined {
 	if (above > 0) parts.push(t("overlay.palette.moreAbove", { count: above }))
 	if (below > 0) parts.push(t("overlay.palette.more", { count: below }))
 	return parts.length > 0 ? parts.join(" · ") : undefined
+}
+
+/**
+ * Compose the palette's reserved bottom row from the optional status line
+ * (e.g. host-command failure) and the overflow hint (`… N more`). Status goes
+ * on the left (`<status> · … N more`) so `wrapMode="none"` never truncates
+ * failure diagnostics behind an overflowing local command list.
+ */
+export function paletteFooterHint(
+	overflow: string | undefined,
+	status: string | undefined,
+): string | undefined {
+	if (overflow && status) return `${status} · ${overflow}`
+	return status ?? overflow
+}
+
+function classifyHostCommandsCategory(
+	available: boolean | undefined,
+	reason: string | undefined,
+): "service" | "scope" | undefined {
+	if (available === false) return "service"
+	if (!reason) return undefined
+	if (/^(UNSUPPORTED|NOT_WIRED|UNAVAILABLE)\b/i.test(reason) || /unavailable/i.test(reason)) {
+		return "service"
+	}
+	if (/^BAD_PARAMS\b/i.test(reason) || /\bagentId\b|scope lookup/i.test(reason)) {
+		return "scope"
+	}
+	return undefined
+}
+
+/**
+ * Compute the slash palette's host-commands status line.
+ * Shown when host rows are empty, local commands are non-empty, and the host
+ * command face is unavailable or failed; disappears once host rows are present.
+ * Renders ONLY localized short categories (`service` / `scope`, or the generic
+ * fallback) — raw error messages stay in logs and never enter the UI.
+ */
+export function hostCommandsStatusLine(input: {
+	hostRowCount: number
+	localRowCount: number
+	available: boolean | undefined
+	reason?: string
+}): string | undefined {
+	if (input.hostRowCount > 0 || input.localRowCount === 0) return undefined
+	if (input.available !== false && !input.reason) return undefined
+	const category = classifyHostCommandsCategory(input.available, input.reason)
+	if (category === "service") {
+		return t("command.hostUnavailableReason", { reason: t("command.hostUnavailableReason.service") })
+	}
+	if (category === "scope") {
+		return t("command.hostUnavailableReason", { reason: t("command.hostUnavailableReason.scope") })
+	}
+	return t("command.hostUnavailable")
+}
+
+export interface HostCommandsPull {
+	/** Probe host rows at most once per palette open edge. */
+	pull(): void
+	/** Handle a palette open transition: advance the open edge, refresh, and pull once. */
+	onPaletteOpen(): void
+	/** Last pull failure summary (reactive signal); cleared on a successful pull. */
+	pullError(): string | undefined
+}
+
+/**
+ * Minimal pull wrapper around `seam.hostCommands.list()`.
+ * Probes at most once per palette open edge (tracked by open sequence) so a
+ * prior failure never permanently silences subsequent opens, and detects
+ * degraded outcomes in `.then` (where the seam settles `[]` + `available`/
+ * `lastError`), keeping `.catch` as defensive fallback.
+ */
+export function createHostCommandsPull(deps: {
+	seam: SessionSeam
+	applyRows(rows: readonly SeamHostCommandRow[]): void
+	onFailure?: (reason: string | undefined) => void
+}): HostCommandsPull {
+	const [pullError, setPullError] = createSignal<string | undefined>(undefined)
+	let openSeq = 0
+	let probedOpenSeq = -1
+	const pull = () => {
+		const face = deps.seam.hostCommands
+		if (!face) return
+		if (probedOpenSeq === openSeq) return
+		probedOpenSeq = openSeq
+		void face
+			.list()
+			.then((rows) => {
+				const lastErr = face.lastError?.()
+				const failed = face.available?.() === false || lastErr !== undefined
+				if (failed) {
+					setPullError(lastErr)
+					deps.onFailure?.(lastErr)
+				} else {
+					setPullError(undefined)
+				}
+				deps.applyRows(rows)
+			})
+			.catch((err: unknown) => {
+				const { reason } = formatHostCommandError(err)
+				setPullError(reason)
+				deps.onFailure?.(reason)
+			})
+	}
+	return {
+		pull,
+		onPaletteOpen() {
+			openSeq += 1
+			deps.seam.hostCommands?.refresh()
+			pull()
+		},
+		pullError,
+	}
 }
 
 /**
@@ -294,8 +408,8 @@ export function SlashPalette(props: {
 	/** A live accessor when the registry can change (skills refresh). */
 	commands: SlashCommand[] | (() => SlashCommand[])
 	/** Optional dim status line (e.g. the host-command face being
-	 * unavailable). Painted in the reserved bottom row ONLY when no overflow
-	 * hint needs it — the `… N more` hint always wins the slot. */
+	 * unavailable). Painted in the reserved bottom row ahead of any overflow
+	 * hint (`<status> · … N more`) so overflow never hides or truncates failure diagnostics. */
 	statusLine?: () => string | undefined
 }) {
 	// Read through one function so a signal-backed accessor repaints the rows.
@@ -363,10 +477,16 @@ export function SlashPalette(props: {
 					}}
 				</For>
 				{/* Reserved bottom row: `… N more` for rows below the window and/or
-			    `… N more above` for rows scrolled off the top; otherwise the
-			    optional dim status line (host-command availability); blank box
-			    background when neither applies (stable height). */}
-				<Show when={overflowHint(props.controller.matches(commands()), props.controller.offset()) ?? props.statusLine?.()}>
+			    `… N more above` for rows scrolled off the top, combined with the
+			    optional dim status line (host-command availability) so overflow
+			    never masks failure diagnostics; blank box background when neither
+			    applies (stable height). */}
+				<Show
+					when={paletteFooterHint(
+						overflowHint(props.controller.matches(commands()), props.controller.offset()),
+						props.statusLine?.(),
+					)}
+				>
 					{(hint) => (
 						<box height={1} flexShrink={0} width="100%" flexDirection="row">
 							<text flexShrink={0} wrapMode="none" fg={color.muted()}>

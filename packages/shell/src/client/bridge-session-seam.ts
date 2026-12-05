@@ -90,6 +90,7 @@ import type {
 	SessionPurgePrepareResult,
 	SessionSeam,
 } from "../../../tui-base/src/seams/session"
+import { formatHostCommandError } from "../../../tui-base/src/seams/session"
 import type { RemoteJournalEntry } from "./remote-session-ops.ts"
 import { RemoteSessionOps, journalToTranscriptRows, journalToTranscriptRowsWithSeq } from "./remote-session-ops.ts"
 // 025-w1a — /export sessionJournal face: HistoryJournalEntry is the /history
@@ -2106,11 +2107,15 @@ export class BridgeSessionSeam implements SessionSeam {
 	 * (commands/list + commands/execute over the generic arm). Rides a
 	 * dedicated RemoteSessionOps instance (see #hostCommandsOps). State:
 	 * per-agentId cache (15s TTL from request initiation) + coalesced in-flight;
-	 * every binding change / bridge death bumps the epoch and drops the cache;
-	 * a settle whose agent moved on discards its rows. Service-absent class
-	 * flips `available=false` (adapter-level observation — the ops layer's
-	 * commandsList catch swallows the raw error); BAD_PARAMS and other business
-	 * codes keep their own error and never poison availability.
+	 * every binding change / bridge death drops the cache + in-flight (and bumps
+	 * the monotonic #hostCommandsEpoch counter); a settle whose active agent
+	 * binding moved on discards its rows. ONLY service-absent errors
+	 * (UNSUPPORTED / NOT_WIRED / UNAVAILABLE / `service unavailable`) flip
+	 * `available=false`; scope-class BAD_PARAMS (e.g. `agentId` scope lookup
+	 * miss) keep `available=true`, record `lastError()`, skip caching, and may
+	 * self-heal via a single `#ensureSession()` + retry (no loop). Execute-side
+	 * business BAD_PARAMS (e.g. unknown command) keep `available=true` and leave
+	 * `lastError()` untouched.
 	 * NOTE: the 026 /permission mirror (#permissionSwitch) stays on its own
 	 * commands/execute call path — deliberate non-migration, see file header.
 	 */
@@ -2119,6 +2124,7 @@ export class BridgeSessionSeam implements SessionSeam {
 		execute: (line: string): Promise<{ text?: string } | undefined> => this.#hostCommandsExecute(line),
 		available: (): boolean => this.#hostCommandsAvailable === true,
 		refresh: (): void => this.#hostCommandsRefresh(),
+		lastError: (): string | undefined => this.#hostCommandsLastError,
 	}
 
 	/** S5 /agents face — real `agents/*.md` corpus + model catalog, no mocks
@@ -2389,11 +2395,13 @@ export class BridgeSessionSeam implements SessionSeam {
 	/**
 	 * slash wire name → generic-arm dot name. The bridge generic arm indexes
 	 * by EXACT dot-name (CAP_GENERIC_WIRE_METHODS, no slash-name normalization),
-	 * so the adapter must translate. Failure semantics match the implementation:
-	 * a list-path reject is swallowed by ops.commandsList's catch into a silent
-	 * empty-array degradation; only service-absent errors flip `available`,
-	 * because the rpc adapter below is the ONLY level where the raw wire error
-	 * is observable before ops swallows it.
+	 * so the adapter must translate. `ops.commandsList` propagates wire errors
+	 * up to `#hostCommandsList` (which degrades to `[]` without caching); the
+	 * rpc adapter classifies errors into two distinct families:
+	 *   - service-absent (UNSUPPORTED / NOT_WIRED / UNAVAILABLE / `service
+	 *     unavailable`): flips `available=false` and records `lastError()`;
+	 *   - scope-class BAD_PARAMS (`agentId` / scope lookup): keeps
+	 *     `available=true` and records `lastError()` only.
 	 */
 	static readonly #HOST_COMMANDS_WIRE: Readonly<Record<string, string>> = {
 		"commands/list": "commands.list",
@@ -2401,28 +2409,62 @@ export class BridgeSessionSeam implements SessionSeam {
 	}
 
 	/** 027 — service-absent classification, mirrored from #goalsRequest: ONLY
-	 *  the UNSUPPORTED / NOT_WIRED / UNAVAILABLE family (or a code-less
-	 *  NOT_WIRED/unavailable message) means "the commands service is not on
-	 *  this host". BAD_PARAMS and business codes keep their own error. */
+	 *  the UNSUPPORTED / NOT_WIRED / UNAVAILABLE family (or a message stating
+	 *  `service unavailable`, or a code-less NOT_WIRED/unavailable message)
+	 *  means "the commands service is not on this host" and flips
+	 *  `available=false`. BAD_PARAMS and business codes keep `available=true`. */
 	#hostCommandsServiceAbsent(err: unknown): boolean {
-		const code = err instanceof BridgeProtocolError ? err.code : undefined
-		const message = err instanceof Error ? err.message : String(err)
+		const { code, message } = formatHostCommandError(err)
 		return (
 			code === "UNSUPPORTED" ||
 			code === "NOT_WIRED" ||
 			code === "UNAVAILABLE" ||
+			/service unavailable/i.test(message) ||
 			(code === undefined && (/^NOT_WIRED/.test(message) || /unavailable/i.test(message)))
 		)
 	}
 
 	/**
+	 * Classify wire failures into two distinct families:
+	 *  - `kind: "service"` — service-absent class (UNSUPPORTED / NOT_WIRED /
+	 *    UNAVAILABLE / message containing `service unavailable`). The commands
+	 *    service itself is absent on this host; ONLY this class flips
+	 *    `#hostCommandsAvailable = false`.
+	 *  - `kind: "scope"` — scope-class BAD_PARAMS (e.g. `BAD_PARAMS:
+	 *    commands.list agentId scope lookup agent failed for id "<id>"` when
+	 *    `agents.get(sessionId)` misses or the staged session is not yet open).
+	 *    This is a session-scope miss, NOT a missing commands service: it MUST
+	 *    keep `#hostCommandsAvailable = true`, only record sanitized
+	 *    `#hostCommandsLastError`, skip caching, and allow `#hostCommandsList`
+	 *    one bounded `#ensureSession()` + retry.
+	 *  - `undefined` — execute-side business BAD_PARAMS (e.g. "no such
+	 *    command") or other non-service/non-scope errors; keeps
+	 *    `#hostCommandsAvailable = true`.
+	 */
+	#classifyHostCommandsUnavailable(
+		dotted: string,
+		err: unknown,
+	): { kind: "service" | "scope"; code: string; message: string; reason: string } | undefined {
+		const { code, message, reason } = formatHostCommandError(err)
+		if (this.#hostCommandsServiceAbsent(err)) {
+			return { kind: "service", code: code ?? "UNAVAILABLE", message, reason }
+		}
+		const isBadParams = code === "BAD_PARAMS" || (code === undefined && /^BAD_PARAMS\b/.test(message))
+		if (isBadParams && (dotted === "commands.list" || /\bagentId\b|scope lookup/i.test(message))) {
+			return { kind: "scope", code: "BAD_PARAMS", message, reason }
+		}
+		return undefined
+	}
+
+	/**
 	 * 027 — the DEDICATED RemoteSessionOps for this face (lazy; zero consumers
 	 * before this face existed). The rpc adapter does the three seam-only jobs:
-	 * (1) slash→dot translation via the explicit table above; (2) service-absent
-	 * classification at the ADAPTER level — remote-session-ops commandsList
-	 * catches→[] so the raw wire error is ONLY observable here; (3) a
-	 * never-factory socket (this face rides the two unary commands ids only;
-	 * any stream attempt is a programming error and must fail loud).
+	 * (1) slash→dot translation via the explicit table above; (2) availability /
+	 * error classification + once-warn logging at the wire boundary (only
+	 * service-absent errors flip `available=false`; scope BAD_PARAMS keeps
+	 * `available=true` and records `lastError`); (3) a never-factory socket
+	 * (this face rides the two unary commands ids only; any stream attempt is
+	 * a programming error and must fail loud).
 	 */
 	#hostCommandsOps(): RemoteSessionOps {
 		if (this.#hostCommandsOpsRef === undefined) {
@@ -2432,21 +2474,44 @@ export class BridgeSessionSeam implements SessionSeam {
 					if (dotted === undefined) {
 						return Promise.reject(new Error(`hostCommands: unexpected wire method ${method}`))
 					}
-					// Availability is observed HERE, at the wire-round outcome — the
-					// only level where the raw error is visible (ops.commandsList
-					// swallows into []). A settled round flips true, a service-absent
-					// round flips false; the face's own settle must NOT re-arm the
-					// flag, or the swallowed [] would immediately undo the flip and
-					// the palette's unavailable status line could never paint.
+					// Observe wire-round outcome: a settled round flips available=true
+					// and clears lastError + once-warn latches; only a service-absent
+					// failure flips available=false, while scope BAD_PARAMS and other
+					// commands.list errors keep available=true and record lastError.
 					return this.#transport.request(dotted, args ?? {}).then(
 						(value: unknown) => {
 							this.#hostCommandsAvailable = true
+							this.#hostCommandsLastError = undefined
+							this.#degradedOnce.delete("hostCommands.service")
+							this.#degradedOnce.delete("hostCommands.scope")
+							this.#degradedOnce.delete("hostCommands.list")
+							this.#degradedOnce.delete("hostCommands.ensure")
 							return value
 						},
 						(err: unknown) => {
-							if (this.#hostCommandsServiceAbsent(err)) {
+							const agentScoped = typeof args?.agentId === "string" && args.agentId !== ""
+							const classified = this.#classifyHostCommandsUnavailable(dotted, err)
+							if (classified?.kind === "service") {
 								this.#hostCommandsAvailable = false
-								this.#degradeOnce("hostCommands.service", `commands service absent: ${err instanceof Error ? err.message : String(err)}`)
+								this.#hostCommandsLastError = classified.reason
+								this.#degradeOnce(
+									"hostCommands.service",
+									`${dotted} unavailable (code=${classified.code}, agentScoped=${agentScoped}): ${classified.message}`,
+								)
+							} else if (classified?.kind === "scope") {
+								// Scope BAD_PARAMS keeps available=true — only record lastError.
+								this.#hostCommandsLastError = classified.reason
+								this.#degradeOnce(
+									"hostCommands.scope",
+									`${dotted} scope error (code=${classified.code}, agentScoped=${agentScoped}): ${classified.message}`,
+								)
+							} else if (dotted === "commands.list") {
+								const { code, message, reason } = formatHostCommandError(err)
+								this.#hostCommandsLastError = reason
+								this.#degradeOnce(
+									"hostCommands.list",
+									`commands.list failed (code=${code ?? "UNKNOWN"}, agentScoped=${agentScoped}): ${message}`,
+								)
 							}
 							throw err
 						},
@@ -2464,7 +2529,10 @@ export class BridgeSessionSeam implements SessionSeam {
 	 * 027 — cached list(). Per-agentId key; TTL runs from REQUEST INITIATION
 	 * (not settle) via the confirm clock. In-flight coalesces per agentId; a
 	 * settle whose agent moved on (binding changed under the request) discards
-	 * its rows — never cached, never painted.
+	 * its rows — never cached, never painted. `ops.commandsList` propagates
+	 * wire errors; this method owns the `[]` degrade and caches strictly when
+	 * THIS request succeeds. On scope-class `BAD_PARAMS`, it runs one bounded
+	 * `#ensureSession()` + single retry (never loops).
 	 */
 	async #hostCommandsList(): Promise<SeamHostCommandRow[]> {
 		let agentId = this.currentSessionId() ?? this.stagedSessionId()
@@ -2478,9 +2546,11 @@ export class BridgeSessionSeam implements SessionSeam {
 			try {
 				agentId = await this.#ensureSession()
 			} catch (err) {
+				const { code, message, reason } = formatHostCommandError(err)
+				this.#hostCommandsLastError = reason
 				this.#degradeOnce(
-					"hostCommands.list",
-					`ensure session failed: ${err instanceof Error ? err.message : String(err)}`,
+					"hostCommands.ensure",
+					`hostCommands.list ensure session failed (code=${code ?? "UNKNOWN"}, agentScoped=false): ${message}`,
 				)
 				return []
 			}
@@ -2492,22 +2562,58 @@ export class BridgeSessionSeam implements SessionSeam {
 		const inFlight = this.#hostCommandsInFlight.get(agentId)
 		if (inFlight) return inFlight
 		const startedAt = now
-		const request: Promise<SeamHostCommandRow[]> = this.#hostCommandsOps()
-			.commandsList(agentId)
-			.then((rows) => {
+		const request: Promise<SeamHostCommandRow[]> = (async (): Promise<SeamHostCommandRow[]> => {
+			try {
+				const rows = await this.#hostCommandsOps().commandsList(agentId)
 				// settle-time guard: the binding moved under the request — the rows
 				// belong to a session nobody is on anymore; discard, don't cache.
-				// (Availability is NOT re-armed here: ops.commandsList swallows a
-				// service-absent wire error into this same [], so the settle cannot
-				// tell "empty catalog" from "no service" — the adapter owns the flag.)
 				const current = this.currentSessionId() ?? this.stagedSessionId()
 				if (current !== agentId) return []
+				// Cache strictly on THIS request's own success (ops.commandsList
+				// propagates wire errors instead of swallowing them into []).
 				this.#hostCommandsCache.set(agentId, { rows, fetchedAt: startedAt })
 				return rows
-			})
-			.finally(() => {
-				if (this.#hostCommandsInFlight.get(agentId) === request) this.#hostCommandsInFlight.delete(agentId)
-			})
+			} catch (err) {
+				// Scope-class BAD_PARAMS (e.g. staged session not yet opened on the
+				// host) keeps available=true; attempt ONE bounded ensure + retry,
+				// stop immediately if that fails (no loop, no cache).
+				if (this.#classifyHostCommandsUnavailable("commands.list", err)?.kind === "scope") {
+					let ensuredId: string | undefined
+					try {
+						ensuredId = await this.#ensureSession()
+					} catch (ensureErr) {
+						const { code, message, reason } = formatHostCommandError(ensureErr)
+						this.#hostCommandsLastError = reason
+						this.#degradeOnce(
+							"hostCommands.ensure",
+							`hostCommands.list ensure session failed (code=${code ?? "UNKNOWN"}, agentScoped=false): ${message}`,
+						)
+						return []
+					}
+					if (
+						ensuredId !== undefined &&
+						ensuredId !== "" &&
+						(this.currentSessionId() ?? this.stagedSessionId()) === ensuredId
+					) {
+						try {
+							const retryStartedAt = this.#confirmClock.now()
+							const retryRows = await this.#hostCommandsOps().commandsList(ensuredId)
+							const current = this.currentSessionId() ?? this.stagedSessionId()
+							if (current !== ensuredId) return []
+							this.#hostCommandsCache.set(ensuredId, { rows: retryRows, fetchedAt: retryStartedAt })
+							return retryRows
+						} catch {
+							// Retry failed — stop (no loop), never cache; adapter already
+							// updated lastError / availability and once-logged.
+							return []
+						}
+					}
+				}
+				return []
+			}
+		})().finally(() => {
+			if (this.#hostCommandsInFlight.get(agentId) === request) this.#hostCommandsInFlight.delete(agentId)
+		})
 		this.#hostCommandsInFlight.set(agentId, request)
 		return request
 	}
@@ -2568,14 +2674,16 @@ export class BridgeSessionSeam implements SessionSeam {
 	}
 
 	/**
-	 * 027 — binding change / bridge death: bump the epoch (a settle from the
-	 * previous binding observes it and discards) and drop cache + in-flight,
-	 * so rows of the previous agent never leak into the next palette.
+	 * 027 — binding change / bridge death: drop cache + in-flight (settle-time
+	 * discard guards on the active agentId binding; #hostCommandsEpoch tracks
+	 * reset count), and reset availability / lastError for the new binding.
 	 */
 	#resetHostCommands(): void {
 		this.#hostCommandsEpoch += 1
 		this.#hostCommandsCache.clear()
 		this.#hostCommandsInFlight.clear()
+		this.#hostCommandsAvailable = true
+		this.#hostCommandsLastError = undefined
 	}
 
 	/**
@@ -2994,11 +3102,14 @@ export class BridgeSessionSeam implements SessionSeam {
 	readonly #hostCommandsCache = new Map<string, { rows: SeamHostCommandRow[]; fetchedAt: number }>()
 	/** Per-agentId in-flight coalescing. */
 	readonly #hostCommandsInFlight = new Map<string, Promise<SeamHostCommandRow[]>>()
-	/** Bumped on every binding change / bridge death (cache-drop epochs). */
+	/** Monotonic reset counter bumped on every binding change / bridge death (settle-time discard guards on active agentId). */
 	#hostCommandsEpoch = 0
-	/** Honest observation of THIS process: only the service-absent error class
-	 *  flips it false; a settled success flips it back true. */
+	/** Honest observation of THIS process: ONLY the service-absent error class
+	 *  flips it false (scope BAD_PARAMS keeps it true); a settled success or
+	 *  session reset flips it back true. */
 	#hostCommandsAvailable = true
+	/** Last hostCommands.list failure summary for the palette status line. */
+	#hostCommandsLastError: string | undefined
 	/** Debounced refresh timer (palette open/close flapping guard). */
 	#hostCommandsRefreshTimer: ReturnType<typeof setTimeout> | undefined
 
@@ -3330,6 +3441,9 @@ export class BridgeSessionSeam implements SessionSeam {
 		// RESTORE: switching sessions invalidates the journal-folded live route.
 		this.#resetModelRoute()
 		this.#pendingOpen = { mode: "resume", id }
+		// Staging a new session id clears any stale scope error from a prior
+		// session so the next palette open starts clean.
+		this.#hostCommandsLastError = undefined
 		return "ok"
 	}
 

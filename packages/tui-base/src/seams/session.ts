@@ -238,6 +238,29 @@ export interface SeamHostCommandRow {
 	definitionId?: string
 }
 
+/**
+ * Extract error code, raw message (for logs only), and a sanitized bounded
+ * summary (`for id "..."` stripped before 48-char truncation so session IDs
+ * never leak, even partially, into `lastError()`). Shared by the bridge seam
+ * and the slash palette pull helper.
+ */
+export function formatHostCommandError(err: unknown): {
+	code: string | undefined
+	message: string
+	reason: string
+} {
+	const code =
+		err !== null && typeof err === "object" && typeof (err as { code?: unknown }).code === "string"
+			? (err as { code: string }).code
+			: undefined
+	const message = err instanceof Error ? err.message : String(err)
+	const clean = message.replace(/\s+/g, " ").replace(/ for id "[^"]*"/g, "").trim()
+	const body = code && clean.startsWith(`${code}:`) ? clean.slice(code.length + 1).trim() : clean
+	const raw = code ? (body ? `${code}: ${body}` : code) : body || "unknown"
+	const reason = raw.length > 48 ? `${raw.slice(0, 47)}…` : raw
+	return { code, message, reason }
+}
+
 /** One reasoning-effort ladder entry (ModelReasoningEffort parity — the
  * same shape the remote catalog's `reasoning.efforts` carries). */
 export interface SeamEffortOption {
@@ -1147,6 +1170,8 @@ export interface SessionSeam {
 		execute(line: string): Promise<{ text?: string } | undefined>
 		available(): boolean
 		refresh(): void
+		/** Last failure summary when host commands could not be loaded; cleared on success or session reset. */
+		lastError?(): string | undefined
 	}
 	currentModelSelection(): Promise<{ providerID: string; modelID: string } | undefined>
 	/**

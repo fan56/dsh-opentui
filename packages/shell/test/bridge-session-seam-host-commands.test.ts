@@ -335,4 +335,107 @@ describe("BridgeSessionSeam.hostCommands (027)", () => {
 			submittedAttachments: [],
 		})
 	})
+
+	test("scope BAD_PARAMS keeps available() true but records lastError()", async () => {
+		const h = makeHarness()
+		h.replies.set("session.open", { kind: "value", value: { sessionId: "sess-1" } })
+		h.replies.set("commands.list", {
+			kind: "error",
+			error: new BridgeProtocolError(
+				"BAD_PARAMS",
+				'commands.list agentId scope lookup agent failed for id "sess-1"',
+			),
+		})
+		h.seam.resumeSession("sess-1")
+
+		expect(await h.seam.hostCommands.list()).toEqual([])
+		expect(h.seam.hostCommands.available()).toBe(true)
+		const err = h.seam.hostCommands.lastError?.()
+		expect(err).toBeTruthy()
+		expect(err).not.toContain("sess-1")
+		expect(h.warnFor("hostCommands.scope")).toHaveLength(1)
+
+		// Subsequent success clears lastError() and returns the row
+		h.replies.set("commands.list", { kind: "value", value: ROWS_A1 })
+		expect(await h.seam.hostCommands.list()).toEqual(ROWS_A1)
+		expect(h.seam.hostCommands.lastError?.()).toBeUndefined()
+	})
+
+	test("resume-staged session self-heals after session.open (no latch)", async () => {
+		const h = makeHarness()
+		h.seam.resumeSession("a1")
+		h.replies.set("commands.list", {
+			kind: "error",
+			error: new BridgeProtocolError(
+				"BAD_PARAMS",
+				'commands.list agentId scope lookup agent failed for id "a1"',
+			),
+		})
+		h.replies.set("session.open", {
+			kind: "error",
+			error: new BridgeProtocolError("SESSION_LOCKED", "held by another client"),
+		})
+
+		expect(await h.seam.hostCommands.list()).toEqual([])
+
+		// Once session.open succeeds, a subsequent list() self-heals (never latched)
+		h.replies.set("session.open", { kind: "value", value: { sessionId: "a1" } })
+		h.replies.set("commands.list", { kind: "value", value: ROWS_A1 })
+		expect(await h.seam.hostCommands.list()).toEqual(ROWS_A1)
+		expect(h.seam.hostCommands.available()).toBe(true)
+		expect(h.seam.hostCommands.lastError?.()).toBeUndefined()
+	})
+
+	test("degraded face re-probes once per palette open", async () => {
+		const h = makeHarness()
+		try {
+			h.seam.resumeSession("a1")
+			h.replies.set("commands.list", {
+				kind: "error",
+				error: new BridgeProtocolError("UNAVAILABLE", "commands service absent"),
+			})
+
+			// Open edge 1 (degraded): wire count = 1
+			h.seam.hostCommands.refresh()
+			expect(await h.seam.hostCommands.list()).toEqual([])
+			expect(h.seam.hostCommands.available()).toBe(false)
+			expect(h.requests.filter((r) => r.method === "commands.list")).toHaveLength(1)
+
+			// Open edge 2 (still degraded): re-probes once, wire count = 2
+			h.seam.hostCommands.refresh()
+			expect(await h.seam.hostCommands.list()).toEqual([])
+			expect(h.requests.filter((r) => r.method === "commands.list")).toHaveLength(2)
+
+			// Open edge 3 (recovered): re-probes once, rows visible in the same open
+			h.replies.set("commands.list", { kind: "value", value: ROWS_A1 })
+			h.seam.hostCommands.refresh()
+			expect(await h.seam.hostCommands.list()).toEqual(ROWS_A1)
+			expect(h.seam.hostCommands.available()).toBe(true)
+			expect(h.seam.hostCommands.lastError?.()).toBeUndefined()
+			expect(h.requests.filter((r) => r.method === "commands.list")).toHaveLength(3)
+		} finally {
+			h.seam.dispose()
+		}
+	})
+
+	test("failed empty array is never cached", async () => {
+		const clock = { now: 1_000 }
+		const h = makeHarness({
+			sleep: async () => {},
+			now: () => clock.now,
+		})
+		h.seam.resumeSession("a1")
+		h.replies.set("commands.list", {
+			kind: "error",
+			error: new BridgeProtocolError("UNAVAILABLE", "commands service absent"),
+		})
+
+		expect(await h.seam.hostCommands.list()).toEqual([])
+		expect(h.requests.filter((r) => r.method === "commands.list")).toHaveLength(1)
+
+		// Inside the 15s TTL: must hit the wire again rather than returning a cached []
+		clock.now += 1_000
+		expect(await h.seam.hostCommands.list()).toEqual([])
+		expect(h.requests.filter((r) => r.method === "commands.list")).toHaveLength(2)
+	})
 })

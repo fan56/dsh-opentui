@@ -68,7 +68,12 @@ import { stopEverything } from "../src/routes/session/stop-all"
 import { TurnOverlayController } from "../src/routes/session/turn-overlay-controller"
 import { registerTurnOverlays, TurnOverlayHost } from "../src/routes/session/turn-overlays"
 import { DockProvider, DockSeat, useDock } from "../src/routes/session/dock-host"
-import { createSlashHost, SlashPalette } from "../src/routes/session/slash-palette"
+import {
+	createHostCommandsPull,
+	createSlashHost,
+	hostCommandsStatusLine,
+	SlashPalette,
+} from "../src/routes/session/slash-palette"
 import { buildSlashDeps } from "../src/routes/session/slash-deps"
 import { presetLabelFor, coreCommands, mergeHostCommands, type PickOneExtras } from "../src/routes/session/commands"
 import type { SeamHostCommandRow } from "../src/seams/session"
@@ -1161,25 +1166,17 @@ function V2SessionPageBody(props: {
 		// highlight to protect.
 		if (slash.controller.open) slash.controller.resetSelection()
 	}
-	const pullHostRows = () => {
-		const face = seam.hostCommands
-		// Known-degraded face: skip the doomed wire round (the palette's
-		// status line already says unavailable). `refresh()` on a later open
-		// edge re-probes and can flip availability back — this early return
-		// never latches.
-		if (!face?.available()) return
-		void face
-			.list()
-			.then((rows) => applyHostRows(rows))
-			.catch(() => {})
-	}
+	const hostPull = createHostCommandsPull({
+		seam,
+		applyRows: applyHostRows,
+		onFailure: () => setHostRowsRevision((n) => n + 1),
+	})
 	const slashSync = (buffer: string) => {
 		const wasOpen = paletteWasOpen
 		slash.controller.sync(buffer, slash.commands)
 		const open = slash.controller.open
 		if (open && !wasOpen) {
-			seam.hostCommands?.refresh()
-			pullHostRows()
+			hostPull.onPaletteOpen()
 		}
 		paletteWasOpen = open
 	}
@@ -1619,10 +1616,15 @@ function V2SessionPageBody(props: {
 								createComponent(SlashPalette, {
 									controller: slash.controller,
 									commands: () => slash.commands,
-									statusLine: () =>
-										seam.hostCommands?.available() === false
-											? t("command.hostUnavailable")
-											: undefined,
+									statusLine: () => {
+										hostRowsRevision()
+										return hostCommandsStatusLine({
+											hostRowCount: hostRows().length,
+											localRowCount: slash.commands.length,
+											available: seam.hostCommands?.available(),
+											reason: hostPull.pullError() ?? seam.hostCommands?.lastError?.(),
+										})
+									},
 								}),
 							slashHeight: () => slash.controller.rows(),
 						}),
