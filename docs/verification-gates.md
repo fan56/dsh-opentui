@@ -53,8 +53,8 @@
 - **入口装配**：`client-entry.tsx`、`v2-entry.tsx`、`buildSlashDeps` / `createSlashHost` 的 deps 变化；
 - **布局常量**：composer 高度、palette 行数、powerline/footer 高度、任何会改变首屏行占用的常量（动了就必须看 80x24 与默认两种几何）。
 
-注意：`examples/session.tsx` 是 demo，不在本门禁的入口装配链内（`typecheck:entry` 只 root
-`examples/v2-entry.tsx`，装配契约测试也只断言 v2-entry）；改 demo 不触发本节的真机要求。
+注意：本门禁的入口装配链只含 `examples/v2-entry.tsx`（`typecheck:entry` 与装配契约测试都只
+root 它）；`examples/` 下的其他 demo 不在链内，改 demo 不触发本节的真机要求。
 
 流程：
 
