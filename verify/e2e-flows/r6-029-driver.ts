@@ -8,7 +8,14 @@
  *   UI SMOKE (real TUI, private tmux + scratch home, dedicated loop mock):
  *     1. Ctrl+G while the looper child is RUNNING opens the subagents panel and
  *        the child row is painted; Enter opens the transcript layer and the
- *        multi-line tool output lines appear on the real pane.
+ *        multi-line tool output lines appear on the real pane. Both layers are
+ *        then closed ONE Esc at a time, each gated on the painted screen state
+ *        (transcript marker gone -> list row gone): a fixed blind double-Esc
+ *        raced the U6 stop-confirm contract (focus-router.tsx:74-84 denies the
+ *        page-tier Esc layer while a panel frame is on top), so the second
+ *        press could land on the busy parent turn and stop the very turn whose
+ *        finalization this driver waits for. No press is ever sent to a page
+ *        frame; a wait timeout is a FAIL, never a reason to send another Esc.
  *     2. The shipped maxRounds wrap-up is steered into the running child. By
  *        default the cap is INJECTED into the scratch config at a SHORT value
  *        (default 4, not the shipped default — a full shipped-default run is
@@ -576,11 +583,38 @@ check('029-UI third tool-output line preserved on the real pane',
   stripAnsi(transcript.out).includes(TOOL_L3), TOOL_L3,
   stripAnsi(transcript.out).includes(TOOL_L3) ? 'present' : 'not in visible window')
 
-// Close transcript layer, then the list layer, so the parent turn can settle.
+// Close the two panel layers by SCREEN STATE, one Esc each. The U6
+// stop-confirm contract gates page-tier Esc on `top.kind === "page"`
+// (focus-router.tsx:74-84): while either panel layer is on top the page
+// layer is denied, but a blind second Esc can still race the repaint and
+// land on the busy parent turn. Never send a third press — a timeout is a
+// FAIL with diagnostics, not a cue to retry.
+const ESC_LAYER_WAIT_MS = 10_000
+// TOOL_L1 is painted only on the transcript layer (asserted above); the
+// child row is the list layer. Both predicates are locale-independent.
+const transcriptClosed = (frame: string) => !transcriptLineVisible(frame, TOOL_L1)
+const listLayerReached = (frame: string) => transcriptClosed(frame) && childRowVisible(frame, CHILD_LABEL)
+const panelClosed = (frame: string) => transcriptClosed(frame) && !childRowVisible(frame, CHILD_LABEL)
+
 sendKeys('Escape')
-await sleep(200)
+const backToList = await waitFor(listLayerReached, ESC_LAYER_WAIT_MS, 200)
+check('029-UI first Esc pops the transcript layer back to the list (screen state)',
+  backToList.ok, 'transcript marker gone + child row still painted',
+  stripAnsi(backToList.out).split('\n').filter((l) => l.includes(TOOL_L1) || l.toLowerCase().includes(CHILD_LABEL)).slice(0, 4))
+if (!backToList.ok) {
+  persistDiagnostics('esc-layer-close:transcript')
+  cleanup(); flush(); process.exit(1)
+}
+
 sendKeys('Escape')
-await sleep(200)
+const listGone = await waitFor(panelClosed, ESC_LAYER_WAIT_MS, 200)
+check('029-UI second Esc closes the list layer; no Esc reaches the page',
+  listGone.ok, 'child row + transcript marker both gone',
+  stripAnsi(listGone.out).split('\n').filter((l) => l.includes(TOOL_L1) || l.toLowerCase().includes(CHILD_LABEL)).slice(0, 4))
+if (!listGone.ok) {
+  persistDiagnostics('esc-layer-close:list')
+  cleanup(); flush(); process.exit(1)
+}
 
 // Approval is owned exclusively by the proactive watcher started before the
 // first child tool (Enter only — no second key, never a/s/Esc).
