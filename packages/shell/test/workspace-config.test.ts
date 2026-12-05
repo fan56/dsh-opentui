@@ -346,3 +346,36 @@ describe("workspaceConfigPath", () => {
 		expect(workspaceConfigPath("/ws")).toBe(join("/ws", ".dsh", "config.yml"))
 	})
 })
+
+describe("workspace permissionPreset overlay", () => {
+	test("round-trip save/load preserves permissionPreset alongside unknown keys", async () => {
+		writeConfig("theme: catppuccin-mocha\ncustomFlag: keep\n")
+		await saveWorkspaceConfig(workspace, { permissionPreset: "danger-full-access" })
+		expect(await loadWorkspaceConfig(workspace)).toEqual({
+			theme: "catppuccin-mocha",
+			permissionPreset: "danger-full-access",
+		})
+		const raw = await Bun.file(configPath()).text()
+		expect(raw).toContain("customFlag: keep")
+	})
+
+	test("mergeConfig applies overlay permissionPreset over base and ignores blank", () => {
+		expect(mergeConfig({ permissionPreset: "workspace-write" }, { permissionPreset: "danger-full-access" }).permissionPreset).toBe(
+			"danger-full-access",
+		)
+		expect(mergeConfig({ permissionPreset: "workspace-write" }, {}).permissionPreset).toBe("workspace-write")
+		expect(mergeConfig({ permissionPreset: "workspace-write" }, { permissionPreset: "  " }).permissionPreset).toBe(
+			"workspace-write",
+		)
+	})
+
+	test("explicit undefined deletes permissionPreset while leaving other keys intact", async () => {
+		await saveWorkspaceConfig(workspace, { theme: "t", permissionPreset: "danger-full-access" })
+		await saveWorkspaceConfig(workspace, { permissionPreset: undefined })
+		expect(await loadWorkspaceConfig(workspace)).toEqual({ theme: "t" })
+	})
+
+	test("empty permissionPreset in overlay is rejected", async () => {
+		await expect(saveWorkspaceConfig(workspace, { permissionPreset: "" })).rejects.toBeInstanceOf(WorkspaceConfigError)
+	})
+})

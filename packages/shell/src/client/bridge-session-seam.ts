@@ -2337,6 +2337,26 @@ export class BridgeSessionSeam implements SessionSeam {
 	}
 
 	/**
+	 * Auto-apply the workspace-scoped permission preset saved in
+	 * `<workspace>/.dsh/config.yml` whenever a session opens or recovers in this
+	 * workspace. Best-effort: fails soft if the host lacks `/permission` or
+	 * rejects, and sends ZERO RPCs when no workspace permission preset is saved.
+	 */
+	async #applyWorkspacePermission(sessionId: string): Promise<void> {
+		const raw = this.#configStore.workspaceConfig().permissionPreset
+		if (typeof raw !== "string" || raw.trim() === "") return
+		try {
+			await this.#transport.request("commands.execute", {
+				agentId: sessionId,
+				line: `/permission ${raw.trim()}`,
+				submittedAttachments: [],
+			})
+		} catch (err) {
+			this.#ctx.logger.warn("[bridge-seam] workspace permission apply failed: %s", err)
+		}
+	}
+
+	/**
 	 * 025-w2-5 — generic goals request. Sends the goals scope wire `agentId` as
 	 * a STRING from the bound session; the arm resolves it in place at the host
 	 * boundary via CAP_SCOPE_TABLE (data-driven scope substitution, d94161a,
@@ -3485,6 +3505,9 @@ export class BridgeSessionSeam implements SessionSeam {
 			this.#resetModelRoute()
 		}
 		this.#sessionAttached = true
+		if (!this.#disposed && boundId !== "") {
+			await this.#applyWorkspacePermission(boundId)
+		}
 
 		// (b) catch up the durable journal. `from` is inclusive; no lastSeq → 1.
 		const from = this.#lastAppliedSeq === undefined ? 1 : this.#lastAppliedSeq + 1
@@ -5812,6 +5835,9 @@ export class BridgeSessionSeam implements SessionSeam {
 					this.#resetModelRoute()
 				}
 				this.#sessionAttached = true
+				if (!this.#disposed && typeof this.#currentSessionId === "string" && this.#currentSessionId !== "") {
+					await this.#applyWorkspacePermission(this.#currentSessionId)
+				}
 			}
 			return this.#currentSessionId
 		})()

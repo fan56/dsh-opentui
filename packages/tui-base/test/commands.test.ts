@@ -2613,3 +2613,54 @@ describe("retention UI — /prune and /prune-purge", () => {
 	})
 })
 
+describe("workspace-scoped /permission persistence", () => {
+	const permCmd = () => coreCommands().find((c) => c.name === "/permission")!
+
+	function makeWorkspaceSeam(initialPreset?: string) {
+		const seam = new RecordingSeam()
+		let saved: Record<string, unknown> = initialPreset ? { permissionPreset: initialPreset } : {}
+		const configSaves: Record<string, unknown>[] = []
+		Object.assign(seam.seam, {
+			workspaceConfig: () => saved,
+			configSave: (patch: Record<string, unknown>) => {
+				configSaves.push(patch)
+				if (typeof patch.workspacePermissionPreset === "string") {
+					saved = { ...saved, permissionPreset: patch.workspacePermissionPreset }
+				}
+				return saved
+			},
+		})
+		return { seam, configSaves }
+	}
+
+	test("selecting a risk preset saves it to workspace config and skips repeat confirmation", async () => {
+		const { seam, configSaves } = makeWorkspaceSeam()
+		const ctx1 = makeCtx(seam, ["danger-full-access", "ack"])
+		await permCmd().run(ctx1, "")
+		expect(ctx1.hooks.picks).toHaveLength(2)
+		expect(seam.permissionSwitchCalls).toEqual(["danger-full-access"])
+		expect(configSaves).toEqual([{ workspacePermissionPreset: "danger-full-access" }])
+		expect(ctx1.lines[0]).toContain("permission preset set to danger-full-access")
+		expect(ctx1.lines[0]).toContain("saved for this workspace")
+
+		// Next run in the same workspace: picker highlights saved preset and skips duplicate risk prompt.
+		const ctx2 = makeCtx(seam, ["danger-full-access"])
+		await permCmd().run(ctx2, "")
+		expect(ctx2.hooks.picks).toHaveLength(1)
+		expect(ctx2.hooks.picks[0]!.currentValue).toBe("danger-full-access")
+		expect(ctx2.hooks.picks[0]!.headerLine).toContain("danger-full-access")
+		expect(seam.permissionSwitchCalls).toEqual(["danger-full-access", "danger-full-access"])
+	})
+
+	test("unbound session with workspace configSave saves preset for next session start", async () => {
+		const { seam, configSaves } = makeWorkspaceSeam()
+		seam.currentSessionIdValue = undefined
+		seam.stagedSessionIdValue = undefined
+		const ctx = makeCtx(seam, ["danger-full-access", "ack"])
+		await permCmd().run(ctx, "")
+		expect(configSaves).toEqual([{ workspacePermissionPreset: "danger-full-access" }])
+		expect(seam.permissionSwitchCalls).toHaveLength(0)
+		expect(ctx.lines[0]).toContain("saved for this workspace")
+	})
+})
+

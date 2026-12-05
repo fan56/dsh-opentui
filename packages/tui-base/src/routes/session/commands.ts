@@ -2211,33 +2211,21 @@ export function coreCommands(): SlashCommand[] {
 					ctx.say(t("command.permission.catalogUnavailable"))
 					return
 				}
-				// R4 bug fix: before the first turn, after /new, or after /resume
-				// with no turn yet, no session is bound. The seam would otherwise
-				// throw a bare "no active session". Give an actionable hint instead.
-				// When a resume target IS staged, the seam itself falls back to
-				// stagedSessionId() and switches against that id, so this guard
-				// only fires when both accessors are empty.
-				// R4-3 (oldfox): run this BEFORE the picker so an unbound window
-				// gets the hint directly, without a pick + risk confirm first.
+				const hasWorkspaceSave = typeof ctx.seam.configSave === "function"
+				const rawSaved = ctx.seam.workspaceConfig?.()?.permissionPreset
+				const savedWorkspacePreset = typeof rawSaved === "string" && rawSaved.trim() !== "" ? rawSaved.trim() : undefined
 				const boundId = ctx.seam.currentSessionId()
 				const stagedId = ctx.seam.stagedSessionId?.()
-				if ((boundId === undefined || boundId === "") && (stagedId === undefined || stagedId === "")) {
+				const hasSession = (boundId !== undefined && boundId !== "") || (stagedId !== undefined && stagedId !== "")
+				if (!hasSession && !hasWorkspaceSave) {
 					ctx.say(t("command.permission.noSession"))
 					return
 				}
 				let arg = argText.trim()
 				if (arg === "") {
 					// R4: bare /permission opens the generic preset picker instead of
-					// dumping the catalog. currentValue marks the DEFAULT row only —
-					// the real current-session preset is host-authoritative and not
-					// readable here (026 review S1 / :405-423), so never pass it off
-					// as "current". The default-marker hint spells "default, not
-					// current" out to the user. Cancel is a no-op.
-					// B2: the title is a PURE title. The hint rides the 3rd arg
-					// `headerLine`, which the shipped pickOne now forwards to
-					// DialogSelect's description slot (examples/v2-entry.tsx),
-					// so it paints below the title in both en/zh without a
-					// title hack. 98a5341's title-merge is reverted.
+					// dumping the catalog. When a workspace preset is saved, mark that
+					// row as the workspace preset; otherwise mark the host default.
 					const picked = await ctx.pickOne(
 						t("command.permission.pickerTitle"),
 						catalog.options.map((option) => ({
@@ -2245,8 +2233,10 @@ export function coreCommands(): SlashCommand[] {
 							value: option.value,
 							description: option.description,
 						})),
-						t("command.permission.defaultMarkerHint"),
-						catalog.defaultPreset,
+						savedWorkspacePreset !== undefined
+							? t("command.permission.workspaceMarkerHint", { name: savedWorkspacePreset })
+							: t("command.permission.defaultMarkerHint"),
+						savedWorkspacePreset ?? catalog.defaultPreset,
 					)
 					if (picked === undefined) return
 					arg = picked
@@ -2257,14 +2247,9 @@ export function coreCommands(): SlashCommand[] {
 					ctx.say(t("command.permission.unknown", { name: arg, available: names }))
 					return
 				}
-				// 026 review C1: NO "already" short-circuit. We cannot read the
-				// real current-session preset (no readable projection face), so
-				// comparing the target against `defaultPreset` is wrong — after a
-				// session switches to a non-default preset, switching back to the
-				// default was wrongly refused. The host `apply()` is idempotent
-				// (`current !== name` before append, permission-presets :488), so
-				// re-submitting the default is harmless. Always go through switch.
-				if (isRiskPermissionPreset(target.value, target.name)) {
+				// Ask for risk confirmation only when switching to a risk preset that
+				// has not already been confirmed and saved for this workspace.
+				if (isRiskPermissionPreset(target.value, target.name) && savedWorkspacePreset !== target.value) {
 					const verdict = await ctx.pickOne(t("command.permission.riskTitle", { name: target.value }), [
 						{ title: t("command.permission.riskAck"), value: "ack" },
 						{ title: t("command.permission.cancel"), value: "cancel" },
@@ -2273,6 +2258,15 @@ export function coreCommands(): SlashCommand[] {
 						ctx.say(t("command.permission.cancelled"))
 						return
 					}
+				}
+				if (!hasSession && hasWorkspaceSave) {
+					try {
+						await Promise.resolve(ctx.seam.configSave!({ workspacePermissionPreset: target.value }))
+						ctx.say(t("command.permission.savedWorkspace", { name: target.value }))
+					} catch (error) {
+						ctx.say(t("command.permission.saveWorkspaceFailed", { reason: seamFailureReason(error) }))
+					}
+					return
 				}
 				try {
 					const result = await face.switch(target.value)
@@ -2284,7 +2278,17 @@ export function coreCommands(): SlashCommand[] {
 						ctx.say(t("command.permission.failed", { reason: result.text || "error" }))
 						return
 					}
-					ctx.say(t("command.permission.set", { name: target.value }))
+					if (hasWorkspaceSave) {
+						try {
+							await Promise.resolve(ctx.seam.configSave!({ workspacePermissionPreset: target.value }))
+							ctx.say(t("command.permission.setWorkspace", { name: target.value }))
+						} catch (error) {
+							ctx.say(t("command.permission.set", { name: target.value }))
+							ctx.say(t("command.permission.saveWorkspaceFailed", { reason: seamFailureReason(error) }))
+						}
+					} else {
+						ctx.say(t("command.permission.set", { name: target.value }))
+					}
 					if (result.text !== "") ctx.say(result.text)
 					await ctx.reload()
 				} catch (error) {

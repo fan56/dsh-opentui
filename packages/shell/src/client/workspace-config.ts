@@ -87,6 +87,7 @@ export type ThemeMode = "dark" | "light" | "auto"
 export interface Config {
 	theme?: string
 	themeMode?: ThemeMode
+	permissionPreset?: string
 	model?: ModelPrefs
 }
 
@@ -215,6 +216,7 @@ export function mergeConfig(base: Config, overlay: WorkspaceOverlay, env?: Recor
 
 	const theme = envTheme ?? nonEmpty(overlay.theme) ?? nonEmpty(base.theme)
 	const themeMode = nonEmpty(overlay.themeMode) ?? nonEmpty(base.themeMode)
+	const permissionPreset = nonEmpty(overlay.permissionPreset) ?? nonEmpty(base.permissionPreset)
 	const provider = envProvider ?? nonEmpty(overlay.model?.provider) ?? nonEmpty(base.model?.provider)
 	const model = envModel ?? nonEmpty(overlay.model?.model) ?? nonEmpty(base.model?.model)
 	const reasoningEffort = nonEmpty(overlay.model?.reasoningEffort) ?? nonEmpty(base.model?.reasoningEffort)
@@ -230,6 +232,7 @@ export function mergeConfig(base: Config, overlay: WorkspaceOverlay, env?: Recor
 	return {
 		...(theme !== undefined && { theme }),
 		...(themeMode !== undefined && { themeMode: themeMode as ThemeMode }),
+		...(permissionPreset !== undefined && { permissionPreset }),
 		...(mergedModel !== undefined && { model: mergedModel }),
 	}
 }
@@ -319,10 +322,10 @@ function validateOverlayShape(overlay: WorkspaceOverlay): void {
 		throw new WorkspaceConfigError("workspace overlay must be an object")
 	}
 	for (const key of Object.keys(overlay)) {
-		if (key === "theme" || key === "themeMode" || key === "model") continue
+		if (key === "theme" || key === "themeMode" || key === "permissionPreset" || key === "model") continue
 		if (isCredentialKey(key)) throw new WorkspaceConfigCredentialError(key, "the workspace overlay")
 		throw new WorkspaceConfigError(
-			`unknown overlay key "${key}" — workspace config supports only theme and model preferences`,
+			`unknown overlay key "${key}" — workspace config supports only theme, permissionPreset, and model preferences`,
 		)
 	}
 	if (overlay.theme !== undefined && (!isNonEmptyString(overlay.theme))) {
@@ -330,6 +333,9 @@ function validateOverlayShape(overlay: WorkspaceOverlay): void {
 	}
 	if (overlay.themeMode !== undefined && !(["dark", "light", "auto"] as const).includes(overlay.themeMode)) {
 		throw new WorkspaceConfigError('overlay.themeMode must be "dark", "light" or "auto"')
+	}
+	if (overlay.permissionPreset !== undefined && (!isNonEmptyString(overlay.permissionPreset))) {
+		throw new WorkspaceConfigError("overlay.permissionPreset must be a non-empty string")
 	}
 	if (overlay.model !== undefined) {
 		if (overlay.model === null || typeof overlay.model !== "object" || Array.isArray(overlay.model)) {
@@ -592,6 +598,8 @@ function overlayFromTree(tree: RawMap, path: string): WorkspaceOverlay {
 	if (theme !== undefined) overlay.theme = readStringField(tree, "theme", path)
 	const themeMode = tree.entries.get("themeMode")
 	if (themeMode !== undefined) overlay.themeMode = readStringField(tree, "themeMode", path) as ThemeMode
+	const permissionPreset = tree.entries.get("permissionPreset")
+	if (permissionPreset !== undefined) overlay.permissionPreset = readStringField(tree, "permissionPreset", path)
 	const model = tree.entries.get("model")
 	if (model !== undefined) {
 		if (model.kind !== "map") {
@@ -633,6 +641,10 @@ function applyOverlayToTree(tree: RawMap, overlay: WorkspaceOverlay): void {
 	if (Object.hasOwn(overlay, "themeMode")) {
 		if (overlay.themeMode === undefined) tree.entries.delete("themeMode")
 		else tree.entries.set("themeMode", mkScalar(overlay.themeMode, 0, needsQuote(overlay.themeMode)))
+	}
+	if (Object.hasOwn(overlay, "permissionPreset")) {
+		if (overlay.permissionPreset === undefined) tree.entries.delete("permissionPreset")
+		else tree.entries.set("permissionPreset", mkScalar(overlay.permissionPreset, 0, needsQuote(overlay.permissionPreset)))
 	}
 	if (!Object.hasOwn(overlay, "model")) return
 	if (overlay.model === undefined) {
