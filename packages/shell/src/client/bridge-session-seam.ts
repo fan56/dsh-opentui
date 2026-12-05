@@ -201,8 +201,15 @@ const CONFIRM_REQUIRED = (method: string) =>
  * 027 — seam-side host-command error formatter (structural mirror of
  * `tui-base/src/seams/session.ts`). Kept local so shell never imports a
  * runtime value from tui-base (bundle-boundary safety, same as writeConfirmed).
+ *
+ * Exported ONLY so `test/bridge-session-seam-host-commands.test.ts` can run the
+ * shared parity table from `tui-base/test/fixtures/host-command-error-cases.ts`
+ * against this copy: two mirrors drift silently otherwise. Not part of the
+ * client bundle's surface — nothing outside this module calls it.
+ *
+ * @internal
  */
-function formatHostCommandError(err: unknown): {
+export function formatHostCommandError(err: unknown): {
 	code: string | undefined
 	message: string
 	reason: string

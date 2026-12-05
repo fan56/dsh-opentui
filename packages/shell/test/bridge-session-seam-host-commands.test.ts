@@ -20,11 +20,15 @@ import { describe, expect, test } from "bun:test"
 import {
 	BridgeProtocolError,
 	BridgeSessionSeam,
+	formatHostCommandError,
 	type BridgeConfirmClock,
 	type BridgeEventFrame,
 	type BridgeTransport,
 } from "../src/client/bridge-session-seam.ts"
 import type { SeamHostCommandRow } from "../../tui-base/src/seams/session.ts"
+// Test-only fixture (never ships): the parity contract both formatter copies
+// are asserted against. Same cross-package reach as the type import above.
+import { HOST_COMMAND_ERROR_CASES } from "../../tui-base/test/fixtures/host-command-error-cases.ts"
 
 // ---------------------------------------------------------------------------
 // Fakes (same shape as bridge-session-seam.test.ts makeHarness, trimmed to
@@ -457,7 +461,11 @@ describe("BridgeSessionSeam.hostCommands (027)", () => {
 		expect(h.seam.hostCommands.lastError?.()).toBeUndefined()
 	})
 
-	test("refresh() drops failed cache state and clears lastError() on recovery", async () => {
+	test("refresh() drops the SUCCESS cache so the next list() re-probes the wire", async () => {
+		// The previous shape of this test could not fail: a failed list is never
+		// cached, so the follow-up list() went to the wire with or without
+		// refresh(). Only a SUCCESSFUL entry makes refresh() observable, so the
+		// test now drives success first and pins the cached hit as its control.
 		const clock = { now: 1_000 }
 		const h = makeHarness({
 			sleep: async () => {},
@@ -465,25 +473,21 @@ describe("BridgeSessionSeam.hostCommands (027)", () => {
 		})
 		try {
 			h.seam.resumeSession("a1")
-			h.replies.set("commands.list", {
-				kind: "error",
-				error: new BridgeProtocolError("UNAVAILABLE", "commands service absent"),
-			})
+			h.replies.set("commands.list", { kind: "value", value: ROWS_A1 })
 
-			// Initial failure records lastError() and flips available() false
-			expect(await h.seam.hostCommands.list()).toEqual([])
-			expect(h.seam.hostCommands.available()).toBe(false)
-			expect(h.seam.hostCommands.lastError?.()).toContain("UNAVAILABLE")
+			expect(await h.seam.hostCommands.list()).toEqual(ROWS_A1)
 			expect(h.requests.filter((r) => r.method === "commands.list")).toHaveLength(1)
 
-			// Service recovers inside the TTL window: refresh() drops cached state,
-			// the next list() hits the wire, restores available(), and zeroes lastError()
+			// Control: still inside the 15s TTL and no refresh() — the cached rows
+			// are served, so a wire call here would mean the cache is broken.
 			clock.now += 1_000
-			h.replies.set("commands.list", { kind: "value", value: ROWS_A1 })
+			expect(await h.seam.hostCommands.list()).toEqual(ROWS_A1)
+			expect(h.requests.filter((r) => r.method === "commands.list")).toHaveLength(1)
+
+			// refresh() drops the successful entry: the next list() re-probes even
+			// though the TTL has not expired.
 			h.seam.hostCommands.refresh()
 			expect(await h.seam.hostCommands.list()).toEqual(ROWS_A1)
-			expect(h.seam.hostCommands.available()).toBe(true)
-			expect(h.seam.hostCommands.lastError?.()).toBeUndefined()
 			expect(h.requests.filter((r) => r.method === "commands.list")).toHaveLength(2)
 		} finally {
 			h.seam.dispose()
@@ -503,11 +507,47 @@ describe("BridgeSessionSeam.hostCommands (027)", () => {
 		})
 
 		expect(await h.seam.hostCommands.list()).toEqual([])
+		expect(h.seam.hostCommands.available()).toBe(false)
+		expect(h.seam.hostCommands.lastError?.()).toContain("UNAVAILABLE")
 		expect(h.requests.filter((r) => r.method === "commands.list")).toHaveLength(1)
 
-		// Inside the 15s TTL: must hit the wire again rather than returning a cached []
+		// Inside the 15s TTL, with NO refresh(): must hit the wire again rather
+		// than returning a cached [] — this is what "failures are never cached"
+		// means, and it is the half of the old test that was already real.
 		clock.now += 1_000
 		expect(await h.seam.hostCommands.list()).toEqual([])
 		expect(h.requests.filter((r) => r.method === "commands.list")).toHaveLength(2)
+
+		// Recovery is observed by the next successful list, not by refresh().
+		h.replies.set("commands.list", { kind: "value", value: ROWS_A1 })
+		expect(await h.seam.hostCommands.list()).toEqual(ROWS_A1)
+		expect(h.seam.hostCommands.available()).toBe(true)
+		expect(h.seam.hostCommands.lastError?.()).toBeUndefined()
+		expect(h.requests.filter((r) => r.method === "commands.list")).toHaveLength(3)
+	})
+})
+
+/**
+ * PR #42 review nit — the shell copy of `formatHostCommandError` is a
+ * deliberate structural mirror of `tui-base/src/seams/session.ts` (no runtime
+ * import across the bundle boundary, same as `writeConfirmed`). Running the
+ * SAME fixture table the tui-base suite uses is what makes the mirror safe:
+ * a one-sided edit to the sanitizer, the `CODE:` de-duplication, or the
+ * 48-char bound now fails on exactly one of the two sides.
+ */
+describe("formatHostCommandError parity with tui-base (shared table)", () => {
+	for (const c of HOST_COMMAND_ERROR_CASES) {
+		test(c.name, () => {
+			const { code, reason } = formatHostCommandError(c.input)
+			expect({ code, reason }).toEqual({ code: c.code, reason: c.reason })
+		})
+	}
+
+	test("the reason never exceeds 48 chars and never leaks an id", () => {
+		for (const c of HOST_COMMAND_ERROR_CASES) {
+			const { reason } = formatHostCommandError(c.input)
+			expect(reason.length).toBeLessThanOrEqual(48)
+			expect(reason).not.toMatch(/ for id "/)
+		}
 	})
 })
