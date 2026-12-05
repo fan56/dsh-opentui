@@ -24,7 +24,7 @@
  * `@deepseek-ai` scope external).
  */
 
-import { isRecord } from "./record"
+import { isRecord } from './record'
 
 /** The only directive that upgrades a call to an approval ask. */
 export type GateDirective = 'ask'

@@ -232,9 +232,12 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
 
   const grouped = createMemo<[string, DialogSelectOption<T>[]][]>(() => {
     if (flatten()) return filtered().length ? [["", filtered()]] : []
-    // Object.groupBy keeps remeda's groupBy semantics: first-occurrence order
-    // for string keys, and plain-object (integer-like keys first) ordering,
-    // which Map.groupBy would not. Every key it just produced has a value.
+    // Object.groupBy keeps remeda's groupBy semantics: both build a plain
+    // object, so string keys keep first-occurrence order and integer-like keys
+    // are hoisted ahead (Map.groupBy would keep pure insertion order instead).
+    // One difference: remeda DROPS a keyer result of `undefined`, while
+    // Object.groupBy groups it under "undefined" — the `?? ""` above makes
+    // that unreachable here. Every key just produced holds a non-empty array.
     const groups = Object.groupBy(filtered(), (x) => x.category ?? "")
     return Object.entries(groups) as [string, DialogSelectOption<T>[]][]
   })
