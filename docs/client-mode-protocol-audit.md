@@ -6,7 +6,7 @@ Status: supporting data for ADR-0005 (client mode)
 Read-only audit of the TUI's host-coupled capabilities mapped against the
 host's Remote API surface, with gap analysis and an engineering-effort
 estimate for the client-mode port. Sources: TUI sources in
-`packages/runtime/src` (removed in 0.32.1), `packages/kit/src`,
+`packages/runtime/src` (removed in 0.32.2), `packages/kit/src`,
 `packages/shell/src`; host
 closure package READMEs and generated `typert.remote-client.d.ts`
 artifacts in the installed `@deepseek-ai/dsh` dependency tree.
@@ -99,7 +99,7 @@ or aggregation, or a degraded path), MISSING (no remote equivalent).
 | 41 | Plugin config (favorites/hidden, dockRows, askUserTimeoutSec, retention, maxAgents gate, statusVerbs) | client | host-session.ts:623-649, ShellHost.tsx:183, 317, 1098-1104 | client-local (workspace `./.dsh/` overlay per ADR-0005 decision 4); maxAgents stays an onApprove-layer gate | FULL (client-local; new overlay mechanism) |
 | 42 | Theme + i18n + welcome banner | client | kit/theme.ts, themes-*.ts, i18n.ts | client-local | FULL |
 | 43 | Transcript windowing, dock widgets, overlays, palette, stop-confirm, history recall | client | kit/*, features/dock.tsx, ShellHost.tsx:1163-1310 | pure client rendering, untouched | FULL (no host coupling) |
-| 44 | Surface protocol (declarative widgets) | client | `packages/runtime/src/protocol.ts`, surface-service.ts (removed in 0.32.1) | `SurfaceStore` reserved in ShellHost (:30-33), not host-coupled; no remote needed for v1 | FULL (client-local / out of scope) |
+| 44 | Surface protocol (declarative widgets) | client | `packages/runtime/src/protocol.ts`, surface-service.ts (removed in 0.32.2) | `SurfaceStore` reserved in ShellHost (:30-33), not host-coupled; no remote needed for v1 | FULL (client-local / out of scope) |
 | 45 | Connection lifecycle, reconnect, auth | new | n/a (in-process today) | `/connect` token→cookie, `/api` POST, mux WS, `$events` generation + ConnectionController retry caps — `dsh-client-connection` README | new build (effort bucket a) |
 
 > Correction (2026-11-18): row 15's former "resume via `session/create` on stored id = FULL" verdict was wrong — there is no resume RPC and `session/create` re-mints a new id, which silently drops the model's context. See ADR-0009 (in-process session bridge) for the root-cause chain and ADR-0010 for the lifecycle contract.
