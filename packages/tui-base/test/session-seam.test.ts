@@ -1,5 +1,12 @@
 import { describe, expect, test } from "bun:test"
-import { NullSessionSeam, type SeamSessionEvent, type SeamSubagentView, type SessionSeam } from "../src/seams/session"
+import {
+	NullSessionSeam,
+	formatHostCommandError,
+	type SeamSessionEvent,
+	type SeamSubagentView,
+	type SessionSeam,
+} from "../src/seams/session"
+import { HOST_COMMAND_ERROR_CASES } from "./fixtures/host-command-error-cases.ts"
 
 describe("SessionSeam", () => {
 	test("NullSessionSeam satisfies the interface and resolves empty reads", async () => {
@@ -48,5 +55,29 @@ describe("SessionSeam", () => {
 		const source = await Bun.file(new URL("../src/seams/session.ts", import.meta.url)).text()
 		expect(source).not.toMatch(/from "@dsh-opentui\//)
 		expect(source).not.toMatch(/from "\.\.\/\.\./)
+	})
+})
+
+/**
+ * PR #42 review nit — `formatHostCommandError` is duplicated on purpose (shell
+ * keeps a structural mirror to avoid a tui-base runtime import). The shared
+ * table in `test/fixtures/host-command-error-cases.ts` is the contract: the
+ * shell suite runs the SAME cases against its copy, so a one-sided edit to the
+ * sanitizer, the `CODE:` prefixing, or the 48-char bound fails here or there.
+ */
+describe("formatHostCommandError (shared parity table)", () => {
+	for (const c of HOST_COMMAND_ERROR_CASES) {
+		test(c.name, () => {
+			const { code, reason } = formatHostCommandError(c.input)
+			expect({ code, reason }).toEqual({ code: c.code, reason: c.reason })
+		})
+	}
+
+	test("the reason never exceeds 48 chars and never leaks an id", () => {
+		for (const c of HOST_COMMAND_ERROR_CASES) {
+			const { reason } = formatHostCommandError(c.input)
+			expect(reason.length).toBeLessThanOrEqual(48)
+			expect(reason).not.toMatch(/ for id "/)
+		}
 	})
 })

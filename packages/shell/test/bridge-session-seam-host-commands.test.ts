@@ -20,11 +20,15 @@ import { describe, expect, test } from "bun:test"
 import {
 	BridgeProtocolError,
 	BridgeSessionSeam,
+	formatHostCommandError,
 	type BridgeConfirmClock,
 	type BridgeEventFrame,
 	type BridgeTransport,
 } from "../src/client/bridge-session-seam.ts"
 import type { SeamHostCommandRow } from "../../tui-base/src/seams/session.ts"
+// Test-only fixture (never ships): the parity contract both formatter copies
+// are asserted against. Same cross-package reach as the type import above.
+import { HOST_COMMAND_ERROR_CASES } from "../../tui-base/test/fixtures/host-command-error-cases.ts"
 
 // ---------------------------------------------------------------------------
 // Fakes (same shape as bridge-session-seam.test.ts makeHarness, trimmed to
@@ -53,18 +57,31 @@ function makeHarness(confirmClock?: BridgeConfirmClock) {
 	const requests: { method: string; params?: Record<string, unknown> }[] = []
 	const replies = new Map<string, Reply>()
 	const logs: LogCall[] = []
+	// Real listener fan-out (parity with bridge-session-seam.test.ts): the
+	// turn() cases below need `turn.end` to reach the seam, or the done waiter
+	// never resolves.
+	const eventListeners: ((frame: BridgeEventFrame) => void)[] = []
 
 	const transport: BridgeTransport = {
 		async request(method, params) {
 			requests.push({ method, params })
 			const reply = replies.get(method)
 			if (reply === undefined) return {}
-			if (reply.kind === "async") return (await reply.fn(params)).value
+			if (reply.kind === "async") {
+				const resolved = await reply.fn(params)
+				if (resolved.kind === "error") throw resolved.error
+				if (resolved.kind === "value") return resolved.value
+				return undefined
+			}
 			if (reply.kind === "error") throw reply.error
 			return reply.value
 		},
-		onEvent() {
-			return () => {}
+		onEvent(listener) {
+			eventListeners.push(listener)
+			return () => {
+				const i = eventListeners.indexOf(listener)
+				if (i >= 0) eventListeners.splice(i, 1)
+			}
 		},
 	}
 
@@ -90,7 +107,9 @@ function makeHarness(confirmClock?: BridgeConfirmClock) {
 		requests,
 		replies,
 		logs,
-		emit(_frame: BridgeEventFrame) {},
+		emit(frame: BridgeEventFrame) {
+			for (const l of [...eventListeners]) l(frame)
+		},
 		warnFor(member: string) {
 			return logs.filter((l) => l.level === "warn" && l.args.map(String).join(" ").includes(member))
 		},
@@ -102,6 +121,15 @@ function makeHarness(confirmClock?: BridgeConfirmClock) {
 
 const ROWS_A1: SeamHostCommandRow[] = [{ name: "compact", description: "Compact the context" }]
 const ROWS_A2: SeamHostCommandRow[] = [{ name: "plugin-cmd", description: "plugin one" }]
+
+// agy Q1: the staged-target tests below drive a real turn() to prove the
+// palette's failed open cannot hijack the next binding.
+const turnCb = () => ({
+	onThinkingDelta() {},
+	onContentDelta() {},
+	onApprove: async () => "allowed-once" as const,
+	onError() {},
+})
 
 describe("BridgeSessionSeam.hostCommands (027)", () => {
 	test("list maps rows through the dedicated ops; the transport sees the dotted name, never the raw slash name", async () => {
@@ -334,5 +362,330 @@ describe("BridgeSessionSeam.hostCommands (027)", () => {
 			line: "/compact",
 			submittedAttachments: [],
 		})
+	})
+
+	test("scope BAD_PARAMS keeps available() true but records lastError()", async () => {
+		const h = makeHarness()
+		h.replies.set("session.open", { kind: "value", value: { sessionId: "sess-1" } })
+		h.replies.set("commands.list", {
+			kind: "error",
+			error: new BridgeProtocolError(
+				"BAD_PARAMS",
+				'commands.list agentId scope lookup agent failed for id "sess-1"',
+			),
+		})
+		h.seam.resumeSession("sess-1")
+
+		expect(await h.seam.hostCommands.list()).toEqual([])
+		expect(h.seam.hostCommands.available()).toBe(true)
+		const err = h.seam.hostCommands.lastError?.()
+		expect(err).toBeTruthy()
+		expect(err).not.toContain("sess-1")
+		expect(h.warnFor("hostCommands.scope")).toHaveLength(1)
+
+		// Subsequent success clears lastError() and returns the row
+		h.replies.set("commands.list", { kind: "value", value: ROWS_A1 })
+		expect(await h.seam.hostCommands.list()).toEqual(ROWS_A1)
+		expect(h.seam.hostCommands.lastError?.()).toBeUndefined()
+		expect(h.requests.map((r) => r.method)).toEqual([
+			"commands.list",
+			"session.open",
+			"commands.list",
+			"commands.list",
+		])
+	})
+
+	test("scope BAD_PARAMS runs one bounded ensureSession + retry and recovers in the same list() call", async () => {
+		const h = makeHarness()
+		h.seam.resumeSession("a1")
+		let listCalls = 0
+		h.replies.set("commands.list", {
+			kind: "async",
+			fn: async () => {
+				listCalls += 1
+				if (listCalls === 1) {
+					return {
+						kind: "error",
+						error: new BridgeProtocolError(
+							"BAD_PARAMS",
+							'commands.list agentId scope lookup agent failed for id "a1"',
+						),
+					}
+				}
+				return { kind: "value", value: ROWS_A1 }
+			},
+		})
+		h.replies.set("session.open", { kind: "value", value: { sessionId: "a1" } })
+
+		const rows = await h.seam.hostCommands.list()
+		expect(rows).toEqual(ROWS_A1)
+		expect(h.seam.hostCommands.available()).toBe(true)
+		expect(h.seam.hostCommands.lastError?.()).toBeUndefined()
+		expect(h.requests.filter((r) => r.method === "commands.list")).toHaveLength(2)
+		expect(h.requests.map((r) => r.method)).toEqual(["commands.list", "session.open", "commands.list"])
+	})
+
+	test("successful commands.execute does not clear lastError() from a failed commands.list", async () => {
+		const h = makeHarness()
+		h.seam.resumeSession("a1")
+		h.replies.set("session.open", { kind: "value", value: { sessionId: "a1" } })
+		h.replies.set("commands.list", {
+			kind: "error",
+			error: new BridgeProtocolError(
+				"BAD_PARAMS",
+				'commands.list agentId scope lookup agent failed for id "a1"',
+			),
+		})
+		h.replies.set("commands.execute", {
+			kind: "value",
+			value: { commandId: "c1", result: { kind: "success", text: "ok" } },
+		})
+
+		expect(await h.seam.hostCommands.list()).toEqual([])
+		const listErr = h.seam.hostCommands.lastError?.()
+		expect(listErr).toBeTruthy()
+
+		// A successful execute must preserve the list failure trace
+		expect(await h.seam.hostCommands.execute("/compact")).toEqual({ text: "ok" })
+		expect(h.seam.hostCommands.lastError?.()).toBe(listErr)
+
+		// Only a subsequent successful commands.list clears lastError()
+		h.replies.set("commands.list", { kind: "value", value: ROWS_A1 })
+		expect(await h.seam.hostCommands.list()).toEqual(ROWS_A1)
+		expect(h.seam.hostCommands.lastError?.()).toBeUndefined()
+	})
+
+	test("resume-staged session self-heals after session.open (no latch)", async () => {
+		const h = makeHarness()
+		h.seam.resumeSession("a1")
+		h.replies.set("commands.list", {
+			kind: "error",
+			error: new BridgeProtocolError(
+				"BAD_PARAMS",
+				'commands.list agentId scope lookup agent failed for id "a1"',
+			),
+		})
+		h.replies.set("session.open", {
+			kind: "error",
+			error: new BridgeProtocolError("SESSION_LOCKED", "held by another client"),
+		})
+
+		expect(await h.seam.hostCommands.list()).toEqual([])
+		// agy Q1 (PR #42): a failed resume open must NOT consume the staged
+		// target. Before the restore fix this was undefined and the retry below
+		// silently opened {mode:"new"} — this assertion is what catches that.
+		expect(h.seam.stagedSessionId()).toBe("a1")
+
+		// Once session.open succeeds, a subsequent list() self-heals (never latched)
+		h.replies.set("session.open", { kind: "value", value: { sessionId: "a1" } })
+		h.replies.set("commands.list", { kind: "value", value: ROWS_A1 })
+		expect(await h.seam.hostCommands.list()).toEqual(ROWS_A1)
+		expect(h.seam.hostCommands.available()).toBe(true)
+		expect(h.seam.hostCommands.lastError?.()).toBeUndefined()
+		// The restore means the retry no longer needs an open at all: the staged
+		// id is still addressable, so commands.list goes straight to a1. Before
+		// the fix the staged id was gone, the retry re-entered ensureSession and
+		// sent session.open({mode:"new"}) — a silent fallback create.
+		const opens = h.requests.filter((r) => r.method === "session.open")
+		expect(opens).toHaveLength(1)
+		expect(opens[0]?.params).toEqual({ mode: "resume", id: "a1" })
+		expect(h.requests.some((r) => r.method === "session.open" && r.params?.mode === "new")).toBe(false)
+	})
+
+	test("a failed open during a palette list() keeps the resume target for the next turn() (agy Q1)", async () => {
+		const h = makeHarness()
+		h.seam.resumeSession("a1")
+		let listCalls = 0
+		// Keep every list failing on scope so the ensure() retry is the only path
+		// that reaches session.open from a non-turn face.
+		h.replies.set("commands.list", {
+			kind: "async",
+			fn: async () => {
+				listCalls += 1
+				return {
+					kind: "error",
+					error: new BridgeProtocolError(
+						"BAD_PARAMS",
+						`commands.list agentId scope lookup agent failed for id "a1" (call ${listCalls})`,
+					),
+				}
+			},
+		})
+		h.replies.set("session.open", {
+			kind: "error",
+			error: new BridgeProtocolError("SESSION_LOCKED", "held by another client"),
+		})
+
+		expect(await h.seam.hostCommands.list()).toEqual([])
+		expect(h.seam.hostCommands.available()).toBe(true)
+		expect(h.seam.stagedSessionId()).toBe("a1")
+
+		// The subsequent turn() must still target a1. Before the fix staged id was
+		// gone, so ensure() re-staged {mode:"new"} and the user's resume was
+		// silently swapped for a brand-new session.
+		h.replies.set("session.open", { kind: "value", value: { sessionId: "a1" } })
+		h.replies.set("session.send", { kind: "value", value: { turnId: "t1" } })
+		const done = h.seam.turn("hi", {
+			onThinkingDelta() {},
+			onContentDelta() {},
+			onApprove: async () => "allowed-once",
+			onError() {},
+		})
+		await Bun.sleep(0)
+		const lastOpen = h.lastRequest("session.open")
+		expect(lastOpen?.params).toEqual({ mode: "resume", id: "a1" })
+		expect(h.requests.some((r) => r.method === "session.open" && r.params?.mode === "new")).toBe(false)
+		h.emit({ type: "turn.end", payload: { turnId: "t1", text: "ok" } })
+		await done
+	})
+
+	test("a target re-staged while the open is in flight is NOT overwritten by the failed open's restore (agy Q1)", async () => {
+		const h = makeHarness()
+		h.seam.resumeSession("a1")
+		const gate = deferred<Reply>()
+		h.replies.set("session.open", { kind: "async", fn: () => gate.promise })
+		h.replies.set("commands.list", {
+			kind: "error",
+			error: new BridgeProtocolError(
+				"BAD_PARAMS",
+				'commands.list agentId scope lookup agent failed for id "a1"',
+			),
+		})
+
+		const listing = h.seam.hostCommands.list()
+		await Bun.sleep(0)
+		expect(h.lastRequest("session.open")?.params).toEqual({ mode: "resume", id: "a1" })
+
+		// The user picks another target while a1's open is still pending.
+		h.seam.resumeSession("b2")
+		gate.resolve({
+			kind: "error",
+			error: new BridgeProtocolError("SESSION_LOCKED", "held by another client"),
+		})
+
+		expect(await listing).toEqual([])
+		// The stale failure must not resurrect a1 over the newer b2 staging.
+		expect(h.seam.stagedSessionId()).toBe("b2")
+	})
+
+	test("a failed /new open still falls back to a fresh session (the restore is resume-only)", async () => {
+		const h = makeHarness()
+		// Bind a session first so newSession() stages {mode:"new"} with an owed close.
+		h.replies.set("session.open", { kind: "value", value: { sessionId: "old" } })
+		h.seam.resumeSession("old")
+		const first = h.seam.turn("1", turnCb())
+		await Bun.sleep(0)
+		h.emit({ type: "turn.end", payload: { turnId: "t1", text: "" } })
+		await first
+		expect(h.seam.currentSessionId()).toBe("old")
+
+		h.seam.newSession()
+		h.replies.set("session.close", { kind: "value", value: {} })
+		h.replies.set("session.open", {
+			kind: "error",
+			error: new BridgeProtocolError("SESSION_LOCKED", "held by another client"),
+		})
+		await expect(h.seam.turn("2", turnCb())).rejects.toMatchObject({ code: "SESSION_LOCKED" })
+		// new intentionally does NOT restore: nothing is staged and the next
+		// open re-stages {mode:"new"} from the !sessionAttached branch.
+		expect(h.seam.stagedSessionId()).toBeUndefined()
+
+		h.replies.set("session.open", { kind: "value", value: { sessionId: "fresh" } })
+		const second = h.seam.turn("3", turnCb())
+		await Bun.sleep(0)
+		expect(h.lastRequest("session.open")?.params).toEqual({ mode: "new" })
+		h.emit({ type: "turn.end", payload: { turnId: "t2", text: "" } })
+		await second
+		expect(h.seam.currentSessionId()).toBe("fresh")
+	})
+
+	test("refresh() drops the SUCCESS cache so the next list() re-probes the wire", async () => {
+		// The previous shape of this test could not fail: a failed list is never
+		// cached, so the follow-up list() went to the wire with or without
+		// refresh(). Only a SUCCESSFUL entry makes refresh() observable, so the
+		// test now drives success first and pins the cached hit as its control.
+		const clock = { now: 1_000 }
+		const h = makeHarness({
+			sleep: async () => {},
+			now: () => clock.now,
+		})
+		try {
+			h.seam.resumeSession("a1")
+			h.replies.set("commands.list", { kind: "value", value: ROWS_A1 })
+
+			expect(await h.seam.hostCommands.list()).toEqual(ROWS_A1)
+			expect(h.requests.filter((r) => r.method === "commands.list")).toHaveLength(1)
+
+			// Control: still inside the 15s TTL and no refresh() — the cached rows
+			// are served, so a wire call here would mean the cache is broken.
+			clock.now += 1_000
+			expect(await h.seam.hostCommands.list()).toEqual(ROWS_A1)
+			expect(h.requests.filter((r) => r.method === "commands.list")).toHaveLength(1)
+
+			// refresh() drops the successful entry: the next list() re-probes even
+			// though the TTL has not expired.
+			h.seam.hostCommands.refresh()
+			expect(await h.seam.hostCommands.list()).toEqual(ROWS_A1)
+			expect(h.requests.filter((r) => r.method === "commands.list")).toHaveLength(2)
+		} finally {
+			h.seam.dispose()
+		}
+	})
+
+	test("failed empty array is never cached", async () => {
+		const clock = { now: 1_000 }
+		const h = makeHarness({
+			sleep: async () => {},
+			now: () => clock.now,
+		})
+		h.seam.resumeSession("a1")
+		h.replies.set("commands.list", {
+			kind: "error",
+			error: new BridgeProtocolError("UNAVAILABLE", "commands service absent"),
+		})
+
+		expect(await h.seam.hostCommands.list()).toEqual([])
+		expect(h.seam.hostCommands.available()).toBe(false)
+		expect(h.seam.hostCommands.lastError?.()).toContain("UNAVAILABLE")
+		expect(h.requests.filter((r) => r.method === "commands.list")).toHaveLength(1)
+
+		// Inside the 15s TTL, with NO refresh(): must hit the wire again rather
+		// than returning a cached [] — this is what "failures are never cached"
+		// means, and it is the half of the old test that was already real.
+		clock.now += 1_000
+		expect(await h.seam.hostCommands.list()).toEqual([])
+		expect(h.requests.filter((r) => r.method === "commands.list")).toHaveLength(2)
+
+		// Recovery is observed by the next successful list, not by refresh().
+		h.replies.set("commands.list", { kind: "value", value: ROWS_A1 })
+		expect(await h.seam.hostCommands.list()).toEqual(ROWS_A1)
+		expect(h.seam.hostCommands.available()).toBe(true)
+		expect(h.seam.hostCommands.lastError?.()).toBeUndefined()
+		expect(h.requests.filter((r) => r.method === "commands.list")).toHaveLength(3)
+	})
+})
+
+/**
+ * PR #42 review nit — the shell copy of `formatHostCommandError` is a
+ * deliberate structural mirror of `tui-base/src/seams/session.ts` (no runtime
+ * import across the bundle boundary, same as `writeConfirmed`). Running the
+ * SAME fixture table the tui-base suite uses is what makes the mirror safe:
+ * a one-sided edit to the sanitizer, the `CODE:` de-duplication, or the
+ * 48-char bound now fails on exactly one of the two sides.
+ */
+describe("formatHostCommandError parity with tui-base (shared table)", () => {
+	for (const c of HOST_COMMAND_ERROR_CASES) {
+		test(c.name, () => {
+			const { code, reason } = formatHostCommandError(c.input)
+			expect({ code, reason }).toEqual({ code: c.code, reason: c.reason })
+		})
+	}
+
+	test("the reason never exceeds 48 chars and never leaks an id", () => {
+		for (const c of HOST_COMMAND_ERROR_CASES) {
+			const { reason } = formatHostCommandError(c.input)
+			expect(reason.length).toBeLessThanOrEqual(48)
+			expect(reason).not.toMatch(/ for id "/)
+		}
 	})
 })

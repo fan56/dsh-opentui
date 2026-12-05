@@ -120,7 +120,7 @@ export const COMPANIONS = Object.freeze([
   Object.freeze({
     name: '@aiwayds/dsh-orchestrator',
     short: 'orchestrator',
-    declaredRange: '^0.6.0',
+    declaredRange: '^0.7.0',
     defaultOn: true,
     reason: 'added as default companion for Planner/Executor multi-agent loop orchestration surfaced in /orchestrator and /model.',
   }),

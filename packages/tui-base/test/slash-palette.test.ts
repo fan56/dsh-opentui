@@ -5,14 +5,18 @@
  */
 import { beforeAll, describe, expect, test } from "bun:test"
 import { bundledLocalesDir, loadLocales, setLanguages } from "@dsh-opentui/i18n"
+import { t } from "../src/i18n"
 import { coreCommands, type SlashCommand } from "../src/routes/session/commands"
 import {
+	createHostCommandsPull,
 	createSlashHost,
+	hostCommandsStatusLine,
 	MAX_ROWS,
 	PALETTE_ROWS,
 	SlashPaletteController,
 	overflowHint,
 } from "../src/routes/session/slash-palette"
+import type { SeamHostCommandRow, SessionSeam } from "../src/seams/session"
 
 // T7b: the dock/picker/palette copy now flows through t() — load the bundled
 // locales into the registry so the en values resolve in tests (T5/T6 law).
@@ -544,5 +548,121 @@ describe("createSlashHost", () => {
 		host.commands.push(...coreCommands().filter((c) => c.name === "/quit"))
 		expect(host.interceptSubmit("/quit")).toBe(true)
 		expect(hooks.quit).toBe(1)
+	})
+})
+
+describe("hostCommandsStatusLine & createHostCommandsPull", () => {
+	test("hostCommandsStatusLine", () => {
+		// Healthy empty list never raises a false-positive status line
+		expect(
+			hostCommandsStatusLine({
+				hostRowCount: 0,
+				localRowCount: 20,
+				available: true,
+				reason: undefined,
+			}),
+		).toBeUndefined()
+
+		// Service failure renders the localized service-unavailable status line
+		expect(
+			hostCommandsStatusLine({
+				hostRowCount: 0,
+				localRowCount: 20,
+				available: false,
+				reason: "service",
+			}),
+		).toBe(t("command.hostUnavailableReason", { reason: t("command.hostUnavailableReason.service") }))
+
+		// Scope BAD_PARAMS reason with available=true classifies to the localized scope status line
+		expect(
+			hostCommandsStatusLine({
+				hostRowCount: 0,
+				localRowCount: 20,
+				available: true,
+				reason: 'BAD_PARAMS: commands.list agentId scope lookup agent failed for id "x"',
+			}),
+		).toBe(t("command.hostUnavailableReason", { reason: t("command.hostUnavailableReason.scope") }))
+
+		// Service-class reason with available=true classifies to the localized service status line
+		expect(
+			hostCommandsStatusLine({
+				hostRowCount: 0,
+				localRowCount: 20,
+				available: true,
+				reason: "UNAVAILABLE: commands service absent",
+			}),
+		).toBe(t("command.hostUnavailableReason", { reason: t("command.hostUnavailableReason.service") }))
+
+		// Any present host row suppresses the status line
+		expect(
+			hostCommandsStatusLine({
+				hostRowCount: 1,
+				localRowCount: 20,
+				available: false,
+				reason: "scope",
+			}),
+		).toBeUndefined()
+	})
+
+	test("createHostCommandsPull surfaces failure without a rejection", async () => {
+		let refreshCalls = 0
+		let listCalls = 0
+		const applied: (readonly SeamHostCommandRow[])[] = []
+		const failures: (string | undefined)[] = []
+
+		const seam = {
+			hostCommands: {
+				available: () => false,
+				lastError: () => "scope",
+				refresh: () => {
+					refreshCalls += 1
+				},
+				list: async () => {
+					listCalls += 1
+					return []
+				},
+				execute: async () => undefined,
+			},
+		} as unknown as SessionSeam
+
+		const puller = createHostCommandsPull({
+			seam,
+			applyRows: (rows) => {
+				applied.push(rows)
+			},
+			onFailure: (reason) => {
+				failures.push(reason)
+			},
+		})
+
+		const flush = async () => {
+			await Promise.resolve()
+			await Promise.resolve()
+		}
+
+		// First palette open: refresh once, pull once, applyRows([]) once, onFailure once
+		puller.onPaletteOpen()
+		await flush()
+		expect(refreshCalls).toBe(1)
+		expect(listCalls).toBe(1)
+		expect(applied).toEqual([[]])
+		expect(failures).toEqual(["scope"])
+		expect(puller.pullError()).toBe("scope")
+
+		// Another pull inside the SAME open is a no-op
+		puller.pull()
+		await flush()
+		expect(refreshCalls).toBe(1)
+		expect(listCalls).toBe(1)
+		expect(applied).toHaveLength(1)
+		expect(failures).toHaveLength(1)
+
+		// Second palette open re-probes cleanly
+		puller.onPaletteOpen()
+		await flush()
+		expect(refreshCalls).toBe(2)
+		expect(listCalls).toBe(2)
+		expect(applied).toHaveLength(2)
+		expect(failures).toHaveLength(2)
 	})
 })
