@@ -85,7 +85,7 @@ export function Dialog(
           alignItems="center"
           justifyContent={props.centered ? "center" : undefined}
           position="absolute"
-          zIndex={3000}
+          zIndex={3100}
           paddingTop={props.centered ? 0 : dimensions().height / 4}
           left={0}
           top={0}
@@ -521,7 +521,7 @@ export function DialogProvider(props: ParentProps) {
       {props.children}
       <box
         position="absolute"
-        zIndex={3000}
+        zIndex={3100}
         onMouseDown={(evt: { button: number; preventDefault(): void; stopPropagation(): void }) => {
           if (copyOnSelect()) return
           if (evt.button !== MouseButton.RIGHT) return

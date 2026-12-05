@@ -1,0 +1,247 @@
+import { afterAll, beforeAll, describe, expect, test } from "bun:test"
+import { testRender } from "@opentui/solid"
+import { bundledLocalesDir, loadLocales, setLanguages } from "@dsh-opentui/i18n"
+import { ConfigProvider, resolve } from "../src/config"
+import { ThemeProvider, createThemeSource } from "../src/context/theme"
+import { Keymap } from "../src/context/keymap"
+import { ClipboardProvider, type ClipboardService } from "../src/context/clipboard"
+import { InputOwnershipProvider } from "../src/context/input-ownership"
+import { ToastProvider } from "../src/ui/toast"
+import { DialogProvider } from "../src/ui/dialog"
+import { PanelKitHost } from "../src/context/panel-kit-host"
+import {
+	PluginsPanel,
+	clampPluginCursor,
+	computePluginScrollWindow,
+	openPluginsPanel,
+	pluginDetailLines,
+	pluginsPanelOpen,
+} from "../src/routes/session/plugins-panel"
+import type { SeamPluginBundleRow, SessionSeam } from "../src/seams/session"
+
+beforeAll(() => {
+	setLanguages(loadLocales({ bundledDir: bundledLocalesDir() }).languages)
+})
+afterAll(() => setLanguages(new Map()))
+
+type Setup = Awaited<ReturnType<typeof testRender>>
+const keymapConfig = { keybinds: { get: () => [] } } as unknown as Parameters<typeof Keymap.Provider>[0]["config"]
+const clipboard: ClipboardService = { read: async () => undefined, write: async () => {} }
+
+function buildBundles(count: number): SeamPluginBundleRow[] {
+	return Array.from({ length: count }, (_, idx) => {
+		const n = String(idx + 1).padStart(2, "0")
+		return {
+			name: `plugin-${n}`,
+			version: "1.0.0",
+			enabled: idx % 2 === 0,
+			installed: true,
+			optional: false,
+			removable: idx > 0,
+		}
+	})
+}
+
+function makeFakeSeam(bundles: SeamPluginBundleRow[]) {
+	const toggles: Array<{ name: string; enabled: boolean }> = []
+	const seam = {
+		pluginBundles: () => bundles,
+		refreshPluginBundles: async () => {},
+		setPluginBundleEnabled: async (name: string, enabled: boolean) => {
+			toggles.push({ name, enabled })
+			const target = bundles.find((b) => b.name === name)
+			if (target) target.enabled = enabled
+			return { target: name, application: "applied" as const }
+		},
+		pluginsManager: {
+			available: () => true,
+			readBundleDetail: async (name: string) => ({
+				status: "found" as const,
+				origin: "readme" as const,
+				path: `/plugins/${name}/README.md`,
+				markdown: `# ${name}\n\nREADME body for ${name}.\nLine two details for ${name}.`,
+			}),
+		},
+	} as unknown as SessionSeam
+	return { seam, toggles }
+}
+
+function Harness(props: { seam: SessionSeam; onClosed?: () => void }) {
+	return (
+		<ConfigProvider config={resolve({}, { terminalSuspend: true })}>
+			<ThemeProvider mode="dark" source={createThemeSource("")}>
+				<Keymap.Provider config={keymapConfig}>
+					<ClipboardProvider value={clipboard}>
+						<ToastProvider>
+							<InputOwnershipProvider>
+								<DialogProvider>
+									<PanelKitHost>
+										<PluginsPanel seam={props.seam} onClosed={props.onClosed} />
+									</PanelKitHost>
+								</DialogProvider>
+							</InputOwnershipProvider>
+						</ToastProvider>
+					</ClipboardProvider>
+				</Keymap.Provider>
+			</ThemeProvider>
+		</ConfigProvider>
+	)
+}
+
+async function settle(setup: Setup, rounds = 6): Promise<void> {
+	for (let i = 0; i < rounds; i += 1) {
+		await new Promise((resolveTick) => setTimeout(resolveTick, 10))
+		await setup.renderOnce()
+	}
+}
+
+describe("plugins-panel pure scroll & detail helpers", () => {
+	test("clampPluginCursor and computePluginScrollWindow bound cleanly", () => {
+		expect(clampPluginCursor(-5, 20)).toBe(0)
+		expect(clampPluginCursor(99, 20)).toBe(19)
+		expect(clampPluginCursor(3, 0)).toBe(0)
+
+		expect(computePluginScrollWindow(25, 0, 10)).toEqual({
+			start: 0,
+			end: 10,
+			hasAbove: false,
+			hasBelow: true,
+		})
+		expect(computePluginScrollWindow(25, 24, 10)).toEqual({
+			start: 15,
+			end: 25,
+			hasAbove: true,
+			hasBelow: false,
+		})
+	})
+
+	test("pluginDetailLines strips markdown headings and collapses blank lines", () => {
+		const lines = pluginDetailLines(
+			{
+				status: "found",
+				origin: "readme",
+				path: "/README.md",
+				markdown: "# Title\n\n\nFirst paragraph.\n\n## Sub\nSecond line.",
+			},
+			false,
+		)
+		expect(lines).toEqual(["Title", "", "First paragraph.", "", "Sub", "Second line."])
+	})
+})
+
+describe("PluginsPanel redesigned panel-kit split modal (ft)", () => {
+	test("scrolls past row 12 to plugin-25, syncs inspector, filters with /, confirms safely, and closes on Esc", async () => {
+		const bundles = buildBundles(25)
+		const { seam, toggles } = makeFakeSeam(bundles)
+		let closedCount = 0
+		const setup = await testRender(() => <Harness seam={seam} onClosed={() => { closedCount += 1 }} />, {
+			width: 110,
+			height: 28,
+			exitOnCtrlC: false,
+		})
+		try {
+			openPluginsPanel()
+			await settle(setup, 8)
+			expect(pluginsPanelOpen()).toBe(true)
+
+			const initial = setup.captureCharFrame()
+			expect(initial).toContain("Plugins")
+			expect(initial).toContain("13/25 enabled")
+			expect(initial).toContain("25 shown")
+			expect(initial).toContain("1/25")
+			expect(initial).toContain("› plugin-01@1.0.0")
+			expect(initial).not.toContain("plugin-25@1.0.0")
+			expect(initial).toContain("README body for plugin-01.")
+			expect(initial).toContain("Actions")
+
+			// Scroll down past item 12 (14 steps -> plugin-15)
+			for (let i = 0; i < 14; i += 1) {
+				setup.mockInput.pressArrow("down")
+			}
+			await settle(setup, 6)
+			const mid = setup.captureCharFrame()
+			expect(mid).toContain("15/25")
+			expect(mid).toContain("› plugin-15@1.0.0")
+			expect(mid).toContain("README body for plugin-15.")
+
+			// Jump to end -> plugin-25 visible + selected
+			setup.mockInput.pressKey("\u001b[F")
+			await settle(setup, 6)
+			const bottom = setup.captureCharFrame()
+			expect(bottom).toContain("25/25")
+			expect(bottom).toContain("› plugin-25@1.0.0")
+			expect(bottom).toContain("README body for plugin-25.")
+
+			// Jump back to home -> plugin-01
+			setup.mockInput.pressKey("\u001b[H")
+			await settle(setup, 6)
+			expect(setup.captureCharFrame()).toContain("› plugin-01@1.0.0")
+
+			// `/` engages filter; type plugin-22; Return commits filter browse mode
+			setup.mockInput.pressKey("/")
+			await settle(setup, 3)
+			await setup.mockInput.typeText("plugin-22")
+			await settle(setup, 3)
+			setup.mockInput.pressEnter()
+			await settle(setup, 6)
+			const filtered = setup.captureCharFrame()
+			expect(filtered).toContain("1 shown")
+			expect(filtered).toContain("1/1")
+			expect(filtered).toContain("› plugin-22@1.0.0")
+			expect(filtered).toContain("README body for plugin-22.")
+
+			// First Esc clears the active filter (stays open)
+			setup.mockInput.pressEscape()
+			await settle(setup, 6)
+			expect(pluginsPanelOpen()).toBe(true)
+			expect(setup.captureCharFrame()).toContain("25 shown")
+
+			// Enter opens DialogConfirm; Esc cancels without calling seam write
+			setup.mockInput.pressEnter()
+			await settle(setup, 4)
+			expect(setup.captureCharFrame()).toContain("Confirm")
+			setup.mockInput.pressEscape()
+			await settle(setup, 4)
+			expect(toggles).toHaveLength(0)
+
+			// Enter -> Enter confirms toggle write cleanly
+			setup.mockInput.pressEnter()
+			await settle(setup, 4)
+			setup.mockInput.pressEnter()
+			await settle(setup, 6)
+			expect(toggles).toEqual([{ name: "plugin-01", enabled: false }])
+
+			// Esc closes the panel and triggers onClosed
+			setup.mockInput.pressEscape()
+			await settle(setup, 6)
+			expect(pluginsPanelOpen()).toBe(false)
+			expect(closedCount).toBe(1)
+		} finally {
+			await setup.dispose()
+		}
+	})
+
+	test("compact viewport (< 70 body cols) stacks list and inspector cleanly and scrolls", async () => {
+		const bundles = buildBundles(20)
+		const { seam } = makeFakeSeam(bundles)
+		const setup = await testRender(() => <Harness seam={seam} />, {
+			width: 68,
+			height: 24,
+			exitOnCtrlC: false,
+		})
+		try {
+			openPluginsPanel()
+			await settle(setup, 6)
+			expect(setup.captureCharFrame()).toContain("› plugin-01@1.0.0")
+
+			setup.mockInput.pressKey("\u001b[F") // End
+			await settle(setup, 6)
+			const frame = setup.captureCharFrame()
+			expect(frame).toContain("20/20")
+			expect(frame).toContain("› plugin-20@1.0.0")
+			expect(frame).toContain("README body for plugin-20.")
+		} finally {
+			await setup.dispose()
+		}
+	})
+})

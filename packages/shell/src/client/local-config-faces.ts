@@ -114,7 +114,7 @@ const CONFIG_KEYS = [
 	// T9 (P0-2/P0-3): the one-shot skin migration marker + workspace-layer
 	// theme writes must survive the seam config face (they used to go through
 	// the legacy facade's configSave).
-	"skinMigration", "workspaceTheme", "workspaceThemeMode",
+	"skinMigration", "workspaceTheme", "workspaceThemeMode", "workspacePermissionPreset",
 ] as const
 const CONFIG_KEY_SET = new Set<string>(CONFIG_KEYS)
 
@@ -366,6 +366,7 @@ export class LocalConfigStore {
 			{
 				theme: typeof base.theme === "string" ? base.theme : undefined,
 				themeMode: asThemeMode(base.themeMode),
+				permissionPreset: typeof base.permissionPreset === "string" ? base.permissionPreset : undefined,
 			},
 			this.#overlayCache,
 			process.env as Record<string, string>,
@@ -374,6 +375,7 @@ export class LocalConfigStore {
 		for (const key of CONFIG_KEYS) if (base[key] !== undefined) out[key] = base[key]
 		if (merged.theme !== undefined) out.theme = merged.theme
 		if (merged.themeMode !== undefined) out.themeMode = merged.themeMode
+		if (merged.permissionPreset !== undefined) out.permissionPreset = merged.permissionPreset
 		if (merged.model !== undefined) out.model = merged.model
 		return out
 	}
@@ -414,6 +416,9 @@ export class LocalConfigStore {
 			if (!CONFIG_KEY_SET.has(key)) continue
 			if (key === "workspaceTheme") overlayPatch.theme = typeof value === "string" && value ? value : undefined
 			else if (key === "workspaceThemeMode") overlayPatch.themeMode = asThemeMode(value)
+			else if (key === "workspacePermissionPreset") {
+				overlayPatch.permissionPreset = typeof value === "string" && value.trim() !== "" ? value.trim() : undefined
+			}
 			else rest[key] = value
 		}
 		const hasOverlay = Object.keys(overlayPatch).length > 0
@@ -497,6 +502,9 @@ function loadWorkspaceConfigState(workspaceDir: string): WorkspaceOverlay {
 		if (typeof raw.theme === "string") projected.theme = raw.theme
 		const mode = asThemeMode(raw.themeMode)
 		if (mode !== undefined) projected.themeMode = mode
+		if (typeof raw.permissionPreset === "string" && raw.permissionPreset.trim() !== "") {
+			projected.permissionPreset = raw.permissionPreset.trim()
+		}
 		if (raw.model !== null && typeof raw.model === "object" && !Array.isArray(raw.model)) {
 			const prefs = raw.model as Record<string, unknown>
 			const model: { provider?: string; model?: string; reasoningEffort?: string } = {}
@@ -519,6 +527,11 @@ function loadWorkspaceConfigState(workspaceDir: string): WorkspaceOverlay {
 	}
 	const themeMode = /^\s*themeMode:\s*(.+)$/m.exec(text)
 	if (themeMode) out.themeMode = asThemeMode(parseScalar(themeMode[1]!))
+	const permissionPreset = /^\s*permissionPreset:\s*(.+)$/m.exec(text)
+	if (permissionPreset) {
+		const value = parseScalar(permissionPreset[1]!)
+		if (typeof value === "string" && value.trim() !== "") out.permissionPreset = value.trim()
+	}
 	const lines = text.split("\n")
 	const modelLine = lines.findIndex((line) => /^\s*model:\s*$/.test(line))
 	if (modelLine >= 0) {

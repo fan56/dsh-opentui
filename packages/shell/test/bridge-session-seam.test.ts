@@ -4718,3 +4718,81 @@ describe("P1-2: a suspended turn settles with a local interrupted terminal", () 
 		})
 	})
 })
+
+describe("workspace permission persistence + auto-apply", () => {
+	test("configSave({ workspacePermissionPreset }) writes .dsh/config.yml and auto-applies before session.send", async () => {
+		const h = scratchSeam()
+		const ws = join(h.home, "ws")
+		try {
+			await (h.seam.configSave({ workspacePermissionPreset: "danger-full-access" }) as unknown as Promise<Record<string, unknown>>)
+			expect(h.seam.workspaceConfig()).toEqual({ permissionPreset: "danger-full-access" })
+
+			// Re-open seam in the same workspaceDir → loads persisted workspaceConfig from disk
+			const h2 = makeHarness(undefined, { dshHome: h.home, profile: "opentui", workspaceDir: ws })
+			expect(h2.seam.workspaceConfig()).toEqual({ permissionPreset: "danger-full-access" })
+			h2.replies.set("session.open", { kind: "value", value: { sessionId: "s-ws-new" } })
+			h2.replies.set("commands.execute", { kind: "value", value: { result: { kind: "success", text: "ok" } } })
+			h2.replies.set("session.send", { kind: "value", value: { turnId: "t-1" } })
+
+			const done = h2.seam.turn("hello", {
+				onThinkingDelta() {}, onContentDelta() {}, onApprove: async () => "allowed-once", onError() {},
+			})
+			await Bun.sleep(10)
+			h2.emit({ type: "turn.end", payload: { turnId: "t-1", text: "done" } })
+			await done
+
+			const methods = h2.requests.map((r) => r.method)
+			const openIdx = methods.indexOf("session.open")
+			const permIdx = h2.requests.findIndex(
+				(r) => r.method === "commands.execute" && r.params?.line === "/permission danger-full-access",
+			)
+			const sendIdx = methods.indexOf("session.send")
+			expect(openIdx).toBeGreaterThanOrEqual(0)
+			expect(permIdx).toBeGreaterThan(openIdx)
+			expect(sendIdx).toBeGreaterThan(permIdx)
+			expect(h2.requests[permIdx]!.params).toEqual({
+				agentId: "s-ws-new",
+				line: "/permission danger-full-access",
+				submittedAttachments: [],
+			})
+		} finally {
+			rmSync(h.home, { recursive: true, force: true })
+		}
+	})
+
+	test("recoverSession auto-applies saved workspace permissionPreset and fails soft on commands.execute error", async () => {
+		const h = scratchSeam()
+		try {
+			await (h.seam.configSave({ workspacePermissionPreset: "danger-full-access" }) as unknown as Promise<Record<string, unknown>>)
+			h.replies.set("session.open", { kind: "value", value: { sessionId: "s-ws-rec" } })
+			h.replies.set("commands.execute", { kind: "error", code: "UNSUPPORTED", message: "no /permission" })
+			h.replies.set("journal.replay", { kind: "value", value: { rows: [], cursor: 1 } })
+			h.seam.resumeSession("s-ws-rec")
+
+			const res = await h.seam.recoverSession()
+			expect(res.state).toBe("attached")
+			expect(
+				h.requests.some((r) => r.method === "commands.execute" && r.params?.line === "/permission danger-full-access"),
+			).toBe(true)
+		} finally {
+			rmSync(h.home, { recursive: true, force: true })
+		}
+	})
+
+	test("no workspace permissionPreset saved → zero commands.execute RPCs on session open", async () => {
+		const h = scratchSeam()
+		try {
+			h.replies.set("session.open", { kind: "value", value: { sessionId: "s-no-perm" } })
+			h.replies.set("session.send", { kind: "value", value: { turnId: "t-1" } })
+			const done = h.seam.turn("hi", {
+				onThinkingDelta() {}, onContentDelta() {}, onApprove: async () => "allowed-once", onError() {},
+			})
+			await Bun.sleep(10)
+			h.emit({ type: "turn.end", payload: { turnId: "t-1", text: "" } })
+			await done
+			expect(h.requests.filter((r) => r.method === "commands.execute")).toHaveLength(0)
+		} finally {
+			rmSync(h.home, { recursive: true, force: true })
+		}
+	})
+})

@@ -16,8 +16,9 @@ import { join } from "node:path"
 import { bundledLocalesDir, loadLocales, setLanguages } from "@dsh-opentui/i18n"
 import { createSignal } from "solid-js"
 import { createComponent, testRender } from "@opentui/solid"
-import type { Renderable } from "@opentui/core"
+import type { KeyEvent, Renderable } from "@opentui/core"
 import {
+	isTranscriptAutoFocusKey,
 	paneForFocused,
 	paneToggleEnabled,
 	transcriptKeysEnabled,
@@ -226,5 +227,54 @@ describe("transcript hint row (en/zh golden — the T8 fold)", () => {
 		const text = transcriptHintsText(true)
 		expect(text).toBe("⌨ ↑↓ 滚动 · pgup/pgdn 翻页 · home/end 顶/底 · tab/f6 输入框")
 		setLanguages(new Map())
+	})
+})
+
+describe("transcript typing auto-focus (isTranscriptAutoFocusKey + real renderer)", () => {
+	function keyEvent(overrides: Partial<KeyEvent>): KeyEvent {
+		return {
+			name: "",
+			ctrl: false,
+			meta: false,
+			shift: false,
+			option: false,
+			sequence: "",
+			number: false,
+			raw: "",
+			eventType: "press",
+			source: "raw",
+			defaultPrevented: false,
+			propagationStopped: false,
+			...overrides,
+		} as KeyEvent
+	}
+
+	test("printable typing keys trigger auto-focus while modifiers/function/nav keys do not", () => {
+		expect(isTranscriptAutoFocusKey(keyEvent({ name: "/", sequence: "/" }))).toBe(true)
+		expect(isTranscriptAutoFocusKey(keyEvent({ name: "a", sequence: "a" }))).toBe(true)
+		expect(isTranscriptAutoFocusKey(keyEvent({ name: "a", sequence: "A", shift: true }))).toBe(true)
+		expect(isTranscriptAutoFocusKey(keyEvent({ name: "@", sequence: "@", shift: true }))).toBe(true)
+		expect(isTranscriptAutoFocusKey(keyEvent({ name: "5", sequence: "5", number: true }))).toBe(true)
+		expect(isTranscriptAutoFocusKey(keyEvent({ name: "你", sequence: "你" }))).toBe(true)
+		expect(isTranscriptAutoFocusKey(keyEvent({ name: "", sequence: "你好" }))).toBe(true)
+
+		// Modifiers & function / navigation keys stay on shortcuts / transcript
+		expect(isTranscriptAutoFocusKey(keyEvent({ name: "c", sequence: "\x03", ctrl: true }))).toBe(false)
+		expect(isTranscriptAutoFocusKey(keyEvent({ name: "f", sequence: "F", ctrl: true, shift: true }))).toBe(false)
+		expect(isTranscriptAutoFocusKey(keyEvent({ name: "a", sequence: "\x1ba", meta: true }))).toBe(false)
+		expect(isTranscriptAutoFocusKey(keyEvent({ name: "x", sequence: "x", option: true }))).toBe(false)
+		expect(isTranscriptAutoFocusKey(keyEvent({ name: "k", sequence: "k", super: true }))).toBe(false)
+		expect(isTranscriptAutoFocusKey(keyEvent({ name: "a", sequence: "a", hyper: true }))).toBe(false)
+		expect(isTranscriptAutoFocusKey(keyEvent({ name: "tab", sequence: "\x1b[Z", shift: true }))).toBe(false)
+		expect(isTranscriptAutoFocusKey(keyEvent({ name: "up", sequence: "\x1b[1;2A", shift: true }))).toBe(false)
+		expect(isTranscriptAutoFocusKey(keyEvent({ name: "f2", sequence: "\x1b[1;2Q", shift: true }))).toBe(false)
+		expect(isTranscriptAutoFocusKey(keyEvent({ name: "return", sequence: "\n", shift: true }))).toBe(false)
+		expect(isTranscriptAutoFocusKey(keyEvent({ name: "shift", sequence: "", shift: true }))).toBe(false)
+		expect(isTranscriptAutoFocusKey(keyEvent({ name: "f6", sequence: "\x1b[17~" }))).toBe(false)
+		expect(isTranscriptAutoFocusKey(keyEvent({ name: "up", sequence: "\x1b[A" }))).toBe(false)
+		expect(isTranscriptAutoFocusKey(keyEvent({ name: "down", sequence: "\x1b[B" }))).toBe(false)
+		expect(isTranscriptAutoFocusKey(keyEvent({ name: "pageup", sequence: "\x1b[5~" }))).toBe(false)
+		expect(isTranscriptAutoFocusKey(keyEvent({ name: "space", sequence: " " }))).toBe(false)
+		expect(isTranscriptAutoFocusKey(keyEvent({ name: "a", sequence: "a", eventType: "release" }))).toBe(false)
 	})
 })
