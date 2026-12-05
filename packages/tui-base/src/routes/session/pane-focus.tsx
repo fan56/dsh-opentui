@@ -40,7 +40,7 @@
  * timers, no frame-rate changes.
  */
 import { createSignal, onCleanup, onMount, type Accessor } from "solid-js"
-import { CliRenderEvents, type CliRenderer, type Renderable, type ScrollBoxRenderable } from "@opentui/core"
+import { CliRenderEvents, type CliRenderer, type KeyEvent, type Renderable, type ScrollBoxRenderable } from "@opentui/core"
 import { useRenderer } from "@opentui/solid"
 import { Keymap } from "../../context/keymap"
 
@@ -135,6 +135,44 @@ export function transcriptKeysEnabled(gate: { pane: Pane | undefined; keysEnable
 	return gate.keysEnabled && gate.pane === "transcript"
 }
 
+const NON_TYPING_KEY_NAMES = new Set([
+	"up", "down", "left", "right",
+	"pageup", "pagedown", "home", "end",
+	"tab", "return", "enter", "linefeed", "escape", "backspace", "delete", "insert", "space", "clear",
+	"shift", "leftshift", "rightshift",
+	"control", "ctrl", "leftctrl", "rightctrl",
+	"alt", "leftalt", "rightalt",
+	"meta", "leftmeta", "rightmeta",
+	"super", "leftsuper", "rightsuper",
+	"hyper", "command", "option",
+	"capslock", "numlock", "scrolllock", "printscreen", "pause", "menu",
+])
+
+/**
+ * Whether a keypress on the focused transcript pane expresses typing intent
+ * (e.g. `/`, letters, digits, punctuation, CJK/IME text) and should move
+ * focus back to the composer before the renderable handles the key.
+ *
+ * Modifier chords (Ctrl / Alt / Option / Command / Super / Hyper), function
+ * keys (F1-F24), navigation/control keys, and `Shift+<non-printable>` (e.g.
+ * `Shift+Tab`, `Shift+Up`) return `false` so shortcuts stay intact.
+ */
+export function isTranscriptAutoFocusKey(event: KeyEvent): boolean {
+	if (event.eventType === "release" || event.defaultPrevented) return false
+	if (event.ctrl || event.meta || event.option || event.super === true || event.hyper === true) return false
+	const name = (event.name ?? "").toLowerCase()
+	if (NON_TYPING_KEY_NAMES.has(name)) return false
+	if (/^f([1-9]|1[0-9]|2[0-4])$/.test(name)) return false
+
+	const seq = event.sequence
+	if (!seq || seq.length === 0 || seq.includes("\x1b") || seq === " " || seq.trim().length === 0) return false
+	for (const ch of seq) {
+		const cp = ch.codePointAt(0) ?? 0
+		if (cp < 0x20 || cp === 0x7f || (cp >= 0x80 && cp <= 0x9f)) return false
+	}
+	return true
+}
+
 /** Create the pane-focus truth source. Call in the page component (it needs
  * the renderer from the OpenTUI context). */
 export function createPaneFocus(nodes: PaneNodes): PaneFocus {
@@ -181,6 +219,21 @@ export type PaneFocusKeysProps = {
 }
 
 export function PaneFocusKeys(props: PaneFocusKeysProps) {
+	const keymap = Keymap.useOptional()
+	if (keymap !== undefined) {
+		// Typing on a focused transcript moves focus back to the composer without
+		// consuming the event, so the composer's TextareaRenderable receives the
+		// very first character (including `/` for slash commands).
+		onCleanup(
+			keymap.intercept("key", ({ event }) => {
+				if (!transcriptKeysEnabled({ pane: props.pane(), keysEnabled: props.keysEnabled() })) return
+				if (!isTranscriptAutoFocusKey(event)) return
+				props.focusComposer()
+				composerInteraction()
+			}),
+		)
+	}
+
 	const scroll = () => {
 		const box = props.scroll()
 		return box && !box.isDestroyed ? box : undefined
