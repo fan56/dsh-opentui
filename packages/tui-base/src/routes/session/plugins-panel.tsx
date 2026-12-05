@@ -1,7 +1,5 @@
 /**
- * PluginsPanel — the /plugins manager panel (batch H3, tui-pi 77
- * plugins-manager parity; C1 upgrades the read-only listing to the
- * reference's management face).
+ * PluginsPanel — the /plugins manager panel (panel-kit split modal).
  *
  * The panel drives the host's pluginManager face through the seam — the
  * SAME service the web profile's plugin-management page drives
@@ -13,29 +11,50 @@
  * preview → confirm → install). The state column reflects the real
  * enabled flag (on / off / available + error / read-only badges).
  *
+ * Layout (4 explicit regions inside a panel-kit xlarge modal):
+ *   1. Toolbar        — `/` filter bar or `i` install input + enabled/shown stats
+ *                       (+ honest degrade banner when manager is unavailable)
+ *   2. List pane      — column header (`BUNDLE` / `STATE` + `cursor/total`) +
+ *                       scrollable `<scrollbox>` rendering ALL visible rows
+ *                       (synced to cursor via `syncPluginScrollBox`)
+ *   3. Inspector pane — selected plugin metadata (version/status/scope),
+ *                       scrollable Description/README, and context Actions
+ *   4. Footer         — status/progress banner + `PanelActions` key legend
+ *
  * NOTICE SEMANTICS (the reference's pluginChangeNotice parity): a change
  * whose `application` is `restart-required` was PERSISTED but takes effect
  * only at the next host start — the status line states that explicitly;
  * `applied` is live on the running host.
- *
- * Escape pops the filter first (if armed), then the panel; `/` engages the
- * filter (the reference's narrowing move). Rows ride the module bridge
- * signal for the open state (the /search sessions-search law); the bundle
- * rows arrive through the seam getter prop (reactive-prop law: getters,
- * never eager reads).
  */
-import { createEffect, createMemo, createSignal, For, onCleanup, Show, type Accessor } from "solid-js"
-import type { InputRenderable } from "@opentui/core"
+import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, type Accessor, type JSX } from "solid-js"
+import type { InputRenderable, ScrollBoxRenderable } from "@opentui/core"
 import { TextAttributes } from "@opentui/core"
+import { useTerminalDimensions } from "@opentui/solid"
+import {
+	PanelActions,
+	PanelBody,
+	resolvePanelWidth,
+	useControlKeys,
+	usePanelTheme,
+	usePanels,
+	type PanelHandle,
+} from "@dsh-opentui/panel-kit"
 import { Keymap } from "../../context/keymap"
-import { useIsPageOwner } from "../../context/input-ownership"
 import { t } from "../../i18n"
 import { useDialog } from "../../ui/dialog"
 import { DialogConfirm } from "../../ui/dialog-confirm"
 import { useThemeOptional } from "../../context/theme"
 import { successColor, warningColor } from "../../skin/semantic"
 import { createPluginWriteConfirm } from "../../seams/session"
-import type { PluginWriteConfirm, SeamInstallProgress, SeamPluginBundleRow, SeamPluginChange, SeamPluginDetail, SeamPluginInspection, SessionSeam } from "../../seams/session"
+import type {
+	PluginWriteConfirm,
+	SeamInstallProgress,
+	SeamPluginBundleRow,
+	SeamPluginChange,
+	SeamPluginDetail,
+	SeamPluginInspection,
+	SessionSeam,
+} from "../../seams/session"
 
 const [bridgeOpen, setBridgeOpen] = createSignal(false)
 // Module-scope open state: the session sidebar Esc layer (priority 10)
@@ -95,6 +114,54 @@ function errorMessage(error: unknown): string {
 	return String(error instanceof Error ? error.message : error).slice(0, 90)
 }
 
+/** Clip a single-line string cleanly with an ellipsis when exceeding `width`. */
+function clipText(text: string, width: number): string {
+	if (width <= 0) return ""
+	if (text.length <= width) return text
+	if (width === 1) return "…"
+	return `${text.slice(0, width - 1)}…`
+}
+
+/** Clamp a cursor index into `[0, total - 1]`. */
+export function clampPluginCursor(index: number, total: number): number {
+	if (total <= 0) return 0
+	return Math.max(0, Math.min(index, total - 1))
+}
+
+/** Pure scroll-window projection for tests & scrollbar-free summaries. */
+export function computePluginScrollWindow(
+	total: number,
+	cursor: number,
+	viewportRows: number,
+): { start: number; end: number; hasAbove: boolean; hasBelow: boolean } {
+	if (total <= 0) return { start: 0, end: 0, hasAbove: false, hasBelow: false }
+	const rows = Math.max(1, viewportRows)
+	const clamped = clampPluginCursor(cursor, total)
+	if (total <= rows) return { start: 0, end: total, hasAbove: false, hasBelow: false }
+	const half = Math.floor(rows / 2)
+	const start = Math.max(0, Math.min(clamped - half, total - rows))
+	const end = Math.min(total, start + rows)
+	return { start, end, hasAbove: start > 0, hasBelow: end < total }
+}
+
+/** Keep the highlighted bundle row visible inside its `<scrollbox>` viewport. */
+export function syncPluginScrollBox(box: ScrollBoxRenderable | undefined, index: number, total: number): void {
+	if (box === undefined || box.isDestroyed || total <= 0) return
+	const clamped = clampPluginCursor(index, total)
+	const child = box.getChildren()[clamped]
+	if (child !== undefined) {
+		box.scrollChildIntoView(child, { align: "nearest" })
+		return
+	}
+	const vpHeight = Math.max(1, box.viewport.height || box.height || 1)
+	const top = box.scrollTop
+	if (clamped < top) {
+		box.scrollTo(clamped)
+	} else if (clamped >= top + vpHeight) {
+		box.scrollTo(clamped - vpHeight + 1)
+	}
+}
+
 /** The rows surviving the filter: a case-insensitive substring over the
  * rendered `name@version` line (the reference's own `/` filter shape). */
 export function filterPluginRows<T extends PluginRow>(rows: readonly T[], query: string): T[] {
@@ -122,6 +189,13 @@ export function bundleStateText(row: {
 	if (row.error !== undefined && row.error !== "") return t("panel.plugins.state.error", { state: base })
 	if (row.readOnlyReason !== undefined && row.readOnlyReason !== "") return t("panel.plugins.state.readOnly", { state: base })
 	return base
+}
+
+function pluginStateGlyph(row: PluginBundleView): string {
+	if (row.error !== undefined && row.error !== "") return "⚠"
+	if (row.stateUnknown === true) return "?"
+	if (!row.installed && row.optional) return "◌"
+	return row.enabled ? "●" : "○"
 }
 
 /**
@@ -246,13 +320,7 @@ export function installProgressLine(progress: SeamInstallProgress): string {
 
 /**
  * 025-w3-2 (W2-3 S-1) — bounded live-view poll over the `waitForInstall` seam
- * face. The host returns the active install's result (or null once settled and
- * evicted), so every call yields a CLOSED-state projection — no host object
- * crosses. `emit` receives each projection for the progress line; the loop
- * stops at the first terminal state, when `stop()` turns true (the primary
- * install reply or cancel landed), or after a bounded tick count — it can
- * never spin forever. `sleep` is injectable so a unit test drives multiple
- * ticks without wall-clock waits.
+ * face.
  */
 export const PROGRESS_POLL_INTERVAL_MS = 250
 export const PROGRESS_POLL_MAX_TICKS = 120
@@ -300,16 +368,32 @@ export function pluginDetailPreview(detail: SeamPluginDetail | undefined, loadin
 	return preview === "" ? t("panel.plugins.detail.none") : preview
 }
 
+/** Multi-line detail lines for the scrollable inspector pane. */
+export function pluginDetailLines(detail: SeamPluginDetail | undefined, loading: boolean): string[] {
+	if (loading) return [t("panel.plugins.detail.loading")]
+	if (detail === undefined) return [t("panel.plugins.detail.unavailable")]
+	if (detail.status === "none") return [t("panel.plugins.detail.none")]
+	const out: string[] = []
+	let lastBlank = true
+	for (const raw of detail.markdown.split("\n")) {
+		const trimmed = raw.trimEnd()
+		const clean = trimmed.replace(/^#{1,6}\s+/, "").trim()
+		if (clean === "") {
+			if (!lastBlank) {
+				out.push("")
+				lastBlank = true
+			}
+			continue
+		}
+		out.push(trimmed.replace(/^#{1,6}\s+/, ""))
+		lastBlank = false
+	}
+	while (out.length > 0 && out[out.length - 1] === "") out.pop()
+	return out.length === 0 ? [t("panel.plugins.detail.none")] : out
+}
+
 /**
- * Reactive visibility of the honest-degrade banner (W2-2 C-1). The seam's
- * `available()` is a PLAIN probe, not a signal, so a memo whose body reads only
- * `available()` has zero reactive dependencies: it computes once at open
- * (available undefined -> false) and never recomputes when the async refresh
- * flips availability to false — the "manager unavailable" banner then never
- * appears. Reading `refreshTick()` in the body gives the memo a real tracked
- * dependency (the panel bumps the tick after every refresh settles), so the
- * banner repaints in BOTH directions. Exported so the flip-state regression
- * test drives the exact production predicate.
+ * Reactive visibility of the honest-degrade banner (W2-2 C-1).
  */
 export function createDegradedMemo(
 	available: () => boolean | undefined,
@@ -321,14 +405,23 @@ export function createDegradedMemo(
 	})
 }
 
-export function PluginsPanel(props: { seam: SessionSeam; onClosed?: () => void }) {
-	const theme = useThemeOptional()
-	const dialog = useDialog()
-	// ADR-0008: this manager is a page surface (it pushes no ownership frame);
-	// its keys are off whenever a dialog, panel or dock owns the keyboard.
-	const pageOwns = useIsPageOwner()
+// ---------------------------------------------------------------------------
+// Modal body (rendered inside panel-kit stack)
+// ---------------------------------------------------------------------------
 
-	const [open, setOpen] = usePluginsPanelOpenState()
+function PluginsPanelBody(props: {
+	seam: SessionSeam
+	open: Accessor<boolean>
+	refreshTick: Accessor<number>
+	bumpRefresh: () => void
+	layerHandle: PanelHandle | undefined
+	onRequestClose: () => void
+}): JSX.Element {
+	const theme = useThemeOptional()
+	const kitTheme = usePanelTheme()
+	const dialog = useDialog()
+	const dimensions = useTerminalDimensions()
+
 	const [filterOpen, setFilterOpen] = createSignal(false)
 	const [filter, setFilter] = createSignal("")
 	const [cursor, setCursor] = createSignal(0)
@@ -336,41 +429,22 @@ export function PluginsPanel(props: { seam: SessionSeam; onClosed?: () => void }
 	const [status, setStatus] = createSignal<string | undefined>(undefined)
 	const [installOpen, setInstallOpen] = createSignal(false)
 	const [installText, setInstallText] = createSignal("")
-	// 025-w2-2 — detail view state + a refresh tick that re-reads the async
-	// plugin-manager bundle cache after each panel open.
 	const [detail, setDetail] = createSignal<SeamPluginDetail | undefined>(undefined)
 	const [detailLoading, setDetailLoading] = createSignal(false)
-	const [refreshTick, setRefreshTick] = createSignal(0)
-	// 025-w2-3c — install progress + in-flight request id for cancel.
 	const [installProgress, setInstallProgress] = createSignal<SeamInstallProgress | undefined>(undefined)
 	const [cancelArmed, setCancelArmed] = createSignal(false)
+
+	let listScroll: ScrollBoxRenderable | undefined
+	let detailScroll: ScrollBoxRenderable | undefined
 	let statusTimer: ReturnType<typeof setTimeout> | undefined
 	let progressTimer: ReturnType<typeof setInterval> | undefined
+
 	onCleanup(() => {
 		clearTimeout(statusTimer)
 		if (progressTimer !== undefined) clearInterval(progressTimer)
 	})
 
-	createEffect(() => {
-		if (bridgeOpen()) {
-			setBridgeOpen(false)
-			setFilter("")
-			setFilterOpen(false)
-			setInstallOpen(false)
-			setInstallText("")
-			setCursor(0)
-			setDetail(undefined)
-			setOpen(true)
-			// The cache fills ASYNC (pluginManager.listBundles over the generic
-			// arm); bump the tick when it settles so the rows memo re-reads.
-			const seam = props.seam
-			if (typeof seam.refreshPluginBundles === "function") {
-				void seam.refreshPluginBundles()
-					.then(() => setRefreshTick((n) => n + 1))
-					.catch(() => setRefreshTick((n) => n + 1))
-			}
-		}
-	})
+	const ownsInput = () => props.layerHandle?.ownsInput() === true && dialog.stack.length === 0
 
 	/** One status line; notices auto-clear (the reference's flash parity). */
 	function flash(message: string, autoClearMs?: number) {
@@ -381,39 +455,9 @@ export function PluginsPanel(props: { seam: SessionSeam; onClosed?: () => void }
 		}
 	}
 
-	function close() {
-		if (installOpen()) {
-			// First escape pops the install input (the filter's two-stage esc).
-			setInstallOpen(false)
-			setInstallText("")
-			return
-		}
-		if (filterOpen()) {
-			// First escape pops the filter (the reference's two-stage esc).
-			setFilterOpen(false)
-			setFilter("")
-			return
-		}
-		setOpen(false)
-		// Refocus AFTER the teardown (the SearchOverlay H1 law — the destroyed
-		// filter input leaves nothing focused; the page reclaims its composer).
-		// C15: without this the plugins panel's Esc-close left the composer
-		// unfocused (71-search's post-close editor probe failed 3/3).
-		setTimeout(() => props.onClosed?.(), 3)
-	}
-
-	// Rows come from the seam bundle face (C1) with the F7a listing as the
-	// fallback: a sync read — the adapters keep both cached. A seam without
-	// either renders the empty copy. Re-read on every OPEN transition (the
-	// `open()` read below): the client adapter's cache warms ASYNC after boot
-	// (the pluginManager/listPlugins boot warm), so a boot-time eager
-	// evaluation sees 0 rows — and the adapter's revision signal lives in
-	// shell's solid-js, a DIFFERENT module instance than this package's
-	// solid-js, so its bump cannot invalidate this memo. Tracking open() makes
-	// every panel open re-read the cache.
 	const bundles = createMemo<PluginBundleView[]>(() => {
-		void open()
-		void refreshTick()
+		void props.open()
+		void props.refreshTick()
 		try {
 			const seam = props.seam
 			if (typeof seam.pluginBundles === "function") return pluginBundleViews(seam.pluginBundles())
@@ -424,18 +468,31 @@ export function PluginsPanel(props: { seam: SessionSeam; onClosed?: () => void }
 		}
 	})
 	const visible = createMemo(() => filterPluginRows(bundles(), filter()))
-	/** The cursor, clamped into the current window (filters shrink it). */
+	const enabledCount = createMemo(() => bundles().filter((row) => row.enabled).length)
 	const current = createMemo(() => {
 		const rows = visible()
-		return rows[Math.min(cursor(), rows.length - 1)]
+		return rows[clampPluginCursor(cursor(), rows.length)]
 	})
-	/** The selected row's index within the painted window (−1 = none). */
-	const cursorIndex = createMemo(() => visible().slice(0, 12).indexOf(current()))
+
+	createEffect(() => {
+		const count = visible().length
+		if (count === 0) {
+			if (cursor() !== 0) setCursor(0)
+		} else if (cursor() >= count) {
+			setCursor(count - 1)
+		}
+	})
+
+	// Keep the list scrollbox synced to the cursor whenever selection, filter, or
+	// bundle count changes.
+	createEffect(() => {
+		const count = visible().length
+		const idx = clampPluginCursor(cursor(), count)
+		void props.open()
+		syncPluginScrollBox(listScroll, idx, count)
+	})
 
 	// 025-w2-2 — the selected row's detail document via the real manager face.
-	// Language pinned to "en" (the gate's locale pin; the doc source picks the
-	// nearest available translation). A stale-response guard prevents an older
-	// row's detail from painting after the cursor moved.
 	createEffect(() => {
 		const row = current()
 		const manager = props.seam.pluginsManager
@@ -449,27 +506,41 @@ export function PluginsPanel(props: { seam: SessionSeam; onClosed?: () => void }
 		onCleanup(() => { stale = true })
 		setDetailLoading(true)
 		void manager.readBundleDetail(name, "en")
-			.then((d) => { if (!stale) setDetail(d) })
+			.then((d) => {
+				if (!stale) {
+					setDetail(d)
+					detailScroll?.scrollTo(0)
+				}
+			})
 			.catch(() => { if (!stale) setDetail(undefined) })
 			.finally(() => { if (!stale) setDetailLoading(false) })
 	})
 
-	/** Honest-degrade banner visibility. The memo's body reads refreshTick() so
-	 *  Solid tracks it across the async refresh flip (W2-2 C-1): a memo reading
-	 *  ONLY the seam's non-reactive available() has zero deps, caches false at
-	 *  open, and never repaints when the refresh marks the manager unavailable.
-	 *  The detail lines instead render unconditionally and gate their TEXT on
-	 *  the `detail()` signal directly (W2-2c render-gap finding). */
 	const degraded = createDegradedMemo(
 		() => props.seam.pluginsManager?.available?.(),
-		refreshTick,
+		props.refreshTick,
 	)
 
 	function moveCursor(delta: number) {
 		const count = visible().length
 		if (count === 0) return
-		const next = Math.max(0, Math.min(cursor() + delta, count - 1))
-		setCursor(next)
+		setCursor(clampPluginCursor(cursor() + delta, count))
+	}
+
+	function jumpCursor(target: number) {
+		const count = visible().length
+		if (count === 0) return
+		setCursor(clampPluginCursor(target, count))
+	}
+
+	function refreshAfterWrite() {
+		if (typeof props.seam.refreshPluginBundles === "function") {
+			void props.seam.refreshPluginBundles()
+				.then(() => props.bumpRefresh())
+				.catch(() => props.bumpRefresh())
+		} else {
+			props.bumpRefresh()
+		}
 	}
 
 	/** Enter/space: toggle the selected bundle on/off — ALWAYS behind a confirm
@@ -515,6 +586,7 @@ export function PluginsPanel(props: { seam: SessionSeam; onClosed?: () => void }
 		try {
 			const change = await props.seam.setPluginBundleEnabled(name, enabled, createPluginWriteConfirm(operation))
 			flash(pluginChangeNotice(change), 6000)
+			refreshAfterWrite()
 		} catch (error) {
 			flash(t("panel.plugins.status.changeFailed", { name, error: errorMessage(error) }), 8000)
 		} finally {
@@ -522,9 +594,7 @@ export function PluginsPanel(props: { seam: SessionSeam; onClosed?: () => void }
 		}
 	}
 
-	/** `d`: uninstall behind a confirm (the reference's PluginConfirm shape).
-	 *  The confirm shows the object + consequence + a dry-run line (the local
-	 *  bundle row we already have); the token is minted only on accept (R6). */
+	/** `d`: uninstall behind a confirm. */
 	function confirmRemove(row: PluginBundleView | undefined) {
 		if (row === undefined || busy()) return
 		if (!row.removable) {
@@ -556,6 +626,7 @@ export function PluginsPanel(props: { seam: SessionSeam; onClosed?: () => void }
 		try {
 			const change = await props.seam.removePluginBundle(name, createPluginWriteConfirm(operation))
 			flash(pluginChangeNotice(change), 8000)
+			refreshAfterWrite()
 		} catch (error) {
 			flash(t("panel.plugins.status.changeFailed", { name, error: errorMessage(error) }), 8000)
 		} finally {
@@ -602,7 +673,6 @@ export function PluginsPanel(props: { seam: SessionSeam; onClosed?: () => void }
 		}
 		const accepted = inspection
 		const operation = "installBundle"
-		// Inspect result = the dry-run info shown before the write (review §4).
 		const dryRun = t("panel.plugins.dryRun.install", { spec: installPreviewLine(accepted) })
 		dialog.replace(
 			() => (
@@ -631,11 +701,6 @@ export function PluginsPanel(props: { seam: SessionSeam; onClosed?: () => void }
 		setCancelArmed(true)
 		flash(t("panel.plugins.status.installing", { spec }))
 
-		// 025-w3-2 (W2-3 S-1): consume the waitForInstall face for the progress
-		// line. The face projection and the primary install ChangeResult both
-		// land through `land` — first terminal state wins, so a late reply can
-		// never flip a settled line. The face gets a bounded grace window to
-		// land before the primary result is used as the fallback.
 		const confirm = createPluginWriteConfirm(operation)
 		let terminalLanded = false
 		let pollStopped = false
@@ -648,9 +713,6 @@ export function PluginsPanel(props: { seam: SessionSeam; onClosed?: () => void }
 			? pollInstallFace(
 					(rid, cf) => props.seam.waitForInstall!(rid, cf),
 					requestId,
-					// Reuse the install confirm: the poll is the same confirmed
-					// operation, and this keeps the source wiring guard's mint
-					// count (4) exact — no new mint outside an onConfirm path.
 					confirm,
 					land,
 					() => pollStopped,
@@ -658,9 +720,6 @@ export function PluginsPanel(props: { seam: SessionSeam; onClosed?: () => void }
 			: Promise.resolve()
 		try {
 			const change = await props.seam.installPluginSpec(spec, confirm, requestId)
-			// Let the face-driven projection win when it is available (including
-			// the reply-lost recovery case); bounded, so a hanging face cannot
-			// stall the primary result.
 			await Promise.race([
 				pollDone,
 				new Promise<void>((resolve) => setTimeout(resolve, PROGRESS_SETTLE_GRACE_MS)),
@@ -668,18 +727,16 @@ export function PluginsPanel(props: { seam: SessionSeam; onClosed?: () => void }
 			pollStopped = true
 			land(terminalProgress(change, requestId))
 			flash(pluginChangeNotice(change), 8000)
+			refreshAfterWrite()
 		} catch (error) {
 			pollStopped = true
 			land({ state: "failed", requestId, target: spec, error: errorMessage(error) })
 			flash(t("panel.plugins.status.changeFailed", { name: spec, error: errorMessage(error) }), 8000)
 		} finally {
 			pollStopped = true
-			// Release the poll reference; it is bounded and self-terminating.
 			void pollDone
 			setCancelArmed(false)
 			setBusy(false)
-			// Clear the terminal progress line after a beat so the panel returns
-			// to its normal height; the status line keeps the durable notice.
 			if (progressTimer !== undefined) clearInterval(progressTimer)
 			progressTimer = setInterval(() => {
 				setInstallProgress(undefined)
@@ -689,14 +746,12 @@ export function PluginsPanel(props: { seam: SessionSeam; onClosed?: () => void }
 		}
 	}
 
-	/** Pure seam-agnostic terminal mapping from a ChangeResult to progress. */
 	function terminalProgress(change: SeamPluginChange, requestId: string): SeamInstallProgress {
 		if (change.application === "cancelled") return { state: "cancelled", requestId, target: change.target }
 		if (change.application === "failed") return { state: "failed", requestId, target: change.target, error: change.error }
 		return { state: "done", requestId, target: change.target }
 	}
 
-	/** cancel key: cancel an in-flight install via cancelInstall (R6 gated). */
 	function cancelActiveInstall() {
 		const progress = installProgress()
 		if (!cancelArmed() || progress === undefined || typeof props.seam.cancelInstall !== "function") return
@@ -709,54 +764,113 @@ export function PluginsPanel(props: { seam: SessionSeam; onClosed?: () => void }
 			.catch((error) => flash(t("panel.plugins.status.changeFailed", { name: requestId, error: errorMessage(error) }), 8000))
 	}
 
+	function refocusList() {
+		setTimeout(() => {
+			if (listScroll !== undefined && !listScroll.isDestroyed) listScroll.focus()
+		}, 1)
+	}
+
+	// Layout measurements derived from terminal dimensions & xlarge panel chrome.
+	const frameWidth = createMemo(() => resolvePanelWidth("xlarge", undefined, dimensions().width))
+	const bodyWidth = createMemo(() => {
+		const inner = Math.max(1, frameWidth() - 2)
+		const compactMetrics = inner < 64 || dimensions().height - 6 < 20
+		return Math.max(24, inner - (compactMetrics ? 2 : 6))
+	})
+	const splitMode = createMemo(() => bodyWidth() >= 70 && dimensions().height >= 16)
+	const leftPaneWidth = createMemo(() =>
+		splitMode() ? Math.max(30, Math.floor(bodyWidth() * 0.5)) : bodyWidth(),
+	)
+	const rightPaneWidth = createMemo(() =>
+		splitMode() ? Math.max(24, bodyWidth() - leftPaneWidth() - 1) : bodyWidth(),
+	)
+	// Panel outer maxHeight = dimensions().height - 4; Panel chrome (border 2 +
+	// paddingTop/Bottom 2 + layered title/rule/subtitle 3) = 7 -> innerPanelRows = h - 11.
+	const innerPanelRows = createMemo(() => Math.max(8, dimensions().height - 11))
+	const toolbarRows = createMemo(() => 2 + (degraded() ? 1 : 0))
+	const footerRows = createMemo(() => 1 + (installProgress() !== undefined ? 1 : 0) + (status() !== undefined ? 1 : 0))
+	const contentRows = createMemo(() => Math.max(6, innerPanelRows() - toolbarRows() - footerRows()))
+	const listViewportRows = createMemo(() =>
+		splitMode()
+			? Math.max(3, contentRows() - 1)
+			: Math.max(3, Math.min(6, Math.floor((contentRows() - 4) * 0.6))),
+	)
+	const compactInspectorRows = createMemo(() => Math.max(4, contentRows() - listViewportRows() - 2))
+	const detailViewportRows = createMemo(() => {
+		if (splitMode()) {
+			const errorRow = current()?.error ? 1 : 0
+			return Math.max(2, contentRows() - 8 - errorRow)
+		}
+		return Math.max(2, compactInspectorRows() - 2)
+	})
+
+	// Modal navigation & primary actions via panel-kit router
+	const registerKeys = useControlKeys()
+	onMount(() => {
+		const dispose = registerKeys({
+			up: () => {
+				if (!ownsInput() || filterOpen() || installOpen()) return false
+				moveCursor(-1)
+				return true
+			},
+			down: () => {
+				if (!ownsInput() || filterOpen() || installOpen()) return false
+				moveCursor(1)
+				return true
+			},
+			enter: () => {
+				if (!ownsInput()) return false
+				if (installOpen()) {
+					void commitInstall()
+					return true
+				}
+				if (filterOpen()) {
+					setFilterOpen(false)
+					refocusList()
+					return true
+				}
+				void toggle(current())
+				return true
+			},
+			space: () => {
+				if (!ownsInput() || filterOpen() || installOpen()) return false
+				void toggle(current())
+				return true
+			},
+			escape: () => {
+				if (!ownsInput()) return false
+				if (installOpen()) {
+					setInstallOpen(false)
+					setInstallText("")
+					refocusList()
+					return true
+				}
+				if (filterOpen() || filter() !== "") {
+					setFilterOpen(false)
+					setFilter("")
+					setCursor(0)
+					listScroll?.scrollTo(0)
+					refocusList()
+					return true
+				}
+				return false
+			},
+		})
+		if (dispose !== undefined) onCleanup(dispose)
+	})
+
 	Keymap.createLayer(() => ({
 		mode: "global",
-		// ADR-0008: page-ownership gate (subsumes the old dialog-stack check:
-		// a dialog pushes its own frame above the page, as does a kit panel).
-		enabled: open() && pageOwns(),
+		enabled: props.open() && ownsInput(),
 		priority: 2,
 		commands: [
-			{ bind: "escape", title: t("panel.plugins.keymap.close"), group: "Plugins", run: close },
 			{
 				bind: "/",
 				title: t("panel.plugins.keymap.filter"),
 				group: "Plugins",
-				// Letter/arrow binds are gated OFF while an input owns the keys —
-				// the SearchOverlay P0-1 law (a keymap hit preventDefaults the key
-				// before the focused input sees it; ungated j/k swallowed query
-				// text there). A synchronously-false `enabled` REJECTS the binding,
-				// so the key falls through to the filter/install input untouched.
 				enabled: () => !filterOpen() && !installOpen(),
 				run: () => {
 					setFilterOpen(true)
-					return true
-				},
-			},
-			{
-				bind: "return",
-				title: t("panel.plugins.keymap.commit"),
-				group: "Plugins",
-				run: () => {
-					if (installOpen()) {
-						void commitInstall()
-						return true
-					}
-					if (filterOpen()) {
-						setFilterOpen(false)
-						setFilter("")
-						return true
-					}
-					void toggle(current())
-					return true
-				},
-			},
-			{
-				bind: "space",
-				title: t("panel.plugins.keymap.toggle"),
-				group: "Plugins",
-				enabled: () => !filterOpen() && !installOpen(),
-				run: () => {
-					void toggle(current())
 					return true
 				},
 			},
@@ -778,158 +892,470 @@ export function PluginsPanel(props: { seam: SessionSeam; onClosed?: () => void }
 				bind: "x",
 				title: t("panel.plugins.keymap.cancelInstall"),
 				group: "Plugins",
-				// Only armed while an install is in flight (review §4 item 4:
-				// cancelInstall bound to the cancel action).
 				enabled: () => !filterOpen() && !installOpen() && cancelArmed(),
 				run: cancelActiveInstall,
 			},
 			{
-				bind: "up,k",
+				bind: "k",
 				title: t("panel.plugins.keymap.previous"),
 				group: "Plugins",
 				enabled: () => !filterOpen() && !installOpen(),
 				run: () => moveCursor(-1),
 			},
 			{
-				bind: "down,j",
+				bind: "j",
 				title: t("panel.plugins.keymap.next"),
 				group: "Plugins",
 				enabled: () => !filterOpen() && !installOpen(),
 				run: () => moveCursor(1),
 			},
+			{
+				bind: "pageup",
+				title: t("panel.plugins.keymap.pageUp"),
+				group: "Plugins",
+				enabled: () => !filterOpen() && !installOpen(),
+				run: () => moveCursor(-Math.max(1, listViewportRows() - 1)),
+			},
+			{
+				bind: "pagedown",
+				title: t("panel.plugins.keymap.pageDown"),
+				group: "Plugins",
+				enabled: () => !filterOpen() && !installOpen(),
+				run: () => moveCursor(Math.max(1, listViewportRows() - 1)),
+			},
+			{
+				bind: "home,g",
+				title: t("panel.plugins.keymap.first"),
+				group: "Plugins",
+				enabled: () => !filterOpen() && !installOpen(),
+				run: () => jumpCursor(0),
+			},
+			{
+				bind: "end,shift+g",
+				title: t("panel.plugins.keymap.last"),
+				group: "Plugins",
+				enabled: () => !filterOpen() && !installOpen(),
+				run: () => jumpCursor(Math.max(0, visible().length - 1)),
+			},
+			{
+				bind: "[",
+				title: t("panel.plugins.keymap.detailUp"),
+				group: "Plugins",
+				enabled: () => !filterOpen() && !installOpen(),
+				run: () => {
+					detailScroll?.scrollBy(-3)
+					return true
+				},
+			},
+			{
+				bind: "]",
+				title: t("panel.plugins.keymap.detailDown"),
+				group: "Plugins",
+				enabled: () => !filterOpen() && !installOpen(),
+				run: () => {
+					detailScroll?.scrollBy(3)
+					return true
+				},
+			},
 		],
 	}))
 
-	return (
-		<Show when={open()}>
+	const dividerColor = () => kitTheme().border.divider
+	const mutedFg = () => theme?.text.muted ?? kitTheme().text.muted
+	const baseFg = () => theme?.text.base ?? kitTheme().text.base
+	const accentFg = () => kitTheme().text.accent
+
+	const inspectorFlags = createMemo(() => {
+		const row = current()
+		if (row === undefined) return ""
+		const parts: string[] = []
+		if (row.installed) parts.push(t("panel.plugins.inspector.flags.installed"))
+		if (row.optional) parts.push(t("panel.plugins.inspector.flags.optional"))
+		parts.push(row.removable ? t("panel.plugins.inspector.flags.removable") : t("panel.plugins.inspector.flags.builtin"))
+		if (row.readOnlyReason) {
+			parts.push(t("panel.plugins.inspector.flags.readOnly", { reason: row.readOnlyReason }))
+		}
+		return parts.join(" · ")
+	})
+
+	const listSection = () => {
+		const paneW = leftPaneWidth()
+		const stateColW = 14
+		const nameColW = Math.max(10, paneW - stateColW - 8)
+		const posText = () =>
+			visible().length === 0
+				? "0/0"
+				: t("panel.plugins.list.position", {
+						current: String(clampPluginCursor(cursor(), visible().length) + 1),
+						total: String(visible().length),
+					})
+		return (
 			<box
+				width={splitMode() ? paneW : "100%"}
+				height={splitMode() ? contentRows() : listViewportRows() + 2}
 				flexShrink={0}
-				width="100%"
-				height={1 + 1 + (degraded() ? 1 : 0) + Math.min(visible().length || 1, 12) + 2 + (installProgress() !== undefined ? 1 : 0) + (status() !== undefined ? 1 : 0) + 1}
 				flexDirection="column"
-				border={["left"]}
-				borderColor={theme?.border.base ?? "#7aa2f7"}
-				backgroundColor={theme?.background.raised.base ?? "#1a1b26"}
-				paddingLeft={1}
-				paddingRight={1}
+				border={splitMode() ? ["right"] : ["bottom"]}
+				borderStyle="single"
+				borderColor={dividerColor()}
+				paddingRight={splitMode() ? 1 : 0}
 			>
-				<box height={1} flexShrink={0} flexDirection="row">
-					<text fg={theme?.text.base ?? "#e6e6e6"} attributes={TextAttributes.BOLD} wrapMode="none">
-						{t("panel.plugins.header.title")}
+				<box height={1} flexShrink={0} flexDirection="row" justifyContent="space-between" gap={1}>
+					<text fg={mutedFg()} attributes={TextAttributes.BOLD} wrapMode="none">
+						{`${t("panel.plugins.header.bundleColumn").padEnd(nameColW + 2)}${t("panel.plugins.header.stateColumn")}`}
 					</text>
-					<text fg={theme?.text.muted ?? "#565f89"} wrapMode="none">
-						{t("panel.plugins.header.bar", { visible: String(visible().length), total: String(bundles().length) })}
+					<text fg={mutedFg()} wrapMode="none">
+						{posText()}
 					</text>
 				</box>
-				<Show when={degraded()}>
-					<box height={1} flexShrink={0}>
-						<text fg={warningColor(theme ?? undefined)} wrapMode="none">
-							{t("panel.plugins.degrade.unavailable")}
-						</text>
-					</box>
-				</Show>
-				<Show
-					when={!installOpen()}
-					fallback={
-						<box height={1} flexShrink={0} flexDirection="row">
-							<input
-								flexGrow={1}
-								placeholder={t("panel.plugins.placeholder.install")}
-								placeholderColor={theme?.text.muted ?? "#565f89"}
-								value={installText()}
-								onInput={(value: string) => setInstallText(value)}
-								ref={(renderable: InputRenderable) => {
-									setTimeout(() => {
-										if (!renderable.isDestroyed) renderable.focus()
-									}, 1)
-								}}
-							/>
-						</box>
-					}
-				>
-					<Show
-						when={filterOpen()}
-						fallback={
-							<box height={1} flexShrink={0}>
-								<text fg={theme?.text.muted ?? "#565f89"} wrapMode="none">
-									{`${t("panel.plugins.header.bundleColumn").padEnd(36)}${t("panel.plugins.header.stateColumn")}`}
-								</text>
-							</box>
-						}
-					>
-						<box height={1} flexShrink={0} flexDirection="row">
-							<input
-								flexGrow={1}
-								placeholder={t("panel.plugins.placeholder.filter")}
-								placeholderColor={theme?.text.muted ?? "#565f89"}
-								value={filter()}
-								onInput={(value: string) => setFilter(value)}
-								ref={(renderable: InputRenderable) => {
-									setTimeout(() => {
-										if (!renderable.isDestroyed) renderable.focus()
-									}, 1)
-								}}
-							/>
-						</box>
-					</Show>
-				</Show>
 				<Show
 					when={visible().length > 0}
 					fallback={
-						<box height={1} flexShrink={0}>
-							<text fg={theme?.text.muted ?? "#565f89"} wrapMode="none">
+						<box height={listViewportRows()} flexShrink={0} paddingTop={1}>
+							<text fg={mutedFg()} wrapMode="word">
 								{bundles().length === 0 ? t("panel.plugins.empty.noPlugins") : t("panel.plugins.empty.noMatch")}
 							</text>
 						</box>
 					}
 				>
-					<For each={visible().slice(0, 12)}>
-						{(row, index) => (
-							<box height={1} flexShrink={0} flexDirection="row">
-								<text fg={index() === cursorIndex() ? (theme?.text.base ?? "#e6e6e6") : (theme?.text.muted ?? "#565f89")} wrapMode="none">
-									{`${index() === cursorIndex() ? "› " : "  "}${formatPluginLine(row).padEnd(34)}`}
-								</text>
-								<text
-									fg={row.enabled ? successColor(theme ?? undefined) : (theme?.text.muted ?? "#565f89")}
-									wrapMode="none"
-								>
-									{bundleStateText(row)}
+					<scrollbox
+						ref={(el: ScrollBoxRenderable) => {
+							listScroll = el
+							queueMicrotask(() => syncPluginScrollBox(el, cursor(), visible().length))
+						}}
+						scrollX={false}
+						scrollY={true}
+						height={listViewportRows()}
+						width={Math.max(12, paneW - (splitMode() ? 2 : 0))}
+					>
+						<For each={visible()}>
+							{(row, index) => {
+								const selected = () => index() === clampPluginCursor(cursor(), visible().length)
+								const stateFg = () => {
+									if (row.error) return kitTheme().text.danger ?? warningColor(theme ?? undefined)
+									if (row.enabled) return successColor(theme ?? undefined)
+									return mutedFg()
+								}
+								return (
+									<box
+										height={1}
+										flexShrink={0}
+										width="100%"
+										flexDirection="row"
+										backgroundColor={selected() ? kitTheme().background.activeBg : undefined}
+										onMouseUp={() => setCursor(index())}
+									>
+										<text
+											fg={selected() ? kitTheme().background.activeFg : baseFg()}
+											attributes={selected() ? TextAttributes.BOLD : TextAttributes.NONE}
+											wrapMode="none"
+										>
+											{`${selected() ? "› " : "  "}${clipText(formatPluginLine(row), nameColW).padEnd(nameColW + 1)}`}
+										</text>
+										<text fg={stateFg()} wrapMode="none">
+											{`${pluginStateGlyph(row)} ${clipText(bundleStateText(row), stateColW - 2)}`}
+										</text>
+									</box>
+								)
+							}}
+						</For>
+					</scrollbox>
+				</Show>
+			</box>
+		)
+	}
+
+	const inspectorSection = () => {
+		const paneW = rightPaneWidth()
+		const row = current()
+		const toggleLabel = () => {
+			if (row === undefined) return ""
+			if (!row.toggleable) return t("panel.plugins.inspector.actionToggleLocked")
+			return row.enabled
+				? t("panel.plugins.inspector.actionToggleDisable")
+				: t("panel.plugins.inspector.actionToggleEnable")
+		}
+		const removeLabel = () => {
+			if (row === undefined) return ""
+			return row.removable
+				? t("panel.plugins.inspector.actionUninstall")
+				: t("panel.plugins.inspector.actionBuiltin")
+		}
+		const actionsLine = () =>
+			row !== undefined
+				? `${toggleLabel()}  ·  ${removeLabel()}  ·  ${t("panel.plugins.inspector.actionInstall")}${cancelArmed() ? `  ·  ${t("panel.plugins.inspector.actionCancelInstall")}` : ""}`
+				: t("panel.plugins.inspector.actionInstall")
+
+		return (
+			<box
+				flexGrow={1}
+				width={splitMode() ? paneW : "100%"}
+				height={splitMode() ? contentRows() : compactInspectorRows()}
+				paddingLeft={splitMode() ? 1 : 0}
+				flexDirection="column"
+			>
+				<Show
+					when={splitMode()}
+					fallback={
+						<>
+							<box height={1} flexShrink={0}>
+								<text fg={accentFg()} attributes={TextAttributes.BOLD} wrapMode="none">
+									{row !== undefined
+										? clipText(`${row.name} · v${row.version || "—"} · ${bundleStateText(row)}`, paneW)
+										: t("panel.plugins.inspector.empty")}
 								</text>
 							</box>
-						)}
-					</For>
-					</Show>
-				{/* 025-w2-2 — selected bundle detail from the real manager's
-				    readBundleDetail. Two ALWAYS-present fixed-height lines whose
-				    text is reactive (a plain <Show when={fn()}> was NOT tracked
-				    by the compiler — render-gap adjudication, W2-2c). */}
-				<box height={1} flexShrink={0}>
-					<text fg={theme?.text.base ?? "#e6e6e6"} attributes={TextAttributes.BOLD} wrapMode="none">
-						{detail() !== undefined ? t("panel.plugins.detail.title", { name: current()?.name ?? "" }) : ""}
-					</text>
-				</box>
-				<box height={1} flexShrink={0}>
-					<text fg={theme?.text.muted ?? "#565f89"} wrapMode="none">
-						{detail() !== undefined ? pluginDetailPreview(detail(), detailLoading()) : ""}
-					</text>
-				</box>
-					{/* 025-w2-3c — install progress line (fixed height when present;
-				    text reads installProgress() signal directly — W2-2 render-gap law). */}
-					<Show when={installProgress() !== undefined}>
-						<box height={1} flexShrink={0}>
-							<text fg={warningColor(theme ?? undefined)} wrapMode="none">
-								{installProgress() !== undefined ? installProgressLine(installProgress()!) : ""}
+							<scrollbox
+								ref={(el: ScrollBoxRenderable) => { detailScroll = el }}
+								scrollX={false}
+								scrollY={true}
+								height={detailViewportRows()}
+								width={Math.max(16, paneW - 1)}
+							>
+								<text fg={mutedFg()} wrapMode="word">
+									{detail() !== undefined || detailLoading() || row !== undefined
+										? pluginDetailLines(detail(), detailLoading()).join("\n")
+										: ""}
+								</text>
+							</scrollbox>
+							<box height={1} flexShrink={0}>
+								<text fg={baseFg()} wrapMode="none">
+									{clipText(actionsLine(), paneW)}
+								</text>
+							</box>
+						</>
+					}
+				>
+					{/* Region 3a: Header + Metadata */}
+					<box height={1} flexShrink={0}>
+						<text fg={accentFg()} attributes={TextAttributes.BOLD} wrapMode="none">
+							{row !== undefined ? clipText(row.name, paneW) : t("panel.plugins.inspector.empty")}
+						</text>
+					</box>
+					<box
+						flexShrink={0}
+						flexDirection="column"
+						border={["bottom"]}
+						borderStyle="single"
+						borderColor={dividerColor()}
+					>
+						<text fg={mutedFg()} wrapMode="none">
+							{row !== undefined
+								? clipText(`${t("panel.plugins.inspector.version")}: ${row.version || "—"}   ${t("panel.plugins.inspector.status")}: ${bundleStateText(row)}`, paneW)
+								: " "}
+						</text>
+						<text fg={mutedFg()} wrapMode="none">
+							{row !== undefined
+								? clipText(`${t("panel.plugins.inspector.flags")}: ${inspectorFlags()}`, paneW)
+								: " "}
+						</text>
+						<Show when={row?.error !== undefined && row.error !== ""}>
+							<text fg={kitTheme().text.danger ?? warningColor(theme ?? undefined)} wrapMode="none">
+								{clipText(row?.error ?? "", paneW)}
 							</text>
-						</box>
-					</Show>
-					<Show when={status() !== undefined}>
-						<box height={1} flexShrink={0}>
-							<text fg={warningColor(theme ?? undefined)} wrapMode="none">
-								{status()}
-							</text>
-						</box>
-					</Show>
+						</Show>
+					</box>
+
+					{/* Region 3b: Description / README (scrollable) */}
+					<box height={1} flexShrink={0}>
+						<text fg={baseFg()} attributes={TextAttributes.BOLD} wrapMode="none">
+							{row !== undefined
+								? clipText(t("panel.plugins.detail.title", { name: row.name }), paneW)
+								: t("panel.plugins.inspector.descriptionHeading")}
+						</text>
+					</box>
+					<scrollbox
+						ref={(el: ScrollBoxRenderable) => { detailScroll = el }}
+						scrollX={false}
+						scrollY={true}
+						height={detailViewportRows()}
+						width={Math.max(16, paneW - 1)}
+					>
+						<text fg={mutedFg()} wrapMode="word">
+							{detail() !== undefined || detailLoading() || row !== undefined
+								? pluginDetailLines(detail(), detailLoading()).join("\n")
+								: ""}
+						</text>
+					</scrollbox>
+
+					{/* Region 3c: Context Actions */}
+					<box
+						flexShrink={0}
+						flexDirection="column"
+						border={["top"]}
+						borderStyle="single"
+						borderColor={dividerColor()}
+					>
+						<text fg={mutedFg()} attributes={TextAttributes.BOLD} wrapMode="none">
+							{t("panel.plugins.inspector.actionsHeading")}
+						</text>
+						<text fg={baseFg()} wrapMode="none">
+							{clipText(actionsLine(), paneW)}
+						</text>
+					</box>
+				</Show>
 			</box>
-		</Show>
+		)
+	}
+
+	return (
+		<box flexDirection="column" flexGrow={1}>
+			<PanelBody inset={0}>
+				{/* Region 1: Top Toolbar (Filter / Install input + Live stats) */}
+				<box
+					flexShrink={0}
+					flexDirection="column"
+					border={["bottom"]}
+					borderStyle="single"
+					borderColor={dividerColor()}
+					paddingBottom={0}
+				>
+					<Show
+						when={!installOpen()}
+						fallback={
+							<box height={1} flexShrink={0} flexDirection="row" gap={1}>
+								<text fg={accentFg()} attributes={TextAttributes.BOLD} wrapMode="none">
+									+
+								</text>
+								<input
+									flexGrow={1}
+									placeholder={t("panel.plugins.placeholder.install")}
+									placeholderColor={mutedFg()}
+									value={installText()}
+									onInput={(value: string) => setInstallText(value)}
+									ref={(renderable: InputRenderable) => {
+										setTimeout(() => {
+											if (!renderable.isDestroyed) renderable.focus()
+										}, 1)
+									}}
+								/>
+							</box>
+						}
+					>
+						<Show
+							when={filterOpen()}
+							fallback={
+								<box height={1} flexShrink={0} flexDirection="row" justifyContent="space-between">
+									<text fg={filter() !== "" ? accentFg() : mutedFg()} wrapMode="none">
+										{filter() !== ""
+											? t("panel.plugins.toolbar.filterActive", { query: filter() })
+											: t("panel.plugins.toolbar.filterHint")}
+									</text>
+									<text fg={mutedFg()} wrapMode="none">
+										{t("panel.plugins.toolbar.stats", {
+											enabled: String(enabledCount()),
+											total: String(bundles().length),
+											visible: String(visible().length),
+										})}
+									</text>
+								</box>
+							}
+						>
+							<box height={1} flexShrink={0} flexDirection="row" gap={1}>
+								<text fg={accentFg()} attributes={TextAttributes.BOLD} wrapMode="none">
+									/
+								</text>
+								<input
+									flexGrow={1}
+									placeholder={t("panel.plugins.placeholder.filter")}
+									placeholderColor={mutedFg()}
+									value={filter()}
+									onInput={(value: string) => {
+										setFilter(value)
+										setCursor(0)
+										listScroll?.scrollTo(0)
+									}}
+									ref={(renderable: InputRenderable) => {
+										setTimeout(() => {
+											if (!renderable.isDestroyed) renderable.focus()
+										}, 1)
+									}}
+								/>
+							</box>
+						</Show>
+					</Show>
+					<Show when={degraded()}>
+						<box height={1} flexShrink={0}>
+							<text fg={warningColor(theme ?? undefined)} wrapMode="none">
+								{t("panel.plugins.degrade.unavailable")}
+							</text>
+						</box>
+					</Show>
+				</box>
+
+				{/* Region 2 & 3: Split (wide) or Stacked (compact) List + Inspector */}
+				<box flexDirection={splitMode() ? "row" : "column"} flexGrow={1}>
+					{listSection()}
+					{inspectorSection()}
+				</box>
+
+				{/* Region 4: Status & Progress Strip */}
+				<Show when={installProgress() !== undefined}>
+					<box height={1} flexShrink={0}>
+						<text fg={warningColor(theme ?? undefined)} wrapMode="none">
+							{installProgress() !== undefined ? installProgressLine(installProgress()!) : ""}
+						</text>
+					</box>
+				</Show>
+				<Show when={status() !== undefined}>
+					<box height={1} flexShrink={0}>
+						<text fg={warningColor(theme ?? undefined)} wrapMode="none">
+							{status()}
+						</text>
+					</box>
+				</Show>
+			</PanelBody>
+			<PanelActions hint={t("panel.plugins.hint.footer")} />
+		</box>
 	)
+}
+
+export function PluginsPanel(props: { seam: SessionSeam; onClosed?: () => void }): JSX.Element {
+	const panels = usePanels()
+	const [open, setOpen] = usePluginsPanelOpenState()
+	const [refreshTick, setRefreshTick] = createSignal(0)
+	const [layerHandle, setLayerHandle] = createSignal<PanelHandle | undefined>(undefined)
+	let handle: PanelHandle | undefined
+	let sequence = 0
+
+	createEffect(() => {
+		if (!bridgeOpen()) return
+		setBridgeOpen(false)
+		if (handle !== undefined) return
+		setOpen(true)
+		handle = panels.open(
+			() => (
+				<PluginsPanelBody
+					seam={props.seam}
+					open={open}
+					refreshTick={refreshTick}
+					bumpRefresh={() => setRefreshTick((n) => n + 1)}
+					layerHandle={layerHandle()}
+					onRequestClose={() => handle?.close()}
+				/>
+			),
+			{
+				id: `plugins-${++sequence}`,
+				title: t("panel.plugins.header.title"),
+				subtitle: t("panel.plugins.subtitle"),
+				size: "xlarge",
+				layered: true,
+				onClose: () => {
+					handle = undefined
+					setLayerHandle(undefined)
+					setOpen(false)
+					setTimeout(() => props.onClosed?.(), 3)
+				},
+			},
+		)
+		setLayerHandle(handle)
+		const seam = props.seam
+		if (typeof seam.refreshPluginBundles === "function") {
+			void seam.refreshPluginBundles()
+				.then(() => setRefreshTick((n) => n + 1))
+				.catch(() => setRefreshTick((n) => n + 1))
+		}
+	})
+
+	return <box height={0} flexShrink={0} />
 }
