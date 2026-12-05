@@ -13,7 +13,9 @@
  * moved here alongside the frame grammar they describe, unchanged.
  */
 
-/** EventEmitter-style subset of the `ws` socket the pump drives. */
+import { isRecord } from "./record.ts"
+
+/** EventEmitter-style subset of the retired HTTP mux pump. */
 export interface MuxSocket {
 	readonly readyState: number
 	send(data: string): void
@@ -208,10 +210,6 @@ export function parseRemoteErrorFields(value: unknown): RemoteErrorFields {
 		throw new MuxFrameError("remote error details must be JSON data")
 	}
 	return record as unknown as RemoteErrorFields
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-	return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
 /** Gateway parity: event objects must be plain (prototype Object.prototype or null). */

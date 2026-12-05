@@ -43,6 +43,7 @@
  */
 
 import { t } from "../../i18n"
+import { asRecord } from "../../util/record"
 
 /** Structural slice of one journal record (RemoteJournalEntry parity). */
 export interface HistoryJournalEntry {
@@ -116,10 +117,6 @@ interface OpenTurn {
 	 * counts names only; the journal's call/result pairing enriches the row
 	 * with ok/output — the live transcript's own pairing vocabulary). */
 	callIndex: Map<string, number>
-}
-
-function asRecord(value: unknown): Record<string, unknown> {
-	return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {}
 }
 
 /**

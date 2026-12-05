@@ -43,6 +43,7 @@
 
 import type { MuxSocketFactory } from "./mux-frame.ts"
 import { openRemoteStream, type RemoteStreamHandle } from "./remote-stream.ts"
+import { asRecord } from "./record.ts"
 
 /** The session wire header of the opening snapshot (`SessionWireHeader`). */
 export interface RemoteFollowHeader {
@@ -608,10 +609,4 @@ export function turnEndErrorMessage(data: Record<string, unknown>): string | und
 	const error = asRecord(reason.error)
 	const message = error.message ?? reason.error
 	return String(message ?? "turn error").slice(0, 300)
-}
-
-function asRecord(value: unknown): Record<string, unknown> {
-	return typeof value === "object" && value !== null && !Array.isArray(value)
-		? (value as Record<string, unknown>)
-		: {}
 }

@@ -19,16 +19,10 @@ import type {
 	SeamPluginRegistries,
 	SeamVersionExemptions,
 } from "../../../tui-base/src/seams/session"
+import { asRecord } from "./record.ts"
 
 const MAX_TEXT = 4096
 const MAX_SHORT = 240
-
-/** Structural record guard (no prototype tricks, no array). */
-function asRecord(value: unknown): Record<string, unknown> {
-	return value !== null && typeof value === "object" && !Array.isArray(value)
-		? value as Record<string, unknown>
-		: {}
-}
 
 /**
  * The generic wire layer wraps arrays/primitives as `{ value: ... }` and

@@ -15,15 +15,10 @@
  * `.proof/026-web-mirror/00-preregistered-expected.md §1 E5`.
  */
 import type { SeamPermissionSwitchResult } from "../../../tui-base/src/seams/session"
+import { asRecord } from "./record.ts"
 
 const MAX_TEXT = 4096
 const MAX_SHORT = 240
-
-function asRecord(value: unknown): Record<string, unknown> {
-	return value !== null && typeof value === "object" && !Array.isArray(value)
-		? value as Record<string, unknown>
-		: {}
-}
 
 /** The generic wire layer wraps null/primitives as `{ value: ... }`, returns
  *  plain objects directly. Accept BOTH shapes (same helper as directory/goals). */

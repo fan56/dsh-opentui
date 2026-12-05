@@ -40,6 +40,7 @@ import { ASK_TOOL_NAME, parseAskCallArgs, parseAskAnswers, type ParsedAskQuestio
 import type { StoredTranscriptRow } from "./seam-types.ts"
 import type { MuxSocketFactory } from "./mux-frame.ts"
 import { openRemoteStream } from "./remote-stream.ts"
+import { asRecord } from "./record.ts"
 
 /** One durable journal record (`SessionWireEvent` envelope subset). */
 export interface RemoteJournalEntry {
@@ -224,10 +225,6 @@ export function tailRowsFromEntries(entries: readonly RemoteJournalEntry[]): { k
 export function sortJournal(entries: readonly RemoteJournalEntry[]): RemoteJournalEntry[] {
 	return [...entries].sort((a, b) => a.seq - b.seq)
 
-}
-
-function asRecord(value: unknown): Record<string, unknown> {
-	return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {}
 }
 
 /** The `source.kind` of a user/message record (host-side authorship tag). */

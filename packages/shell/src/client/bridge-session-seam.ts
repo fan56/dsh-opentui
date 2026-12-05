@@ -167,6 +167,7 @@ import {
 } from "./seam-projections/prune-purge.ts"
 import type { BridgePrunePlan } from "./seam-projections/prune-purge.ts"
 import { projectBridgeSessionList, projectCurrentCwd } from "./seam-projections/session-list.ts"
+import { asRecord } from "./record.ts"
 
 export { BridgeProtocolError } from "./seam-projections/bridge-protocol-error.ts"
 export {
@@ -497,16 +498,6 @@ function unavailableResponse(request: BridgeAskRequestPayload): Record<string, u
 	return request.kind === "questions"
 		? { eventId: request.eventId, kind: "questions", verdict: "unavailable", answers: answersFor(request, []) }
 		: { eventId: request.eventId, kind: "approval", verdict: "unavailable" }
-}
-
-// ---------------------------------------------------------------------------
-// Pure helpers / projections (unit-tested standalone)
-// ---------------------------------------------------------------------------
-
-function asRecord(value: unknown): Record<string, unknown> {
-	return value !== null && typeof value === "object" && !Array.isArray(value)
-		? (value as Record<string, unknown>)
-		: {}
 }
 
 // 025-w1b E — account domain helpers. The bridge already projects account

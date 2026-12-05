@@ -24,6 +24,8 @@
  * `@deepseek-ai` scope external).
  */
 
+import { isRecord } from "./record"
+
 /** The only directive that upgrades a call to an approval ask. */
 export type GateDirective = 'ask'
 
@@ -39,11 +41,6 @@ export const WRITE_TOOL_POLICY: Readonly<Record<string, GateDirective>> = Object
 
 /** Default audited reason when a profile enables the gate but omits `reason`. */
 export const DEFAULT_GATE_REASON = 'Write operations require human approval'
-
-/** Plain-object guard that does not accept arrays or null. */
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value)
-}
 
 /** Normalized, internally consistent gate policy. */
 export interface ApprovalGateConfig {

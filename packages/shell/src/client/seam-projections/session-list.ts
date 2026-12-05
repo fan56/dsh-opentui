@@ -1,10 +1,5 @@
 import type { SeamSessionSummary } from "../../../../tui-base/src/seams/session"
-
-function asRecord(value: unknown): Record<string, unknown> {
-	return value !== null && typeof value === "object" && !Array.isArray(value)
-		? (value as Record<string, unknown>)
-		: {}
-}
+import { asRecord } from "../record.ts"
 
 /**
  * `session.list` wire rows → `SeamSessionSummary[]`.

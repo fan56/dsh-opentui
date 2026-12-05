@@ -11,6 +11,8 @@
  *   `dsh-orchestrator` internal notices and `user-question-reply` answers.
  */
 
+import { isRecord } from "./record"
+
 export const ORCHESTRATOR_PLUGIN_RECORD_TYPES: ReadonlySet<string> = new Set([
   'plugin:dsh-orchestrator/role',
   'plugin:dsh-orchestrator/phase',
@@ -28,10 +30,6 @@ export const ORCHESTRATOR_TRACKED_EVENT_TYPES: ReadonlySet<string> = new Set([
   'user/message',
   'assistant/message',
 ])
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
 
 export function isOrchestratorActivationRow(type: string, data: unknown): boolean {
   if (ORCHESTRATOR_PLUGIN_RECORD_TYPES.has(type)) return true

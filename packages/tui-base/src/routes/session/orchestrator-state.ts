@@ -11,6 +11,8 @@
  * stay strictly pure and independently testable.
  */
 
+import { isRecord } from '../../util/record'
+
 export const ORCHESTRATOR_ROLE_RECORD = 'plugin:dsh-orchestrator/role'
 export const ORCHESTRATOR_PHASE_RECORD = 'plugin:dsh-orchestrator/phase'
 
@@ -222,10 +224,6 @@ const NON_FAILURE_ERRORS: ReadonlySet<string> = new Set([
 ])
 
 const EXIT_TEXT = /\n\s*Exit\s+(-?\d+)\s*$/gm
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
 
 function emptyActivity(): RoleActivity {
   return { toolCalls: 0, toolFailures: 0, reasoningBlocks: 0, byTool: {} }
