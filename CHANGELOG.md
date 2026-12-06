@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.32.5] - 2026-12-06
+
+### Added
+
+- Host-profile toggle `appendSystem` (`dsh-opentui-bridge` `Config` volatile boolean, default `true`) to enable/disable `$DSH_HOME/APPEND_SYSTEM.md` injection, surfaced at the end of `/settings` → `TUI-specific` (`✎ Append system prompt`) and whitelisted in `bridge-settings-route.ts` and `local-config-faces.ts`.
+- Collapsible `ⓘ <label> · N lines` injected transcript rows for host-injected `user/message` records (`runtime-context`, `skill-catalog`, `skill-invocation`, etc.), painted live during `sessionInfo()` incremental journal drain as well as on resume/re-attach, with mouse click and transcript-focused bare `i` expand/refold in plain text.
+
+### Fixed
+
+- Unwrap `@deepseek-ai/schemastery` `.volatile()` refs (`{ get() }`) in `resolveAppendSystemEnabled()` and evaluate dynamically per `session.open` so `appendSystem: false` reliably suppresses `APPEND_SYSTEM.md` injection without remounting/dropping bridge stdio, while keeping `@deepseek-ai/schemastery` external in `scripts/build-bridge.mjs`.
+- Exclude bare `i` from transcript typing-intent auto-focus (`NON_TYPING_KEY_NAMES` in `pane-focus.tsx`) so the `i` fold shortcut is reachable when transcript is focused while composer typing stays intact.
+
 ## [0.32.4] - 2026-12-06
 
 ### Added
