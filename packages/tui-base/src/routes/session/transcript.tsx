@@ -525,8 +525,18 @@ export function Transcript(props: TranscriptProps) {
 	// append-toggle-system-rows: keyboard path for the fold. `i` toggles the
 	// NEWEST injected row (mouse click toggles any specific row). Deliberately
 	// a literal bind instead of a new TuiKeybind definition — adding a config
-	// key would expand the schema out of scope; the composer guard matches the
-	// other layers so typing `i` never fires this. FLAGGED for oldfox review.
+	// key would expand the schema out of scope.
+	//
+	// Why `i` is safe here (this replaces the old FLAGGED note): the layer is
+	// gated on `currentFocusedEditor === null`, i.e. it can only fire while the
+	// transcript — not the composer — owns the keyboard. That gate used to make
+	// the shortcut dead code, because `pane-focus.tsx`'s typing-intent intercept
+	// retargeted ANY printable key back to the composer first, so the transcript
+	// could never be focused when `i` arrived. `i` is now listed in that file's
+	// `NON_TYPING_KEY_NAMES`, which is what lets the bare key reach this layer.
+	// No collision: `i` is not bound by any other transcript-scope command, and
+	// the composer still receives ordinary typing — including `i` typed while
+	// the composer is focused — because this layer is disabled in that state.
 	// `createLayer` calls useValue() and THROWS without a Provider — bare FT
 	// harnesses mount Transcript without one. Provider presence is fixed for
 	// the component's lifetime (useOptional's contract), so gating is safe.

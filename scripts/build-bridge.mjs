@@ -70,11 +70,18 @@ const sharedBuild = {
   // Known host-closure specifiers, spelled out for the record (the bridge may
   // stop importing a given one, but the rule stays); the plugin is the
   // prefix-based guard for any future @deepseek-ai/* import.
+  //
+  // schemastery MUST be listed here, not only covered by the plugin: the
+  // onResolve plugin never fires for a specifier Bun can resolve LOCALLY
+  // (packages/bridge declares it for type-checking), so relying on the prefix
+  // rule alone inlines the host's schema implementation into the bundle — the
+  // exact `node_modules/.pnpm/@deepseek-ai` shape the CI inline guard rejects.
   external: [
     "@deepseek-ai/dsh-base",
     "@deepseek-ai/cordis",
     "@deepseek-ai/dsh-llm",
     "@deepseek-ai/dsh-llm/message",
+    "@deepseek-ai/schemastery",
   ],
   plugins: [keepHostPackagesExternal],
 }

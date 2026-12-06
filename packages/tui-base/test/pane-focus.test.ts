@@ -274,4 +274,21 @@ describe("transcript typing auto-focus (isTranscriptAutoFocusKey + real renderer
 		expect(isTranscriptAutoFocusKey(keyEvent({ name: "space", sequence: " " }))).toBe(false)
 		expect(isTranscriptAutoFocusKey(keyEvent({ name: "a", sequence: "a", eventType: "release" }))).toBe(false)
 	})
+
+	test("`i` is NOT typing intent — it is the transcript's injected-row fold shortcut", () => {
+		// Regression guard for append-toggle-system-rows: the fold command is
+		// gated on `currentFocusedEditor === null` while this intercept used to
+		// retarget every printable key to the composer, so the shortcut could
+		// never fire on the real client. `i` must therefore stay OUT of typing
+		// intent; every other ordinary letter keeps the old behaviour.
+		expect(isTranscriptAutoFocusKey(keyEvent({ name: "i", sequence: "i" }))).toBe(false)
+		expect(isTranscriptAutoFocusKey(keyEvent({ name: "I", sequence: "I", shift: true }))).toBe(false)
+
+		// neighbours are untouched: typing still retargets the composer
+		expect(isTranscriptAutoFocusKey(keyEvent({ name: "x", sequence: "x" }))).toBe(true)
+		expect(isTranscriptAutoFocusKey(keyEvent({ name: "/", sequence: "/" }))).toBe(true)
+		expect(isTranscriptAutoFocusKey(keyEvent({ name: "h", sequence: "h" }))).toBe(true)
+		expect(isTranscriptAutoFocusKey(keyEvent({ name: "j", sequence: "j" }))).toBe(true)
+		expect(isTranscriptAutoFocusKey(keyEvent({ name: "k", sequence: "k" }))).toBe(true)
+	})
 })

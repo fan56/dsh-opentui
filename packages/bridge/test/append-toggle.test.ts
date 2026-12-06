@@ -8,7 +8,7 @@
  * only (no @deepseek-ai import) — same discipline as append-setup.test.ts.
  */
 import { afterEach, describe, expect, test } from 'bun:test'
-import { apply, resolveAppendSystemEnabled } from '../src/index'
+import { Config, apply, resolveAppendSystemEnabled } from '../src/index'
 import type { SystemPromptSectionLike } from '../src/index'
 
 const STDIO_SWITCH = 'DSH_OPENTUI_BRIDGE_STDIO'
@@ -29,6 +29,45 @@ describe('resolveAppendSystemEnabled', () => {
     expect(resolveAppendSystemEnabled({ appendSystem: true })).toBe(true)
     expect(resolveAppendSystemEnabled({ appendSystem: false })).toBe(false)
     expect(resolveAppendSystemEnabled({ appendSystem: 'false' })).toBe(true)
+  })
+  test('unwraps schemastery Volatile refs from Config(...) and preserves strict !== false', () => {
+    expect(resolveAppendSystemEnabled(Config({ appendSystem: false }))).toBe(false)
+    expect(resolveAppendSystemEnabled(Config({ appendSystem: true }))).toBe(true)
+    expect(resolveAppendSystemEnabled(Config({}))).toBe(true)
+    expect(resolveAppendSystemEnabled({ appendSystem: { get: () => 'false' } })).toBe(true)
+  })
+})
+
+describe('Config (the host-facing config schema)', () => {
+  // dsh-settings only lets the /settings surface write to a plugin whose
+  // entry exposes `runtime.Config`, and only to a `.volatile()` path. Without
+  // this export the real client answered every toggle with
+  // `✘ No configurable plugin entry "dsh-opentui-bridge"`.
+  //
+  // NOTE on shape: `Config.toJSON()` is NOT the object tree — it is a
+  // `{uid, refs}` table where `refs[uuid].dict.appendSystem` is an INDEX into
+  // `refs`, not the field object. So the assertions read `Config.dict`
+  // directly, which is what dsh-settings' own `schema.ts` does
+  // (`schema.dict[key]` in `volatileForm` / `isVolatilePath`).
+  test('declares exactly one field, appendSystem, as a volatile boolean', () => {
+    expect(Config).toBeDefined()
+    // dsh-settings' private `schema()` gate: `'toJSON' in schema`
+    expect(typeof (Config as unknown as { toJSON: unknown }).toJSON).toBe('function')
+
+    const node = Config as unknown as {
+      type: string
+      dict: Record<string, { type: string; meta?: { volatile?: boolean; default?: unknown } }>
+    }
+    expect(node.type).toBe('object')
+    expect(Object.keys(node.dict).sort()).toEqual(['appendSystem'])
+    expect(node.dict.appendSystem?.type).toBe('boolean')
+    // `.volatile()` is what makes the path writable live; without it
+    // dsh-settings throws `Plugin entry "…" has no volatile fields`.
+    expect(node.dict.appendSystem?.meta?.volatile).toBe(true)
+  })
+  test('appendSystem defaults to true (same as the resolver reading an absent value)', () => {
+    const node = Config as unknown as { dict: Record<string, { meta?: { default?: unknown } }> }
+    expect(node.dict.appendSystem?.meta?.default).toBe(true)
   })
 })
 
@@ -141,5 +180,28 @@ describe('appendSystem wire-level toggle', () => {
     h.send({ id: 3, method: 'session.open', params: { mode: 'resume', id: 'existing-session' } })
     expect((await h.waitFor(3)).ok).toBe(true)
     expect(h.sections).toHaveLength(0)
+  })
+  test('Config({ appendSystem: false }) volatile wrapper suppresses registration on session.open', async () => {
+    const h = makeHarness(Config({ appendSystem: false }))
+    h.send({ id: 4, method: 'session.open', params: { mode: 'new' } })
+    expect((await h.waitFor(4)).ok).toBe(true)
+    expect(h.sections).toHaveLength(0)
+    expect(h.infos.some((a) => a.join(' ').includes('appendSystem disabled'))).toBe(true)
+  })
+  test('volatile ref flips dynamically across session.open calls without remounting', async () => {
+    let enabled = true
+    const h = makeHarness({ appendSystem: { get: () => enabled } })
+    h.send({ id: 5, method: 'session.open', params: { mode: 'new' } })
+    expect((await h.waitFor(5)).ok).toBe(true)
+    expect(h.sections).toHaveLength(1)
+
+    h.send({ id: 6, method: 'session.close', params: {} })
+    expect((await h.waitFor(6)).ok).toBe(true)
+
+    enabled = false
+    h.send({ id: 7, method: 'session.open', params: { mode: 'new' } })
+    expect((await h.waitFor(7)).ok).toBe(true)
+    expect(h.sections).toHaveLength(1)
+    expect(h.infos.some((a) => a.join(' ').includes('appendSystem disabled'))).toBe(true)
   })
 })

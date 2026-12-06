@@ -47,6 +47,7 @@ export const SETTINGS_NS_VALUE_FIELDS: Readonly<Record<string, readonly string[]
 		"agyThinking",
 		"agyBackground",
 	],
+	"dsh-opentui-bridge": ["appendSystem"],
 }
 
 /** A short single-line reason (no stack / no newline / bounded length). */

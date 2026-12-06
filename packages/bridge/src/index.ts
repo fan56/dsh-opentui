@@ -39,6 +39,15 @@ import { appendFile, lstat, mkdir, open, readFile, readdir, realpath, rename, rm
 import { createRequire } from 'node:module'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
+// Host-closure package: the `@deepseek-ai/schemastery` devDependency is
+// TYPE-TIME ONLY (it satisfies `tsc --noEmit`); at runtime the module resolves
+// from the host closure, because build-bridge.mjs lists it in `sharedBuild.
+// external`. Declaring `Config` is what makes this plugin a CONFIGURABLE entry:
+// dsh-settings derives the editable form from `entry.fiber.runtime.Config`, so
+// without it every write to the `dsh-opentui-bridge` namespace is rejected
+// ("No configurable plugin entry"). `.volatile()` marks the field live-editable
+// without a remount — dsh-settings requires both a schema AND a volatile path.
+import z from '@deepseek-ai/schemastery'
 // ADR-0011 T3 — ask channel wiring. The registry shape/validators are T1/T2;
 // this module only connects them to dispatch + turn/session lifecycle.
 import { ASK_FRAME_TYPES, validateAskResponse } from './ask-frames'
@@ -688,6 +697,20 @@ function resolveAppExit(ctx: BridgeContext): ResolvedExit | undefined {
 }
 
 export const name = 'dsh-opentui-bridge'
+
+/** The plugin's config surface, as the host's config editor sees it.
+ *  dsh-settings resolves `entry.fiber.runtime.Config` and refuses to write to a
+ *  namespace that has none, so this export is what makes the `/settings`
+ *  `✎ Append system prompt` row actually writable. Only `appendSystem` is
+ *  declared: it is the one field the TUI exposes, and an undeclared field would
+ *  be rejected by the volatile-path check anyway. `.volatile()` = live-editable
+ *  without a remount (the row still says a host restart is needed for the
+ *  injection change to take effect, which is a separate, correct statement).
+ *  The default is `true`, matching `resolveAppendSystemEnabled`'s
+ *  backward-compatible reading of an absent value. */
+export const Config = z.object({
+  appendSystem: z.boolean().default(true).volatile(),
+})
 
 /** `agents` is required for the session seam; `typert` is the declarative
  *  inject of the generated capcontract bundle (v2.1 clause C) used by the
@@ -1657,16 +1680,27 @@ function makeAppendSectionSetup(
 }
 
 /**
- * Host-profile toggle for APPEND_SYSTEM.md injection. Config is an untyped
- * profile object (`apply(ctx, config: unknown)`); a missing/invalid value
- * defaults to `true` (backward-compatible: today's unconditional injection).
- * Explicit `false` is the ONLY off value: a string "false" is NOT honored
- * (deliberate fail-safe — this repo declares no config schema for the plugin,
- * so a quoted value would otherwise silently mean ON).
+ * Host-profile toggle for APPEND_SYSTEM.md injection. A missing/invalid value
+ * defaults to `true` (backward-compatible: the original unconditional
+ * injection). Explicit `false` is the ONLY off value: a string "false" is NOT
+ * honored — a deliberate fail-safe, because a quoted value in a hand-edited
+ * profile should never silently turn the injection off.
+ *
+ * The plugin DOES declare a config schema (`Config` above): that is what lets
+ * dsh-settings write the field from the `/settings` row at all — the host's
+ * write path rejects a namespace without `entry.fiber.runtime.Config`. Because
+ * the field is marked `.volatile()`, schemastery wraps `config.appendSystem`
+ * at runtime as a `{ get(): boolean }` Volatile ref rather than a raw boolean;
+ * this resolver unwraps `.get()` when present while keeping the strict
+ * `!== false` fail-safe for plain objects and hand-edited configs.
  */
 export function resolveAppendSystemEnabled(config: unknown): boolean {
   if (config === null || typeof config !== 'object') return true
-  const value = (config as { appendSystem?: unknown }).appendSystem
+  const raw = (config as { appendSystem?: unknown }).appendSystem
+  const value =
+    raw !== null && typeof raw === 'object' && typeof (raw as { get?: unknown }).get === 'function'
+      ? (raw as { get: () => unknown }).get()
+      : raw
   return value !== false
 }
 
@@ -2390,7 +2424,6 @@ export function probeAgentTranscriptResidue(ctx: BridgeContext): AgentTranscript
 
 export function apply(ctx: BridgeContext, config: unknown): unknown {
   const logger = ctx.logger
-  const appendSystemEnabled = resolveAppendSystemEnabled(config)
 
   // Switch off: byte-for-byte the T2a skeleton (no stdin/stdout takeover).
   if (process.env[STDIO_SWITCH] !== '1') {
@@ -4714,7 +4747,7 @@ export function apply(ctx: BridgeContext, config: unknown): unknown {
           sessionId,
           meta: { cwd: process.cwd() },
           agentOptions: buildAgentOptions(ctx),
-          setup: makeAppendSectionSetup(logger, sessionId, appendSystemEnabled),
+          setup: makeAppendSectionSetup(logger, sessionId, resolveAppendSystemEnabled(config)),
         })
       } else if (mode === 'resume') {
         const id = req.params.id
@@ -4745,7 +4778,7 @@ export function apply(ctx: BridgeContext, config: unknown): unknown {
           handle = await agents.resume({
             resumeSessionId: id,
             agentOptions: buildAgentOptions(ctx),
-            setup: makeAppendSectionSetup(logger, id, appendSystemEnabled),
+            setup: makeAppendSectionSetup(logger, id, resolveAppendSystemEnabled(config)),
           })
         }
         sessionId = id
