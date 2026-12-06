@@ -1641,14 +1641,33 @@ export function armAppendSection(
 function makeAppendSectionSetup(
   logger: Logger,
   sessionId: string,
+  appendSystem = true,
 ): (agentCtx: BridgeContext) => void {
   return (agentCtx: BridgeContext) => {
+    if (!appendSystem) {
+      logger.info('[dsh-opentui-bridge] appendSystem disabled — APPEND_SYSTEM.md not injected for %s', sessionId)
+      return
+    }
     try {
       armAppendSection(agentCtx)
     } catch (err) {
       logger.warn('[dsh-opentui-bridge] append section setup failed for %s (plugin stays live): %s', sessionId, err)
     }
   }
+}
+
+/**
+ * Host-profile toggle for APPEND_SYSTEM.md injection. Config is an untyped
+ * profile object (`apply(ctx, config: unknown)`); a missing/invalid value
+ * defaults to `true` (backward-compatible: today's unconditional injection).
+ * Explicit `false` is the ONLY off value: a string "false" is NOT honored
+ * (deliberate fail-safe — this repo declares no config schema for the plugin,
+ * so a quoted value would otherwise silently mean ON).
+ */
+export function resolveAppendSystemEnabled(config: unknown): boolean {
+  if (config === null || typeof config !== 'object') return true
+  const value = (config as { appendSystem?: unknown }).appendSystem
+  return value !== false
 }
 
 /** ADR-0011 T3: one AskRegistry per stdio connection (= one `apply()` call).
@@ -2371,6 +2390,7 @@ export function probeAgentTranscriptResidue(ctx: BridgeContext): AgentTranscript
 
 export function apply(ctx: BridgeContext, config: unknown): unknown {
   const logger = ctx.logger
+  const appendSystemEnabled = resolveAppendSystemEnabled(config)
 
   // Switch off: byte-for-byte the T2a skeleton (no stdin/stdout takeover).
   if (process.env[STDIO_SWITCH] !== '1') {
@@ -4694,7 +4714,7 @@ export function apply(ctx: BridgeContext, config: unknown): unknown {
           sessionId,
           meta: { cwd: process.cwd() },
           agentOptions: buildAgentOptions(ctx),
-          setup: makeAppendSectionSetup(logger, sessionId),
+          setup: makeAppendSectionSetup(logger, sessionId, appendSystemEnabled),
         })
       } else if (mode === 'resume') {
         const id = req.params.id
@@ -4725,7 +4745,7 @@ export function apply(ctx: BridgeContext, config: unknown): unknown {
           handle = await agents.resume({
             resumeSessionId: id,
             agentOptions: buildAgentOptions(ctx),
-            setup: makeAppendSectionSetup(logger, id),
+            setup: makeAppendSectionSetup(logger, id, appendSystemEnabled),
           })
         }
         sessionId = id
