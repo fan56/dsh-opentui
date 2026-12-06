@@ -10,6 +10,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync, statSync }
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { LocalAgentsFace, LocalConfigStore, LocalLoginFace, LocalPresetFace, LocalSettingsStore } from "../src/client/local-config-faces.ts"
+import { projectHostSettingsDocument } from "../src/client/bridge-settings-route.ts"
 import { buildCustomEntry, providerProfileFor } from "../../tui-base/src/routes/session/login.ts"
 
 function scratch() {
@@ -395,5 +396,44 @@ describe("025-w1b C1/C2/C3 — registerRoute persists the full custom route, val
 		const storePath = join(s.home, "profiles", s.profile, "provider-keys.json")
 		if (process.platform !== "win32") expect(statSync(storePath).mode & 0o777).toBe(0o600)
 		rmSync(s.home, { recursive: true, force: true })
+	})
+})
+
+describe("dsh-subagent-registry whitelist — field-level projection", () => {
+	test("projectHostSettingsDocument projects only the 5 whitelisted fields and strips secrets", () => {
+		const doc = projectHostSettingsDocument({
+			writable: true,
+			hasDocument: true,
+			namespaces: [
+				{
+					ns: "dsh-subagent-registry",
+					revision: 9,
+					value: {
+						disabledAgents: ["oldfox"],
+						agyEnabled: true,
+						agyModel: "gemini-4-neon",
+						agyThinking: "high",
+						agyBackground: false,
+						jevSecretFile: "/etc/secret/SENTINEL_SECRET",
+						storageDir: "/tmp/SENTINEL_DIR",
+						apiKey: "SENTINEL_KEY",
+					},
+				},
+			],
+		})
+		const serialized = JSON.stringify(doc)
+		for (const forbidden of ["jevSecretFile", "storageDir", "apiKey", "SENTINEL"]) {
+			expect(serialized).not.toContain(forbidden)
+		}
+		const row = doc.namespaces.find((n) => n.ns === "dsh-subagent-registry")
+		expect(row).toBeDefined()
+		expect(row!.revision).toBe(9)
+		expect(row!.value).toEqual({
+			disabledAgents: ["oldfox"],
+			agyEnabled: true,
+			agyModel: "gemini-4-neon",
+			agyThinking: "high",
+			agyBackground: false,
+		})
 	})
 })

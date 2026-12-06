@@ -52,7 +52,14 @@ import {
 import { Keymap } from "../../context/keymap"
 import { t } from "../../i18n"
 import { stringWidth } from "../../util/string-width"
-import type { SeamAgentOfficialCaps, SeamAgentRow, SeamEffortOption, SessionSeam } from "../../seams/session"
+import type {
+	SeamAgentOfficialCaps,
+	SeamAgentRow,
+	SeamEffortOption,
+	SeamSettingsDocument,
+	SeamSettingsOp,
+	SessionSeam,
+} from "../../seams/session"
 import { openSettingsPanel } from "./settings-panel"
 
 // Translated value placeholders (read-time `t()`, never module-top-baked —
@@ -63,6 +70,192 @@ const inheritDefaultValue = () => t("panel.agents.value.inheritDefault")
 const PAGE_SIZE = 12
 /** Frame preset: xlarge = 116 cells, clamped to terminalWidth - 2 by the kit. */
 const PANEL_SIZE = "xlarge" as const
+/** Host settings namespace owning agent enablement and built-in external `agy`. */
+export const SUBAGENT_REGISTRY_NS = "dsh-subagent-registry"
+export const BUILTIN_AGY_ID = "agy"
+
+/** Advisory ACP model families for built-in `agy` (mirrors dsh-subagent-registry). */
+export const AGY_MODEL_FAMILIES: readonly string[] = [
+	"gemini-4-neon",
+	"gemini-4-carbon",
+	"gemini-4-argon",
+	"gemini-4-hydrogen",
+	"gemini-pro-orchestrator-neon",
+	"gemini-pro-orchestrator",
+	"gemini-pro-orchestrator-argon",
+	"gemini-3.8-flash",
+	"claude-opus-5-5",
+	"claude-sonnet-5-5",
+	"gpt-oss-120b-medium",
+]
+
+/** Thinking tiers supported by built-in `agy`. */
+export const AGY_THINKING_TIERS: readonly SeamEffortOption[] = [
+	{ id: "low", name: "low" },
+	{ id: "medium", name: "medium" },
+	{ id: "high", name: "high" },
+	{ id: "xhigh", name: "xhigh" },
+]
+
+export interface RegistryAgentsState {
+	available: boolean
+	writable: boolean
+	revision?: number
+	disabledAgents: string[]
+	agyEnabled: boolean
+	agyModel: string
+	agyThinking: string
+	agyBackground: boolean
+}
+
+function unavailableRegistryState(): RegistryAgentsState {
+	return {
+		available: false,
+		writable: false,
+		disabledAgents: [],
+		agyEnabled: false,
+		agyModel: "",
+		agyThinking: "",
+		agyBackground: true,
+	}
+}
+
+/** Extract volatile `dsh-subagent-registry` state from a host settings document.
+ * Local-file fallback or missing namespace yields `available: false` (honest degrade). */
+export function extractRegistryAgentsState(doc: SeamSettingsDocument | undefined): RegistryAgentsState {
+	if (doc === undefined || doc.source === "local-file") return unavailableRegistryState()
+	const row = doc.namespaces.find((ns) => ns.ns === SUBAGENT_REGISTRY_NS)
+	if (row === undefined) return unavailableRegistryState()
+	const raw = row.value !== null && typeof row.value === "object" && !Array.isArray(row.value)
+		? (row.value as Record<string, unknown>)
+		: {}
+	const disabledAgents = Array.isArray(raw.disabledAgents)
+		? raw.disabledAgents.filter((name): name is string => typeof name === "string" && name !== "")
+		: []
+	return {
+		available: true,
+		writable: doc.writable !== false,
+		...(typeof row.revision === "number" ? { revision: row.revision } : {}),
+		disabledAgents,
+		agyEnabled: raw.agyEnabled === true,
+		agyModel: typeof raw.agyModel === "string" ? raw.agyModel.trim() : "",
+		agyThinking: typeof raw.agyThinking === "string" ? raw.agyThinking.trim() : "",
+		agyBackground: raw.agyBackground !== false,
+	}
+}
+
+/** Merge file-based rows with live host registry enablement and built-in `agy`.
+ * A user-owned `agy.md` (valid OR broken) shadows the built-in external row. */
+export function mergeRegistryAgents(
+	fileRows: readonly SeamAgentRow[],
+	brokenNames: ReadonlySet<string>,
+	registry: RegistryAgentsState | undefined,
+): SeamAgentRow[] {
+	if (!registry?.available) return [...fileRows]
+	const disabledSet = new Set(registry.disabledAgents)
+	const merged = fileRows.map((row) => ({
+		...row,
+		enabled: !disabledSet.has(row.name),
+	}))
+	const shadowedByFile =
+		fileRows.some((row) => row.name === BUILTIN_AGY_ID) || brokenNames.has(BUILTIN_AGY_ID)
+	if (!shadowedByFile) {
+		merged.push({
+			name: BUILTIN_AGY_ID,
+			displayName: t("panel.agents.external.agyDisplayName"),
+			description: t("panel.agents.external.agyDescription"),
+			external: true,
+			enabled: registry.agyEnabled && !disabledSet.has(BUILTIN_AGY_ID),
+			...(registry.agyModel !== "" ? { model: registry.agyModel } : {}),
+			...(registry.agyThinking !== "" ? { thinking: registry.agyThinking } : {}),
+			deep: 0,
+			background: registry.agyBackground,
+			file: "",
+		})
+	}
+	return merged
+}
+
+/** Plan `settings.mutate` ops to enable/disable a file agent or built-in `agy`. */
+export function planAgentEnableOps(
+	row: Pick<SeamAgentRow, "name" | "external">,
+	enable: boolean,
+	current: RegistryAgentsState,
+): SeamSettingsOp[] {
+	const disabled = current.disabledAgents
+	const has = disabled.includes(row.name)
+	const nextDisabled = enable
+		? has
+			? disabled.filter((name) => name !== row.name)
+			: undefined
+		: has
+			? undefined
+			: [...disabled, row.name]
+	if (row.external === true) {
+		const ops: SeamSettingsOp[] = [{ op: "set", path: ["agyEnabled"], value: enable }]
+		if (nextDisabled !== undefined) {
+			ops.push({ op: "set", path: ["disabledAgents"], value: nextDisabled })
+		}
+		return ops
+	}
+	return [{ op: "set", path: ["disabledAgents"], value: nextDisabled ?? [...disabled] }]
+}
+
+/** Plan `settings.mutate` ops for built-in external `agy` fields. */
+export function planExternalFieldOps(
+	field: "model" | "thinking" | "background",
+	value: string | boolean | null,
+): SeamSettingsOp[] {
+	if (field === "model") {
+		return [{ op: "set", path: ["agyModel"], value: typeof value === "string" ? value : "" }]
+	}
+	if (field === "thinking") {
+		return [{ op: "set", path: ["agyThinking"], value: typeof value === "string" ? value : "" }]
+	}
+	return [{ op: "set", path: ["agyBackground"], value: value === true }]
+}
+
+export interface RegistryMutateOutcome {
+	ok: boolean
+	state: RegistryAgentsState
+	error?: string
+}
+
+/** Execute a `dsh-subagent-registry` settings mutation with one conflict retry
+ * that re-describes the fresh snapshot and rebuilds ops against it. */
+export async function mutateRegistryWithRetry(
+	settingsFace: NonNullable<SessionSeam["settings"]>,
+	initialState: RegistryAgentsState,
+	buildOps: (state: RegistryAgentsState) => SeamSettingsOp[],
+): Promise<RegistryMutateOutcome> {
+	let state = initialState
+	let res = await settingsFace.mutate(SUBAGENT_REGISTRY_NS, buildOps(state), state.revision)
+	if (!res.ok && res.conflict) {
+		try {
+			const freshState = extractRegistryAgentsState(await settingsFace.describe())
+			if (!freshState.available) {
+				return { ok: false, state: freshState, error: t("panel.agents.status.registryUnavailable") }
+			}
+			if (!freshState.writable) {
+				return { ok: false, state: freshState, error: res.error }
+			}
+			state = freshState
+			res = await settingsFace.mutate(SUBAGENT_REGISTRY_NS, buildOps(state), state.revision)
+		} catch (error) {
+			return { ok: false, state, error: error instanceof Error ? error.message : String(error) }
+		}
+	}
+	if (!res.ok) {
+		return { ok: false, state, error: res.error ?? "mutation failed" }
+	}
+	try {
+		const refreshed = extractRegistryAgentsState(await settingsFace.describe())
+		if (refreshed.available) state = refreshed
+	} catch {
+		/* keep last committed state if refresh describe fails */
+	}
+	return { ok: true, state }
+}
 
 /** Column-exact clip (keeps leading spaces and runs - layout, not prose). */
 function clipText(text: string, limit: number): string {
@@ -147,16 +340,28 @@ export function brokenLine(count: number): string {
 export function agentTableColumns(): ListColumn[] {
 	return [
 		{ id: "name", title: t("panel.agents.column.name"), width: 18 },
-		{ id: "model", title: t("panel.agents.column.model"), width: 30 },
+		{ id: "state", title: t("panel.agents.column.state"), width: 6 },
+		{ id: "model", title: t("panel.agents.column.model"), width: 28 },
 		{ id: "thinking", title: t("panel.agents.column.think"), width: 10 },
 		{ id: "deep", title: t("panel.agents.column.deep"), width: 6, align: "left" },
-		{ id: "limits", title: t("panel.agents.column.limits"), width: 24 },
+		{ id: "limits", title: t("panel.agents.column.limits"), width: 22 },
 	]
 }
 
-/** The LIMITS cell summary: per-agent frontmatter caps only. */
+export function agentStateCell(row: SeamAgentRow): string {
+	if (row.enabled === true) return t("panel.agents.state.on")
+	if (row.enabled === false) return t("panel.agents.state.off")
+	return "—"
+}
+
+/** The LIMITS cell summary: per-agent frontmatter caps or external badge. */
 export function agentLimitsCell(row: SeamAgentRow): string {
 	const parts: string[] = []
+	if (row.external === true) {
+		parts.push(t("panel.agents.cell.external"))
+		if (row.background !== false) parts.push(t("panel.agents.cell.background"))
+		return parts.join(" · ")
+	}
 	if (row.maxRounds !== undefined) parts.push(t("panel.agents.cell.rounds", { count: String(row.maxRounds) }))
 	if (row.background === true) parts.push(t("panel.agents.cell.background"))
 	return parts.join(" · ")
@@ -165,19 +370,20 @@ export function agentLimitsCell(row: SeamAgentRow): string {
 /**
  * One agent-table row. `cells` deliberately omits `name`: panel-kit's List
  * falls back to `label` in the first column, so the display name rides the
- * label (and the composed model/thinking/deep/limits ride `cells`).
+ * label (and the state/model/thinking/deep/limits ride `cells`).
  */
 export function agentTableItem(row: SeamAgentRow): ListItem<SeamAgentRow> {
 	return {
 		id: row.name,
 		label: agentName(row),
 		value: row,
-			cells: {
-				model: row.model ?? inheritValue(),
-				thinking: row.thinking ?? "—",
-				deep: String(row.deep),
-				limits: agentLimitsCell(row) || "—",
-			},
+		cells: {
+			state: agentStateCell(row),
+			model: row.model ?? (row.external === true ? t("panel.agents.value.default") : inheritValue()),
+			thinking: row.thinking ?? "—",
+			deep: row.external === true ? "—" : String(row.deep),
+			limits: agentLimitsCell(row) || "—",
+		},
 	}
 }
 
@@ -188,6 +394,10 @@ export function agentTableItems(rows: readonly SeamAgentRow[]): ListItem<SeamAge
 /** The field-layer content rows (description + scope hint). */
 export function agentFieldContent(agent: SeamAgentRow): string[] {
 	const lines = (agent.description ?? t("panel.agents.field.noDescription")).split("\n")
+	if (agent.external === true) {
+		lines.push(t("panel.agents.field.externalScope"))
+		return lines
+	}
 	lines.push(
 		agent.pin !== undefined
 			? t("panel.agents.field.pinProfile", { name: agent.pin })
@@ -203,9 +413,56 @@ export function agentFieldColumns(): ListColumn[] {
 	]
 }
 
-/** The three editable field rows (model → thinking → deep order). */
-export function agentFieldItems(agent: SeamAgentRow): ListItem<"model" | "thinking" | "deep">[] {
-	return [
+export type AgentFieldKey = "enabled" | "model" | "thinking" | "deep" | "background"
+
+/** Editable field rows. `enabled` appears whenever live registry state is known;
+ * external `agy` exposes `enabled | model | thinking | background` (no local `deep`). */
+export function agentFieldItems(agent: SeamAgentRow): ListItem<AgentFieldKey>[] {
+	if (agent.external === true) {
+		return [
+			{
+				id: "enabled",
+				label: "enabled",
+				value: "enabled",
+				badge: "✎",
+				cells: { value: agentStateCell(agent) },
+			},
+			{
+				id: "model",
+				label: "model",
+				value: "model",
+				badge: "✎",
+				cells: { value: agent.model ?? t("panel.agents.picker.agyDefault") },
+			},
+			{
+				id: "thinking",
+				label: "thinking",
+				value: "thinking",
+				badge: "✎",
+				cells: { value: agent.thinking ?? t("panel.agents.value.default") },
+			},
+			{
+				id: "background",
+				label: "background",
+				value: "background",
+				badge: "✎",
+				cells: {
+					value: agent.background !== false ? t("panel.agents.value.on") : t("panel.agents.value.off"),
+				},
+			},
+		]
+	}
+	const items: ListItem<AgentFieldKey>[] = []
+	if (agent.enabled !== undefined) {
+		items.push({
+			id: "enabled",
+			label: "enabled",
+			value: "enabled",
+			badge: "✎",
+			cells: { value: agentStateCell(agent) },
+		})
+	}
+	items.push(
 		{
 			id: "model",
 			label: "model",
@@ -227,7 +484,8 @@ export function agentFieldItems(agent: SeamAgentRow): ListItem<"model" | "thinki
 			badge: "✎",
 			cells: { value: String(agent.deep) },
 		},
-	]
+	)
+	return items
 }
 
 /** One limits-layer row: key, value phrase, and whether Enter edits it. */
@@ -250,15 +508,19 @@ export function limitDescription(key: AgentLimitsRow["key"]): string {
 export function agentLimitsRows(agent: SeamAgentRow | undefined, caps: SeamAgentOfficialCaps | undefined): AgentLimitsRow[] {
 	const rows: AgentLimitsRow[] = []
 	if (agent !== undefined) {
-		rows.push({
-			key: "maxRounds",
-			editable: true,
-			value: agent.maxRounds === undefined ? inheritValue() : String(agent.maxRounds),
-		})
+		if (agent.external !== true) {
+			rows.push({
+				key: "maxRounds",
+				editable: true,
+				value: agent.maxRounds === undefined ? inheritValue() : String(agent.maxRounds),
+			})
+		}
 		rows.push({
 			key: "background",
 			editable: true,
-			value: agent.background === true ? t("panel.agents.value.on") : t("panel.agents.value.off"),
+			value: (agent.external === true ? agent.background !== false : agent.background === true)
+				? t("panel.agents.value.on")
+				: t("panel.agents.value.off"),
 		})
 	}
 	const capsUnavailable = caps?.source === "unavailable"
@@ -307,6 +569,7 @@ export function officialCapSettingsRow(key: "maxActiveSubagents" | "maxDepth"): 
 export interface AgentModelChoice {
 	providerID: string
 	modelID: string
+	label?: string
 }
 
 export function agentPickerColumns(): ListColumn[] {
@@ -319,10 +582,23 @@ export function agentPickerColumns(): ListColumn[] {
 export function agentPickerItems(models: readonly AgentModelChoice[]): ListItem<AgentModelChoice>[] {
 	return models.map((model) => ({
 		id: `${model.providerID}/${model.modelID}`,
-		label: model.modelID,
+		label: model.label ?? model.modelID,
 		value: model,
 		cells: { provider: model.providerID },
 	}))
+}
+
+/** Build the advisory model list for built-in external `agy`. */
+export function agyPickerModels(currentModel: string | undefined): AgentModelChoice[] {
+	const providerID = t("panel.agents.picker.agyProvider")
+	const choices: AgentModelChoice[] = [
+		{ providerID, modelID: "", label: t("panel.agents.picker.agyDefault") },
+		...AGY_MODEL_FAMILIES.map((family) => ({ providerID, modelID: family })),
+	]
+	if (currentModel !== undefined && currentModel !== "" && !AGY_MODEL_FAMILIES.includes(currentModel)) {
+		choices.push({ providerID, modelID: currentModel })
+	}
+	return choices
 }
 
 export function agentEffortColumns(): ListColumn[] {
@@ -517,7 +793,9 @@ export function AgentsPanel(props: { seam: SessionSeam; onClosed?: (summary?: st
 	// The module-level open signal (shared with the sidebar Esc layer).
 	const [open, setOpen] = useAgentsPanelOpenState()
 	const [layers, setLayers] = createSignal<LayerEntry[]>([])
-	const [rows, setRows] = createSignal<SeamAgentRow[]>([])
+	const [fileRows, setFileRows] = createSignal<SeamAgentRow[]>([])
+	const [brokenNames, setBrokenNames] = createSignal<ReadonlySet<string>>(new Set())
+	const [registryState, setRegistryState] = createSignal<RegistryAgentsState | undefined>(undefined)
 	const [tableCursor, setTableCursor] = createSignal(0)
 	const [fieldCursor, setFieldCursor] = createSignal(0)
 	const [pickerCursor, setPickerCursor] = createSignal(0)
@@ -538,7 +816,17 @@ export function AgentsPanel(props: { seam: SessionSeam; onClosed?: (summary?: st
 	const [limitError, setLimitError] = createSignal<string | undefined>(undefined)
 	const [brokenCount, setBrokenCount] = createSignal(0)
 	let sequence = 0
+	let openGeneration = 0
+	let loadingOpen = false
+	let tableCursorTouched = false
+	let registryBusy = false
+	let disposed = false
+	onCleanup(() => {
+		disposed = true
+		openGeneration += 1
+	})
 
+	const rows = createMemo(() => mergeRegistryAgents(fileRows(), brokenNames(), registryState()))
 	const agent = createMemo(() => rows().find((row) => row.name === selectedName()))
 	const activeLevel = createMemo(() => layers().at(-1)?.level)
 	/** Body text budget in cells (List columns shrink inside it). */
@@ -560,13 +848,31 @@ export function AgentsPanel(props: { seam: SessionSeam; onClosed?: (summary?: st
 		}
 	}
 
-	/** Re-read the corpus; keeps the broken-file count for the notice. */
+	/** Re-read the local file corpus; keeps broken names for shadow + count. */
 	function reloadRows(): SeamAgentRow[] {
 		const all = readAllRows()
 		const valid = all.filter((row) => row.broken === undefined)
-		setRows(valid)
+		const broken = new Set(all.filter((row) => row.broken !== undefined).map((row) => row.name))
+		setFileRows(valid)
+		setBrokenNames(broken)
 		setBrokenCount(all.length - valid.length)
 		return valid
+	}
+
+	async function loadRegistryState(preselected?: string, generation = openGeneration): Promise<void> {
+		const settingsFace = props.seam.settings
+		if (settingsFace === undefined) return
+		try {
+			const next = extractRegistryAgentsState(await settingsFace.describe())
+			if (disposed || openGeneration !== generation) return
+			setRegistryState(next)
+			if (preselected !== undefined && preselected !== "" && !tableCursorTouched) {
+				const index = preselectAgentIndex(rows(), preselected)
+				if (index >= 0) setTableCursor(index)
+			}
+		} catch {
+			if (!disposed && openGeneration === generation) setRegistryState(undefined)
+		}
 	}
 
 	function markChanged(name: string) {
@@ -575,10 +881,14 @@ export function AgentsPanel(props: { seam: SessionSeam; onClosed?: (summary?: st
 
 	// ---- stack plumbing ----
 	function finish() {
+		openGeneration += 1
+		loadingOpen = false
+		tableCursorTouched = false
 		setOpen(false)
 		setStatus(undefined)
 		setSelectedName(undefined)
 		setEfforts([])
+		setRegistryState(undefined)
 		const summary = agentsSummary(changed())
 		setChanged([])
 		// Refocus AFTER teardown (the plugins-panel C15 law).
@@ -654,25 +964,55 @@ export function AgentsPanel(props: { seam: SessionSeam; onClosed?: (summary?: st
 		setBridgeOpen(undefined)
 		// A second /agents while the manager is on screen is a no-op (the
 		// command is not reachable from inside the modal anyway).
-		if (layers().length > 0) return
-		const next = reloadRows()
+		if (layers().length > 0 || loadingOpen) return
+		const generation = ++openGeneration
+		tableCursorTouched = false
+		setRegistryState(undefined)
+		const nextFileRows = reloadRows()
 		setStatus(undefined)
 		setChanged([])
 		setEfforts([])
 		setLimitError(undefined)
-		const index = preselectAgentIndex(next, preselected)
-		setTableCursor(index >= 0 ? index : 0)
-		setLimitsCursor(0)
-		setOpen(true)
-		const level = initialAgentLevel(next)
-		if (level === "limits") {
-			setSelectedName(undefined)
-			setCaps(undefined)
-			void loadOfficialCaps()
-			pushLevel("limits")
+		const hasSettings = props.seam.settings !== undefined
+		if (nextFileRows.length > 0 || !hasSettings) {
+			const index = preselectAgentIndex(rows(), preselected)
+			setTableCursor(index >= 0 ? index : 0)
+			setLimitsCursor(0)
+			setOpen(true)
+			const level = initialAgentLevel(rows())
+			if (level === "limits") {
+				setSelectedName(undefined)
+				setCaps(undefined)
+				void loadOfficialCaps()
+				pushLevel("limits")
+				return
+			}
+			pushLevel("table")
+			if (hasSettings) void loadRegistryState(preselected, generation)
 			return
 		}
-		pushLevel("table")
+		loadingOpen = true
+		void (async () => {
+			try {
+				await loadRegistryState(preselected, generation)
+				if (disposed || openGeneration !== generation || layers().length > 0) return
+				const next = rows()
+				const index = preselectAgentIndex(next, preselected)
+				setTableCursor(index >= 0 ? index : 0)
+				setLimitsCursor(0)
+				setOpen(true)
+				if (initialAgentLevel(next) === "limits") {
+					setSelectedName(undefined)
+					setCaps(undefined)
+					void loadOfficialCaps()
+					pushLevel("limits")
+					return
+				}
+				pushLevel("table")
+			} finally {
+				if (openGeneration === generation) loadingOpen = false
+			}
+		})()
 	})
 
 	// ---- limits layer (l) ----
@@ -724,10 +1064,68 @@ export function AgentsPanel(props: { seam: SessionSeam; onClosed?: (summary?: st
 		pushLevel("limitEdit")
 	}
 
-	function toggleBackground() {
+	async function mutateRegistryField(
+		targetName: string,
+		buildOps: (state: RegistryAgentsState) => SeamSettingsOp[],
+		successMessage: () => string,
+	): Promise<boolean> {
+		if (registryBusy) return false
+		const settingsFace = props.seam.settings
+		const currentRegistry = registryState()
+		if (settingsFace === undefined || currentRegistry === undefined || !currentRegistry.available) {
+			setStatus(t("panel.agents.status.registryUnavailable"))
+			return false
+		}
+		if (!currentRegistry.writable) {
+			setStatus(t("panel.agents.status.registryReadOnly", { name: targetName }))
+			return false
+		}
+		registryBusy = true
+		const generation = openGeneration
+		try {
+			const outcome = await mutateRegistryWithRetry(settingsFace, currentRegistry, buildOps)
+			if (disposed || openGeneration !== generation || !open()) return false
+			setRegistryState(outcome.state)
+			if (!outcome.ok) {
+				setStatus(t("panel.agents.status.error", { error: outcome.error ?? "mutation failed" }))
+				return false
+			}
+			markChanged(targetName)
+			setStatus(successMessage())
+			return true
+		} finally {
+			registryBusy = false
+		}
+	}
+
+	async function toggleEnabled(explicit?: SeamAgentRow) {
+		const target = explicit ?? (activeLevel() === "fields" ? agent() : rows()[tableCursor()])
+		if (target === undefined) return
+		const nextEnable = target.enabled !== true
+		await mutateRegistryField(
+			target.name,
+			(state) => planAgentEnableOps(target, nextEnable, state),
+			() =>
+				nextEnable
+					? t("panel.agents.status.enabledOn", { name: agentName(target) })
+					: t("panel.agents.status.enabledOff", { name: agentName(target) }),
+		)
+	}
+
+	async function toggleBackground() {
 		const current = agent()
+		if (current === undefined) return
+		if (current.external === true) {
+			const next = !(current.background !== false)
+			await mutateRegistryField(
+				current.name,
+				() => planExternalFieldOps("background", next),
+				() => (next ? t("panel.agents.status.backgroundOn") : t("panel.agents.status.backgroundOff")),
+			)
+			return
+		}
 		const seam = props.seam.agents
-		if (current === undefined || seam === undefined) return
+		if (seam === undefined) return
 		const next = current.background !== true
 		const result = seam.set(current.name, "background", next ? "true" : "false")
 		if (result.error !== undefined) {
@@ -773,6 +1171,15 @@ export function AgentsPanel(props: { seam: SessionSeam; onClosed?: (summary?: st
 	async function openModelPicker() {
 		const current = agent()
 		if (current === undefined) return
+		if (current.external === true) {
+			const catalog = agyPickerModels(current.model)
+			setModels(catalog)
+			const index = current.model === undefined ? 0 : catalog.findIndex((model) => model.modelID === current.model)
+			setPickerCursor(index >= 0 ? index : 0)
+			setStatus(undefined)
+			pushLevel("picker")
+			return
+		}
 		let catalog: { providerID: string; modelID: string }[] = []
 		try {
 			catalog = await props.seam.modelCatalog()
@@ -791,6 +1198,19 @@ export function AgentsPanel(props: { seam: SessionSeam; onClosed?: (summary?: st
 	}
 
 	async function chooseModel(model: AgentModelChoice) {
+		const current = agent()
+		if (current?.external === true) {
+			await mutateRegistryField(
+				current.name,
+				() => planExternalFieldOps("model", model.modelID),
+				() =>
+					t("panel.agents.status.savedAgyModel", {
+						model: model.modelID === "" ? t("panel.agents.value.default") : model.modelID,
+					}),
+			)
+			popAbove("fields")
+			return
+		}
 		let ladder: SeamEffortOption[] = []
 		try {
 			ladder = await props.seam.agents?.modelEfforts(model.providerID, model.modelID) ?? []
@@ -852,6 +1272,14 @@ export function AgentsPanel(props: { seam: SessionSeam; onClosed?: (summary?: st
 	async function openThinkingPicker() {
 		const current = agent()
 		if (current === undefined) return
+		if (current.external === true) {
+			setEfforts([...AGY_THINKING_TIERS])
+			const index = current.thinking === undefined ? 0 : AGY_THINKING_TIERS.findIndex((effort) => effort.id === current.thinking) + 1
+			setEffortCursor(index > 0 ? index : 0)
+			setStatus(undefined)
+			pushLevel("effort")
+			return
+		}
 		if (current.model === undefined) {
 			setStatus(t("panel.agents.status.noModelSet"))
 			return
@@ -878,9 +1306,22 @@ export function AgentsPanel(props: { seam: SessionSeam; onClosed?: (summary?: st
 		pushLevel("effort")
 	}
 
-	function commitThinking(cursor: number) {
+	async function commitThinking(cursor: number) {
 		const current = agent()
 		if (current === undefined) return
+		if (current.external === true) {
+			const tier = cursor <= 0 ? "" : (efforts()[cursor - 1]?.id ?? "")
+			await mutateRegistryField(
+				current.name,
+				() => planExternalFieldOps("thinking", tier),
+				() =>
+					t("panel.agents.status.savedAgyThink", {
+						thinking: tier === "" ? t("panel.agents.value.default") : tier,
+					}),
+			)
+			popAbove("fields")
+			return
+		}
 		const seam = props.seam.agents
 		if (seam === undefined) return
 		const next = pickerSelectEffort({ stage: "effort", model: current.model ?? "", efforts: efforts(), cursor }, cursor)
@@ -958,6 +1399,10 @@ export function AgentsPanel(props: { seam: SessionSeam; onClosed?: (summary?: st
 	function showViewer() {
 		const current = agent()
 		if (current === undefined) return
+		if (current.external === true) {
+			setStatus(t("panel.agents.status.externalNoPrompt"))
+			return
+		}
 		let body = ""
 		try {
 			body = props.seam.agents?.body(current.name) ?? ""
@@ -1011,6 +1456,7 @@ export function AgentsPanel(props: { seam: SessionSeam; onClosed?: (summary?: st
 		const targetPage = nextListPage(action, page, pages)
 		if (targetPage === undefined) return false
 		const target = action === "end" ? list.count - 1 : action === "home" ? 0 : targetPage * PAGE_SIZE
+		if (activeLevel() === "table") tableCursorTouched = true
 		list.setCursor(Math.max(0, Math.min(list.count - 1, target)))
 		return true
 	}
@@ -1032,6 +1478,26 @@ export function AgentsPanel(props: { seam: SessionSeam; onClosed?: (summary?: st
 			priority: 2,
 			commands: [
 			{
+				bind: "space",
+				title: t("panel.agents.keymap.toggle"),
+				group: "Agents",
+				enabled: () => activeLevel() === "table" || activeLevel() === "fields",
+				run: () => {
+					void toggleEnabled()
+					return true
+				},
+			},
+			{
+				bind: "e",
+				title: t("panel.agents.keymap.toggle"),
+				group: "Agents",
+				enabled: () => activeLevel() === "table" || activeLevel() === "fields",
+				run: () => {
+					void toggleEnabled()
+					return true
+				},
+			},
+			{
 				bind: "m",
 				title: t("panel.agents.keymap.model"),
 				group: "Agents",
@@ -1051,8 +1517,12 @@ export function AgentsPanel(props: { seam: SessionSeam; onClosed?: (summary?: st
 				group: "Agents",
 				enabled: () => activeLevel() === "fields" || activeLevel() === "limits",
 				run: () => {
-					if (activeLevel() === "fields") openDeepEditor()
-					else toggleBackground()
+					if (activeLevel() === "fields") {
+						if (agent()?.external === true) void toggleBackground()
+						else openDeepEditor()
+					} else {
+						void toggleBackground()
+					}
 				},
 			},
 			{
@@ -1150,7 +1620,10 @@ export function AgentsPanel(props: { seam: SessionSeam; onClosed?: (summary?: st
 						activeId={rows()[tableCursor()]?.name}
 						onActiveChange={(id) => {
 							const index = rows().findIndex((row) => row.name === id)
-							if (index >= 0) setTableCursor(clampStep(tableCursor(), index, rows().length))
+							if (index >= 0) {
+								tableCursorTouched = true
+								setTableCursor(clampStep(tableCursor(), index, rows().length))
+							}
 						}}
 						onSelect={(item) => openFields(item.id)}
 					/>
@@ -1197,15 +1670,17 @@ export function AgentsPanel(props: { seam: SessionSeam; onClosed?: (summary?: st
 								if (index >= 0) setFieldCursor(index)
 							}}
 							onSelect={(item) => {
-								if (item.value === "model") void openModelPicker()
+								if (item.value === "enabled") void toggleEnabled(current!)
+								else if (item.value === "model") void openModelPicker()
 								else if (item.value === "thinking") void openThinkingPicker()
+								else if (item.value === "background") void toggleBackground()
 								else openDeepEditor()
 							}}
 						/>
 						{statusLine()}
 					</Show>
 				</PanelBody>
-				<PanelActions hint={t("panel.agents.hint.fields")} />
+				<PanelActions hint={current?.external === true ? t("panel.agents.hint.fieldsExternal") : t("panel.agents.hint.fields")} />
 			</FocusRoot>
 		)
 	}
@@ -1237,7 +1712,7 @@ export function AgentsPanel(props: { seam: SessionSeam; onClosed?: (summary?: st
 						}}
 						onSelect={(item) => {
 							if (item.value === "maxRounds") openMaxRoundsEditor()
-							else if (item.value === "background") toggleBackground()
+							else if (item.value === "background") void toggleBackground()
 							else openSettingsRow(item.value as "maxActiveSubagents" | "maxDepth")
 						}}
 					/>
@@ -1374,7 +1849,7 @@ export function AgentsPanel(props: { seam: SessionSeam; onClosed?: (summary?: st
 							const index = items().findIndex((item) => item.id === id)
 							if (index >= 0) setEffortCursor(index)
 						}}
-						onSelect={(item) => commitThinking(items().findIndex((entry) => entry.id === item.id))}
+						onSelect={(item) => void commitThinking(items().findIndex((entry) => entry.id === item.id))}
 					/>
 				</PanelBody>
 				<PanelActions hint={t("panel.agents.hint.navigate")} />

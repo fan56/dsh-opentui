@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.32.4] - 2026-12-06
+
+### Added
+
+- Per-agent enable/disable toggle (`Space` / `e`) in `/agents` (`AgentsPanel`), persisted via host `settings.mutate("dsh-subagent-registry", ...)` (`disabledAgents`) with `SETTINGS_CONFLICT` retry against the latest snapshot and honest degrade when host registry settings are unavailable or read-only.
+- Built-in external ACP agent `agy` (`agy [ext]` / `agy [外部]`) surfaced in `/agents` when `dsh-subagent-registry` host settings are available (and not shadowed by a user-owned `agy.md`), with enable toggle (`agyEnabled` + `disabledAgents`) and fields editing (`agyModel`, `agyThinking`, `agyBackground`).
+- Field-level settings whitelist projection for `dsh-subagent-registry` (`disabledAgents`, `agyEnabled`, `agyModel`, `agyThinking`, `agyBackground`) in `bridge-settings-route.ts` and `local-config-faces.ts`, and `HIDDEN_NAMESPACES` hiding in `settings-panel.tsx`.
+
+## [0.32.3] - 2026-12-05
+
 ### Changed
 
 - Admit `@aiwayds/dsh-orchestrator` `0.7.x` (`^0.7.0`) in `inproc-companions.mjs`. `0.7.0` reached the `latest` dist-tag on 2026-12-05T09:38Z, and `decideCompanionInstall` treats a minor bump as breaking while the major is 0 — so the declared `^0.6.0` skipped the companion as `cross_minor` and the Pack gate's fresh-home verifier failed with `17/18 policy ids installed; missing: @aiwayds/dsh-orchestrator` (on `main` too, not just this branch).
