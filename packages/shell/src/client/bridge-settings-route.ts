@@ -40,6 +40,13 @@ export const SETTINGS_NS_VALUE_FIELDS: Readonly<Record<string, readonly string[]
 		"maxReviewRounds",
 		"workspaces",
 	],
+	"dsh-subagent-registry": [
+		"disabledAgents",
+		"agyEnabled",
+		"agyModel",
+		"agyThinking",
+		"agyBackground",
+	],
 }
 
 /** A short single-line reason (no stack / no newline / bounded length). */

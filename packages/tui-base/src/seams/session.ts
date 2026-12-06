@@ -664,6 +664,11 @@ export interface SeamAgentRow {
 	maxRounds?: number
 	/** Registry `background` dispatch flag (absent = false). */
 	background?: boolean
+	/** Built-in external ACP agent (e.g. `agy`) with no local `.md` file. */
+	external?: boolean
+	/** Live enabled state from host `dsh-subagent-registry` settings; absent
+	 * when host registry settings are unavailable (honest degrade). */
+	enabled?: boolean
 	file: string
 	pin?: string
 	broken?: string

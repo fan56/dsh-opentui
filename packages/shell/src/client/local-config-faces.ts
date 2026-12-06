@@ -56,7 +56,13 @@ import { asRecord } from "./record.ts"
  *  T7 (D1 §对「3 字段缺陷」的修正): the write surface grew to the approval
  *  policy (300s window) and llm-pi-ai.providers (host settings mutation). */
 const SETTINGS_NAMESPACES = [
-	"subagent", "permission", "session-log-deepseek", "dsh-approval-policy", "llm-pi-ai", "dsh-orchestrator",
+	"subagent",
+	"permission",
+	"session-log-deepseek",
+	"dsh-approval-policy",
+	"llm-pi-ai",
+	"dsh-orchestrator",
+	"dsh-subagent-registry",
 ] as const
 type SettingsNs = (typeof SETTINGS_NAMESPACES)[number]
 
@@ -79,6 +85,13 @@ export const NS_VALUE_FIELDS: Readonly<Record<SettingsNs, readonly string[]>> = 
 		"maxReviewRounds",
 		"workspaces",
 	],
+	"dsh-subagent-registry": [
+		"disabledAgents",
+		"agyEnabled",
+		"agyModel",
+		"agyThinking",
+		"agyBackground",
+	],
 }
 /** Host-source defaults (one-hand verified rc.5): subagent/src/index.ts:196
  *  maxDepth default 1; dsh-session-log-deepseek/src/index.ts:60 enabled default
@@ -92,6 +105,13 @@ const NS_DEFAULTS: Readonly<Record<SettingsNs, Readonly<Record<string, unknown>>
 	"dsh-approval-policy": {},
 	"llm-pi-ai": { providers: {} },
 	"dsh-orchestrator": {},
+	"dsh-subagent-registry": {
+		disabledAgents: [],
+		agyEnabled: false,
+		agyModel: "",
+		agyThinking: "",
+		agyBackground: true,
+	},
 }
 
 /** config.json keys the local preference editor may read/write (oldfox §六.3:
@@ -276,9 +296,9 @@ export class LocalSettingsStore {
 		try { lines = readFileSync(this.#patchPath, "utf8").split("\n") } catch { /* absent patch: defaults only */ }
 		const namespaces: SeamSettingsRow[] = []
 		for (const ns of SETTINGS_NAMESPACES) {
-			// Optional plugin namespaces (e.g. dsh-orchestrator) only appear when
-			// declared in the profile patch so stock profiles stay untouched.
-			if (ns === "dsh-orchestrator" && nsEntrySpan(lines, ns) === undefined) continue
+			// Optional plugin namespaces (e.g. dsh-orchestrator, dsh-subagent-registry)
+			// only appear when declared in the profile patch so stock profiles stay untouched.
+			if ((ns === "dsh-orchestrator" || ns === "dsh-subagent-registry") && nsEntrySpan(lines, ns) === undefined) continue
 			const patchValue = readNsValue(lines, ns)
 			// CONSTRUCT the value from the allow-list only — no spread of a host object.
 			const value: Record<string, unknown> = {}

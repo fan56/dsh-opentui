@@ -152,6 +152,7 @@ const HIDDEN_NAMESPACES = new Set([
 	...HOST_SETTINGS_WHITELIST.map((spec) => spec.ns),
 	"dsh-tui",
 	"dsh-orchestrator",
+	"dsh-subagent-registry",
 ])
 
 export const LOCAL_SETTING_IDS = [
