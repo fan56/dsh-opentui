@@ -49,6 +49,7 @@ import {
 } from "./hints-line"
 import {
 	applySettingsLive,
+	buildBridgeItems,
 	buildHostItems,
 	buildLocalItems,
 	buildOtherItems,
@@ -303,6 +304,19 @@ export function buildGeneralRows(ctx: SettingsRowContext): SettingsRow[] {
 /** The opentui-only group (survey D.2), all preserved. The unified `lang`
  * key lives in General's language row (one key, one control). */
 export function buildOpentuiRows(ctx: SettingsRowContext): SettingsRow[] {
+	// appendSystem is a HOST config row but belongs in this zone (the user
+	// asked for the toggle next to the other opentui-only controls). It rides
+	// the same host write path as the Host zone rows. `buildBridgeItems`
+	// defaults an unset key to "on" and attaches the restart note.
+	//
+	// It goes at the END of this zone, not the top. The real-client gate
+	// (`verify/agents-mount-repro.mjs`) locates the `motion` row by INDEX
+	// (Down x3 from the top of this zone) and requires `cacheHitMode` to be
+	// visible on the zone's first screen. Prepending this row shifted motion
+	// 3 -> 4 and pushed cacheHitMode off the first screen: verify70 dropped
+	// to 59/64 on this branch, while clean origin/main scores 64/64. Keep it
+	// last so those index-based assertions keep addressing the same rows.
+	const bridgeRows = buildBridgeItems(ctx.document, ctx.host).map(fromItem)
 	const rows = buildLocalItems({
 		merged: ctx.merged,
 		profile: ctx.profile,
@@ -326,7 +340,7 @@ export function buildOpentuiRows(ctx: SettingsRowContext): SettingsRow[] {
 				: row,
 		)
 		.map(fromItem)
-	return settingsRowsForMode(rows, ctx)
+	return settingsRowsForMode([...rows, ...bridgeRows], ctx)
 }
 
 export function buildHostRows(ctx: SettingsRowContext): SettingsRow[] {

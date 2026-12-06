@@ -1302,5 +1302,10 @@
   "orchestrator.view.section.todos": "Tasks",
   "orchestrator.view.section.asks": "User Questions",
   "orchestrator.view.section.activity": "Per-Role Activity",
-  "orchestrator.view.section.timeline": "Role Switch Timeline"
+  "orchestrator.view.section.timeline": "Role Switch Timeline",
+  "settings.row.appendSystem": "Append system prompt",
+  "settings.note.appendSystemRestart": "Off = $DSH_HOME/APPEND_SYSTEM.md is not injected into new or resumed sessions; restart the host to apply",
+  "transcript.injected.folded": "ⓘ {label} · {lines} lines",
+  "transcript.injected.expand": "click to expand",
+  "transcript.injected.toggle": "expand or collapse the newest injected row"
 }

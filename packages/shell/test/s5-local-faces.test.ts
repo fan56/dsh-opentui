@@ -437,3 +437,68 @@ describe("dsh-subagent-registry whitelist — field-level projection", () => {
 		})
 	})
 })
+
+describe("dsh-opentui-bridge whitelist — field-level projection", () => {
+	test("projectHostSettingsDocument projects appendSystem (false and true) and strips unknown/secret fields", () => {
+		const doc = projectHostSettingsDocument({
+			writable: true,
+			hasDocument: true,
+			namespaces: [
+				{
+					ns: "dsh-opentui-bridge",
+					revision: 3,
+					value: {
+						appendSystem: false,
+						apiKey: "SENTINEL_KEY",
+						unexpected: "SENTINEL_UNEXPECTED",
+					},
+					base: { appendSystem: true, extra: "SENTINEL_BASE" },
+					user: { appendSystem: false, extraUserField: "SENTINEL_USER" },
+				},
+			],
+		})
+		const serialized = JSON.stringify(doc)
+		for (const forbidden of ["apiKey", "unexpected", "extra", "extraUserField", "SENTINEL"]) {
+			expect(serialized).not.toContain(forbidden)
+		}
+		const row = doc.namespaces.find((n) => n.ns === "dsh-opentui-bridge")
+		expect(row).toBeDefined()
+		expect(row!.revision).toBe(3)
+		expect(row!.value).toEqual({ appendSystem: false })
+		expect(row!.base).toEqual({ appendSystem: true })
+		expect(row!.user).toEqual({ appendSystem: false })
+
+		const docOn = projectHostSettingsDocument({
+			writable: true,
+			hasDocument: true,
+			namespaces: [{ ns: "dsh-opentui-bridge", revision: 4, value: { appendSystem: true } }],
+		})
+		expect(docOn.namespaces.find((n) => n.ns === "dsh-opentui-bridge")?.value).toEqual({ appendSystem: true })
+	})
+
+	test("LocalSettingsStore.describe projects dsh-opentui-bridge.appendSystem when present, omits when absent, and strips unknown keys", () => {
+		const s = scratch()
+		try {
+			writeFileSync(s.patch, ["- id: subagent", "  config:", "    maxDepth: 2", ""].join("\n"))
+			const absentDoc = new LocalSettingsStore(s.home, s.profile).describe()
+			expect(absentDoc.namespaces.find((n) => n.ns === "dsh-opentui-bridge")).toBeUndefined()
+
+			writeFileSync(s.patch, [
+				"- id: dsh-opentui-bridge",
+				"  config:",
+				"    appendSystem: false",
+				"    apiKey: SENTINEL_MUST_NOT_CROSS",
+				"",
+			].join("\n"))
+			const presentDoc = new LocalSettingsStore(s.home, s.profile).describe()
+			const serialized = JSON.stringify(presentDoc)
+			expect(serialized).not.toContain("SENTINEL")
+			expect(serialized).not.toContain("apiKey")
+			const row = presentDoc.namespaces.find((n) => n.ns === "dsh-opentui-bridge")
+			expect(row).toBeDefined()
+			expect(row!.value).toEqual({ appendSystem: false })
+		} finally {
+			rmSync(s.home, { recursive: true, force: true })
+		}
+	})
+})

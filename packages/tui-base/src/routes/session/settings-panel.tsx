@@ -146,10 +146,20 @@ export const HOST_SETTINGS_WHITELIST: readonly HostSettingSpec[] = [
 	{ id: "session-log-deepseek.enabled", ns: "session-log-deepseek", path: ["enabled"], label: "enabled", kind: "toggle" },
 ]
 
+/** appendSystem lives on the bridge's host-side config. Kept SEPARATE from
+ *  HOST_SETTINGS_WHITELIST: the four whitelist rows own the Host zone, while
+ *  this one is surfaced in the opentui zone (buildOpentuiRows). The namespace
+ *  is hidden from the read-only "other" zone so the row appears in exactly one
+ *  place; a host write still goes through the SAME planHostWrite path. */
+export const BRIDGE_SETTINGS_WHITELIST: readonly HostSettingSpec[] = [
+	{ id: "bridge.appendSystem", ns: "dsh-opentui-bridge", path: ["appendSystem"], label: "appendSystem", kind: "toggle" },
+]
+
 /** Namespaces the panel never lists (the whitelist owns them; `dsh-tui` is
  * not part of the opentui profile at all). */
 const HIDDEN_NAMESPACES = new Set([
 	...HOST_SETTINGS_WHITELIST.map((spec) => spec.ns),
+	...BRIDGE_SETTINGS_WHITELIST.map((spec) => spec.ns),
 	"dsh-tui",
 	"dsh-orchestrator",
 	"dsh-subagent-registry",
@@ -350,7 +360,53 @@ export function buildHostItems(
 	writable: boolean,
 	catalog?: SeamPermissionCatalog,
 ): SettingsItem[] {
-	return HOST_SETTINGS_WHITELIST.map((spec) => {
+	return buildHostSpecs(HOST_SETTINGS_WHITELIST, document, writable, catalog)
+}
+
+/**
+ * Bridge config rows, surfaced in the opentui zone. Uses the SAME projection
+ * as buildHostItems so value/revision/write are identical; only the spec list
+ * differs. A missing `appendSystem` key still shows the effective default
+ * (`on`) rather than `n/a` — unlike the Host zone's "no guessed defaults"
+ * rule — because the bridge's runtime default is a code constant (`true`).
+ */
+export function buildBridgeItems(
+	document: SeamSettingsDocument | undefined,
+	writable: boolean,
+): SettingsItem[] {
+	return buildHostSpecs(BRIDGE_SETTINGS_WHITELIST, document, writable).map((item) => {
+		if (item.id !== "bridge.appendSystem") return item
+		// A DEGRADED host document (unavailable / local-file) is the only thing
+		// that disables the control. An UNSET key is NOT degraded — it is the
+		// normal default-on case and must stay editable. Do NOT classify by
+		// `item.note`: buildHostSpecs uses "notInHostBaseline" on its unset
+		// early-return path, so a note comparison would silently re-break this.
+		const degraded = document === undefined || document.source === "local-file"
+		const stored = valueAtPath(document?.namespaces.find((n) => n.ns === "dsh-opentui-bridge")?.value, ["appendSystem"])
+		const effectiveOn = typeof stored === "boolean" ? stored : true
+		return {
+			...item,
+			label: t("settings.row.appendSystem"),
+			value: effectiveOn ? "on" : "off",
+			// A missing key is NOT an error: the bridge runtime defaults to on.
+			// Only a degraded/unavailable host document disables the control.
+			editable: !degraded && writable,
+			note: degraded
+				? item.note
+				: stored === undefined
+					? `${t("settings.note.appendSystemRestart")} · ${t("settings.note.effectiveDefault", { value: "on" })}`
+					: t("settings.note.appendSystemRestart"),
+		}
+	})
+}
+
+function buildHostSpecs(
+	specs: readonly HostSettingSpec[],
+	document: SeamSettingsDocument | undefined,
+	writable: boolean,
+	catalog?: SeamPermissionCatalog,
+): SettingsItem[] {
+	return specs.map((spec) => {
 		const row = document?.namespaces.find((candidate) => candidate.ns === spec.ns)
 		const item: SettingsItem = {
 			id: spec.id,

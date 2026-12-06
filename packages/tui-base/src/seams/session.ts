@@ -107,6 +107,12 @@ export interface SeamTranscriptRow {
 	kind: string
 	text: string
 	final: boolean
+	/** append-toggle-system-rows: host-injected user/message rows (system
+	 * reminders, skill content) carry their `source.kind` / `source.name` so
+	 * the view can fold them into a labelled info line. Additive — rows from
+	 * older projections without these fields still render as before. */
+	source?: string
+	name?: string
 	/** Batch V1 tool-row slice: raw args JSON, the result JSON-brief and the
 	 * isError mirror — present on durable `tool` rows only. */
 	args?: string

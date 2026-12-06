@@ -146,6 +146,15 @@ const NON_TYPING_KEY_NAMES = new Set([
 	"super", "leftsuper", "rightsuper",
 	"hyper", "command", "option",
 	"capslock", "numlock", "scrolllock", "printscreen", "pause", "menu",
+	// `i` is the transcript's injected-row fold shortcut (transcript.tsx
+	// `session.toggle.injected`). It must NOT count as typing intent, or the
+	// intercept below moves focus to the composer before the keymap layer can
+	// run — while that layer is itself gated on `currentFocusedEditor === null`,
+	// so the two conditions could never both hold and the shortcut was
+	// unreachable on the real client. Listing it here keeps the bare key a
+	// transcript command; `/` (slash menu) and ordinary letters still retarget
+	// the composer as before, and Ctrl/Alt/Meta chords were never typing keys.
+	"i",
 ])
 
 /**

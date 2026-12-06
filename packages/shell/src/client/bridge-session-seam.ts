@@ -849,6 +849,20 @@ export function bridgeReplayRowsToSeamTranscript(
 		if (row.kind === "tool") {
 			return { kind: "tool", text: row.name, final: true, args: row.args, output: row.brief, ok: row.ok, ...seqProp }
 		}
+		// append-toggle-system-rows: injected rows MUST carry their provenance
+		// through the production resume/re-attach mapping. `source`/`name` are
+		// optional on SeamTranscriptRow, so dropping them here is a SILENT
+		// degradation (the label would fall back to "system" on every resume).
+		if (row.kind === "injected") {
+			return {
+				kind: "injected",
+				source: row.source,
+				...(row.name !== undefined ? { name: row.name } : {}),
+				text: row.text,
+				final: true,
+				...seqProp,
+			}
+		}
 		return { kind: row.kind, text: row.text, final: true, ...seqProp }
 	})
 	if (sessionId === undefined || sessionId === "" || sessionId === "unknown") return stored
@@ -4085,6 +4099,16 @@ export class BridgeSessionSeam implements SessionSeam {
 					// pin the stale route forever. Drop cache + deferred rows (old seqs
 					// collide with the new journal) before the authoritative re-read.
 					this.#resetModelRoute()
+					// Same reasoning for the replay-key set: its keys are
+					// `type:id`, and an injected row's id is `journal-<seq>`. After a
+					// reset the NEW journal restarts at seq 1, so an unrelated
+					// injection there can produce a key a PREVIOUS journal already
+					// spent. Keeping the stale keys would make the new injections look
+					// "already applied" and they would never paint. Clearing is also
+					// what lets `#recover` re-replay after a reset instead of silently
+					// skipping rows — the desired behaviour, since the old key space
+					// says nothing about the new log.
+					this.#appliedReplayKeys.clear()
 					from = 1
 					drained = await this.#drainJournal(sessionId, 1)
 					// A reset invalidates external lifecycle caches as well. The
@@ -4155,6 +4179,22 @@ export class BridgeSessionSeam implements SessionSeam {
 			for (const row of bridgeReplayRowsToSeamTranscript(drained.rows)) {
 				if (row.kind === "user") stats.userRows++
 				else if (row.kind === "assistant") stats.assistantRows++
+			}
+			// Live injected rows ride THIS read. The footer already polls
+			// sessionInfo() at every turn boundary, and these very rows are the
+			// host injections (`<system-reminder>` / `<skill_content>`) the
+			// transcript must show during a live turn. Projecting them here costs
+			// ZERO extra journal.replay calls — a separate drain in `turn.end`
+			// would re-read the same window and break the P2-1 "one incremental
+			// read" contract the tests pin. Only the injected role is emitted;
+			// user/assistant rows stay owned by the live painter and #recover.
+			for (const event of bridgeReplayRowsToSeamEvents(drained.rows, sessionId)) {
+				const eventDetails = asRecord(event.details)
+				if (eventDetails.role !== "injected") continue
+				const key = seamReplayEventKey(event)
+				if (this.#appliedReplayKeys.has(key)) continue
+				this.#appliedReplayKeys.add(key)
+				this.#emitSessionEvent(event)
 			}
 			for (const row of drained.rows) {
 				if (row.seq > stats.lastSeq) stats.lastSeq = row.seq
