@@ -536,14 +536,17 @@ describe("settings modal: section model", () => {
 		}
 	})
 
-	// append-toggle-system-rows: the appendSystem bridge row is now the first
+	// append-toggle-system-rows: the appendSystem bridge row is now the LAST
 	// opentui row (19 total); hintsLocale still lives in General's language row.
 	test("opentui group is 19 rows (hintsLocale lives in General's language row)", () => {
 		const rows = buildOpentuiRows(context())
 		expect(rows).toHaveLength(19)
 		expect(rows.some((row) => row.id === "hintsLocale")).toBe(false)
 		expect(rows.some((row) => row.id === "motion")).toBe(true)
-		expect(rows.at(-1)?.id).toBe("maxRoundsGrace")
+		expect(rows.at(-1)?.id).toBe("bridge.appendSystem")
+		// maxRoundsGrace is the last LOCAL row; the bridge row is appended after
+		// the whole local group, so it sits at -2.
+		expect(rows.at(-2)?.id).toBe("maxRoundsGrace")
 	})
 
 	test("the panelHeight row targets the nested session key with the six gear options", () => {
@@ -1077,7 +1080,7 @@ describe("settings modal: real keys", () => {
 
 	test("opentui's 19 rows are all reachable with ↓ (P0-3, last row included)", async () => {
 		// 24 terminal rows => an 18-row fixed frame => page size 6, so the
-		// 19-row section pages (appendSystem is the first row).
+		// 19-row section pages (appendSystem is the LAST row).
 		const { setup, frame } = await mount({ height: 24 })
 		try {
 			setup.mockInput.pressArrow("down") // nav: general → opentui
@@ -1088,13 +1091,17 @@ describe("settings modal: real keys", () => {
 				setup.mockInput.pressArrow("down")
 				await settle(setup, 1)
 			}
-			// 19 rows, page size 6: the cursor window flipped to the last page.
-			expect(frame()).toContain("maxRoundsGrace")
+			// 19 rows, page size 6: the cursor window flipped to the last page,
+			// whose single visible row is the appended bridge toggle. The local
+			// tail (maxRoundsGrace) is on the previous page, so assert the LAST
+			// row rather than the pre-slice one.
 			expect(frame()).toContain("19-19/19")
 			expect(frame()).not.toContain("themeMode")
-			setup.mockInput.pressEnter() // the LAST row opens its editor
+			setup.mockInput.pressEnter() // the LAST row (bridge.appendSystem) toggles
 			await settle(setup)
-			expect(frame()).toContain("maxRoundsGrace — enter an integer")
+			// A toggle commits on Enter instead of opening a text editor, so no
+			// "<id> — enter an integer" editor appears for this row.
+			expect(frame()).not.toContain("enter an integer")
 		} finally {
 			await setup.dispose()
 		}

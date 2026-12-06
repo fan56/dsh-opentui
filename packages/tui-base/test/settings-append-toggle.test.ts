@@ -49,12 +49,18 @@ describe("appendSystem row — spec + builders", () => {
 		})
 	})
 
-	test("buildOpentuiRows includes the toggle row as the FIRST opentui row", () => {
+	test("buildOpentuiRows includes the toggle row as the LAST opentui row", () => {
 		const rows = buildOpentuiRows(ctx(bridgeOn))
-		expect(rows[0]!.id).toBe("bridge.appendSystem")
-		expect(rows[0]!.kind).toBe("toggle")
-		expect(rows[0]!.editable).toBe(true)
-		expect(rows[0]!.write).toEqual({ via: "settings", ns: "dsh-opentui-bridge", path: ["appendSystem"] })
+		const last = rows[rows.length - 1]!
+		expect(last.id).toBe("bridge.appendSystem")
+		expect(last.kind).toBe("toggle")
+		expect(last.editable).toBe(true)
+		expect(last.write).toEqual({ via: "settings", ns: "dsh-opentui-bridge", path: ["appendSystem"] })
+		// Position matters: verify/agents-mount-repro.mjs locates `motion` by
+		// index (Down x3) and reads `cacheHitMode` off the first screen of this
+		// zone. Prepending this row broke both — verify70 read 59/64 on this
+		// branch against 64/64 on clean origin/main. It must stay LAST.
+		expect(rows[3]!.id).toBe("motion")
 	})
 
 	test("unset key defaults to on (never n/a) and stays editable with the restart note", () => {

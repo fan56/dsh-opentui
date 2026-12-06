@@ -10,14 +10,20 @@
  * bound, so it can perform ONE re-read during the turn.
  *
  * The trigger is the first STREAMED delta of the turn (thinking/content), not
- * a journal message event: the real adapter drops journal projections for the
- * whole turn await (`session-seam-adapter.ts:771 if (this.#turnInFlight)
- * return`, no buffer/replay), whereas the delta callbacks fire while the turn
- * is in flight (`shell/src/agent/loop.ts:198/202`, passed through the adapter
- * at `:344-345`). A settled tool run (`onToolRun`) is the earlier, tool-path
- * trigger and is kept as a double guard. The guard collapses the delta burst
- * into a single read, and the retry budget keeps a failed probe from turning
- * that burst into a `sessionInfo()` call per delta.
+ * a journal message event: the delta callbacks fire while the turn is in
+ * flight (`shell/src/agent/loop.ts:198/202`), which is the earliest moment the
+ * count can be re-read at all. The earlier explanation here cited a
+ * `session-seam-adapter.ts:771 #turnInFlight` guard that dropped journal
+ * projections for the whole turn await — that file and that guard no longer
+ * exist (a repo-wide search for `turnInFlight` matches only this comment's own
+ * history), so it is NOT the reason. What is true today: projected seam events
+ * reach the view through `#emitSessionEvent → #listeners → seam-rows apply`,
+ * with no turn gate, and this poll is what carries the live host-injected rows
+ * into the transcript (`bridge-session-seam.ts` `#computeSessionInfo` projects
+ * them from the rows it already drained). A settled tool run (`onToolRun`) is
+ * the earlier, tool-path trigger and is kept as a double guard. The guard
+ * collapses the delta burst into a single read, and the retry budget keeps a
+ * failed probe from turning that burst into a `sessionInfo()` call per delta.
  *
  * Pure so the first-turn timing is unit-testable without booting the page.
  */
