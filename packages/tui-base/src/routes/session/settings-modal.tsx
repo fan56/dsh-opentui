@@ -49,6 +49,7 @@ import {
 } from "./hints-line"
 import {
 	applySettingsLive,
+	buildBridgeItems,
 	buildHostItems,
 	buildLocalItems,
 	buildOtherItems,
@@ -303,6 +304,11 @@ export function buildGeneralRows(ctx: SettingsRowContext): SettingsRow[] {
 /** The opentui-only group (survey D.2), all preserved. The unified `lang`
  * key lives in General's language row (one key, one control). */
 export function buildOpentuiRows(ctx: SettingsRowContext): SettingsRow[] {
+	// appendSystem is a HOST config row but belongs in this zone (the user
+	// asked for the toggle next to the other opentui-only controls). It rides
+	// the same host write path as the Host zone rows. `buildBridgeItems`
+	// defaults an unset key to "on" and attaches the restart note.
+	const bridgeRows = buildBridgeItems(ctx.document, ctx.host).map(fromItem)
 	const rows = buildLocalItems({
 		merged: ctx.merged,
 		profile: ctx.profile,
@@ -326,7 +332,7 @@ export function buildOpentuiRows(ctx: SettingsRowContext): SettingsRow[] {
 				: row,
 		)
 		.map(fromItem)
-	return settingsRowsForMode(rows, ctx)
+	return settingsRowsForMode([...bridgeRows, ...rows], ctx)
 }
 
 export function buildHostRows(ctx: SettingsRowContext): SettingsRow[] {

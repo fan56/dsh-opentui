@@ -536,9 +536,11 @@ describe("settings modal: section model", () => {
 		}
 	})
 
-	test("opentui group is 18 rows (hintsLocale lives in General's language row)", () => {
+	// append-toggle-system-rows: the appendSystem bridge row is now the first
+	// opentui row (19 total); hintsLocale still lives in General's language row.
+	test("opentui group is 19 rows (hintsLocale lives in General's language row)", () => {
 		const rows = buildOpentuiRows(context())
-		expect(rows).toHaveLength(18)
+		expect(rows).toHaveLength(19)
 		expect(rows.some((row) => row.id === "hintsLocale")).toBe(false)
 		expect(rows.some((row) => row.id === "motion")).toBe(true)
 		expect(rows.at(-1)?.id).toBe("maxRoundsGrace")
@@ -1073,22 +1075,22 @@ describe("settings modal: real keys", () => {
 		}
 	})
 
-	test("opentui's 18 rows are all reachable with ↓ (P0-3, row 18 included)", async () => {
+	test("opentui's 19 rows are all reachable with ↓ (P0-3, last row included)", async () => {
 		// 24 terminal rows => an 18-row fixed frame => page size 6, so the
-		// 18-row section pages.
+		// 19-row section pages (appendSystem is the first row).
 		const { setup, frame } = await mount({ height: 24 })
 		try {
 			setup.mockInput.pressArrow("down") // nav: general → opentui
 			await settle(setup, 1)
 			setup.mockInput.pressArrow("right") // nav → rows
 			await settle(setup, 1)
-			for (let index = 0; index < 18; index += 1) {
+			for (let index = 0; index < 19; index += 1) {
 				setup.mockInput.pressArrow("down")
 				await settle(setup, 1)
 			}
-			// 18 rows, page 6: the cursor window flipped to the last page.
+			// 19 rows, page size 6: the cursor window flipped to the last page.
 			expect(frame()).toContain("maxRoundsGrace")
-			expect(frame()).toContain("13-18/18")
+			expect(frame()).toContain("19-19/19")
 			expect(frame()).not.toContain("themeMode")
 			setup.mockInput.pressEnter() // the LAST row opens its editor
 			await settle(setup)
@@ -1205,14 +1207,14 @@ describe("settings modal: real keys", () => {
 			},
 		})
 		try {
-			expect(short.frame()).toMatch(/1-6\/18/)
+			expect(short.frame()).toMatch(/1-6\/19/)
 			short.setup.mockInput.pressKey("\u001b[6~") // PgDn → next page
 			await settle(short.setup)
 			expect(sessionPages).toBe(1) // still 1: consumed by settings
-			expect(short.frame()).toMatch(/7-12\/18/)
+			expect(short.frame()).toMatch(/7-12\/19/)
 			short.setup.mockInput.pressKey("\u001b[5~") // PgUp → previous page
 			await settle(short.setup)
-			expect(short.frame()).toMatch(/1-6\/18/)
+			expect(short.frame()).toMatch(/1-6\/19/)
 			expect(sessionPages).toBe(1)
 		} finally {
 			await short.setup.dispose()
@@ -1437,7 +1439,7 @@ describe("settings modal: real keys", () => {
 		try {
 			setup.mockInput.pressKey(" ") // send = on → one immediate write
 			await settle(setup)
-			expect(frame()).toMatch(/1-6\/18/)
+			expect(frame()).toMatch(/1-6\/19/)
 			expect(calls.filter((call) => call.startsWith("configSave:"))).toHaveLength(1)
 
 			// A foreign layer on top: our handle is no longer `panels.top`.
@@ -1470,7 +1472,7 @@ describe("settings modal: real keys", () => {
 			setup.mockInput.pressKey("\u001b[6~")
 			await settle(setup)
 			expect(sessionPages).toBe(1)
-			expect(frame()).toMatch(/7-12\/18/)
+			expect(frame()).toMatch(/7-12\/19/)
 		} finally {
 			await setup.dispose()
 		}
