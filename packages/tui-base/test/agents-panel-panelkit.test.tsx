@@ -28,8 +28,13 @@ import {
 import { Keymap } from "../src/context/keymap"
 import { createTuiPanelKeymapHost } from "../src/context/panel-kit-host"
 import { AgentsPanel, agentsPanelOpen, openAgentsPanel } from "../src/routes/session/agents-panel"
-import type { SessionSeam } from "../src/seams/session"
-import type { SeamAgentRow } from "../src/seams/session"
+import type {
+	SeamAgentRow,
+	SeamSettingsDocument,
+	SeamSettingsMutateResult,
+	SeamSettingsOp,
+	SessionSeam,
+} from "../src/seams/session"
 import { bundledLocalesDir, loadLocales, setLanguages } from "@dsh-opentui/i18n"
 
 // The facet copy resolves through `t()` (T6 panel facet migration): boot the
@@ -62,21 +67,108 @@ function corpus(count: number): FakeAgent[] {
 interface FakeSeam {
 	seam: SessionSeam
 	writes: { name: string; field: string; value: string | null }[]
+	settingsMutates: { ns: string; ops: SeamSettingsOp[]; revision?: number }[]
+	registryState: {
+		revision: number
+		disabledAgents: string[]
+		agyEnabled: boolean
+		agyModel: string
+		agyThinking: string
+		agyBackground: boolean
+	}
 }
 
 interface FakeSeamOptions {
 	/** Land the model write, then reject the effort write (P2-3). */
 	failThinking?: boolean
+	/** Enable mock `seam.settings` backing `dsh-subagent-registry`. */
+	withSettings?: boolean
+	settingsSource?: "host" | "local-file"
+	settingsWritable?: boolean
+	omitRegistryNs?: boolean
+	initialRegistry?: Partial<FakeSeam["registryState"]>
+	/** Simulate one SETTINGS_CONFLICT before succeeding, injecting a concurrent change. */
+	conflictOnce?: (state: FakeSeam["registryState"]) => void
+	/** Simulate a non-conflict host mutate refusal (e.g. home patch override). */
+	mutateError?: string
 }
 
 function fakeSeam(rows: FakeAgent[], options: FakeSeamOptions = {}): FakeSeam {
 	const writes: { name: string; field: string; value: string | null }[] = []
+	const settingsMutates: { ns: string; ops: SeamSettingsOp[]; revision?: number }[] = []
+	const registryState: FakeSeam["registryState"] = {
+		revision: options.initialRegistry?.revision ?? 1,
+		disabledAgents: [...(options.initialRegistry?.disabledAgents ?? [])],
+		agyEnabled: options.initialRegistry?.agyEnabled ?? false,
+		agyModel: options.initialRegistry?.agyModel ?? "",
+		agyThinking: options.initialRegistry?.agyThinking ?? "",
+		agyBackground: options.initialRegistry?.agyBackground ?? true,
+	}
+	let conflictArmed = options.conflictOnce !== undefined
 	const corpus = rows.map((row) => ({ ...row }))
+	const settings: SessionSeam["settings"] | undefined =
+		options.withSettings === true
+			? {
+					describe: async (): Promise<SeamSettingsDocument> => ({
+						writable: options.settingsWritable ?? true,
+						hasDocument: true,
+						source: options.settingsSource ?? "host",
+						namespaces: options.omitRegistryNs === true
+							? [{ ns: "subagent", revision: 1, value: { maxActiveSubagents: 8, maxDepth: 1 } }]
+							: [
+									{
+										ns: "dsh-subagent-registry",
+										revision: registryState.revision,
+										value: {
+											disabledAgents: [...registryState.disabledAgents],
+											agyEnabled: registryState.agyEnabled,
+											agyModel: registryState.agyModel,
+											agyThinking: registryState.agyThinking,
+											agyBackground: registryState.agyBackground,
+										},
+									},
+								],
+					}),
+					mutate: async (ns: string, ops: SeamSettingsOp[], revision?: number): Promise<SeamSettingsMutateResult> => {
+						settingsMutates.push({ ns, ops, revision })
+						if (options.mutateError !== undefined) {
+							return { ok: false, conflict: false, error: options.mutateError }
+						}
+						if (conflictArmed) {
+							conflictArmed = false
+							registryState.revision += 1
+							options.conflictOnce?.(registryState)
+							return { ok: false, conflict: true, error: "SETTINGS_CONFLICT" }
+						}
+						if (ns === "dsh-subagent-registry") {
+							for (const op of ops) {
+								if (op.op !== "set" || op.path.length !== 1) continue
+								const key = op.path[0]
+								if (key === "disabledAgents" && Array.isArray(op.value)) {
+									registryState.disabledAgents = op.value.filter((v): v is string => typeof v === "string")
+								} else if (key === "agyEnabled" && typeof op.value === "boolean") {
+									registryState.agyEnabled = op.value
+								} else if (key === "agyModel" && typeof op.value === "string") {
+									registryState.agyModel = op.value
+								} else if (key === "agyThinking" && typeof op.value === "string") {
+									registryState.agyThinking = op.value
+								} else if (key === "agyBackground" && typeof op.value === "boolean") {
+									registryState.agyBackground = op.value
+								}
+							}
+							registryState.revision += 1
+						}
+						return { ok: true }
+					},
+				}
+			: undefined
+
 	const seam = {
 		modelCatalog: async () => [
 			{ providerID: "bigmodel", modelID: "glm-5.3" },
 			{ providerID: "other", modelID: "model" },
 		],
+		...(settings === undefined ? {} : { settings }),
 		agents: {
 			list: () => corpus,
 			dir: () => "/home/u/.dsh/agents",
@@ -107,7 +199,7 @@ function fakeSeam(rows: FakeAgent[], options: FakeSeamOptions = {}): FakeSeam {
 			officialCaps: async () => ({ maxActiveSubagents: 8, maxDepth: 1 }),
 		},
 	} as unknown as SessionSeam
-	return { seam, writes }
+	return { seam, writes, settingsMutates, registryState }
 }
 
 function PanelsProbe(props: { onReady: (api: PanelStackApi) => void }) {
@@ -169,8 +261,31 @@ async function mount(options: {
 	width?: number
 	height?: number
 	failThinking?: boolean
-}): Promise<{ setup: Awaited<ReturnType<typeof testRender>>; writes: FakeSeam["writes"]; frame: () => string }> {
-	const fake = fakeSeam(options.rows, { failThinking: options.failThinking })
+	withSettings?: boolean
+	settingsSource?: "host" | "local-file"
+	settingsWritable?: boolean
+	omitRegistryNs?: boolean
+	initialRegistry?: Partial<FakeSeam["registryState"]>
+	conflictOnce?: (state: FakeSeam["registryState"]) => void
+	mutateError?: string
+}): Promise<{
+	setup: Awaited<ReturnType<typeof testRender>>
+	seam: SessionSeam
+	writes: FakeSeam["writes"]
+	settingsMutates: FakeSeam["settingsMutates"]
+	registryState: FakeSeam["registryState"]
+	frame: () => string
+}> {
+	const fake = fakeSeam(options.rows, {
+		failThinking: options.failThinking,
+		withSettings: options.withSettings,
+		settingsSource: options.settingsSource,
+		settingsWritable: options.settingsWritable,
+		omitRegistryNs: options.omitRegistryNs,
+		initialRegistry: options.initialRegistry,
+		conflictOnce: options.conflictOnce,
+		mutateError: options.mutateError,
+	})
 	const setup = await testRender(
 		() => (
 			<Keymap.Provider config={keymapConfig}>
@@ -187,7 +302,14 @@ async function mount(options: {
 	await settle(setup)
 	openAgentsPanel(options.preselect)
 	await settle(setup)
-	return { setup, writes: fake.writes, frame: () => setup.captureCharFrame() }
+	return {
+		setup,
+		seam: fake.seam,
+		writes: fake.writes,
+		settingsMutates: fake.settingsMutates,
+		registryState: fake.registryState,
+		frame: () => setup.captureCharFrame(),
+	}
 }
 
 /** Flush the effect that consumes the open bridge, layout, and the deferred
@@ -605,6 +727,276 @@ describe("/agents panel-kit modal (8 layers)", () => {
 			setup.mockInput.pressKey("\u001b[5~") // PgUp now reaches the panel
 			await settle(setup)
 			expect(text(frame())).toContain("1-12/15")
+		} finally {
+			await setup.dispose()
+		}
+	})
+
+	test("host settings surfaces STATE column, built-in agy [ext], and Space/e toggle", async () => {
+		const summaries: (string | undefined)[] = []
+		const { setup, settingsMutates, registryState, frame } = await mount({
+			rows: corpus(2),
+			withSettings: true,
+			initialRegistry: { disabledAgents: ["agent01"], agyEnabled: false },
+			onClosed: (summary) => summaries.push(summary),
+		})
+		try {
+			await settleUntil(setup, () => text(frame()).includes("agy [ext]"))
+			const initial = text(frame())
+			expect(initial).toContain("STATE")
+			expect(initial).toContain("● on")
+			expect(initial).toContain("○ off")
+			expect(initial).toContain("agy [ext]")
+			expect(initial).toContain("external · background")
+
+			// Toggle agent00 off with Space
+			setup.mockInput.pressKey(" ")
+			await settleUntil(setup, () => text(frame()).includes("Agent 00 disabled"))
+			expect(registryState.disabledAgents).toContain("agent00")
+			expect(registryState.disabledAgents).toContain("agent01")
+
+			// Move to agy [ext] (row 2) and enable it with 'e'
+			setup.mockInput.pressArrow("down")
+			await settle(setup)
+			setup.mockInput.pressArrow("down")
+			await settle(setup)
+			setup.mockInput.pressKey("e")
+			await settleUntil(setup, () => text(frame()).includes("agy [ext] enabled"))
+			expect(registryState.agyEnabled).toBe(true)
+			expect(settingsMutates.at(-1)?.ops).toEqual([{ op: "set", path: ["agyEnabled"], value: true }])
+
+			setup.mockInput.pressEscape()
+			await settleUntil(setup, () => summaries.length > 0)
+			expect(summaries.at(-1)).toBe("Agents updated: agent00, agy")
+		} finally {
+			await setup.dispose()
+		}
+	})
+
+	test("external agy fields layer edits model, thinking, background, and refuses viewer", async () => {
+		const { setup, registryState, frame } = await mount({
+			rows: corpus(1),
+			withSettings: true,
+			preselect: "agy",
+			initialRegistry: { agyEnabled: true, agyModel: "", agyThinking: "", agyBackground: true },
+		})
+		try {
+			await settleUntil(setup, () => text(frame()).includes("agy [ext]"))
+			setup.mockInput.pressEnter() // fields for agy
+			await settle(setup)
+			const fields = text(frame())
+			expect(fields).toContain("✎ enabled")
+			expect(fields).toContain("✎ model")
+			expect(fields).toContain("✎ thinking")
+			expect(fields).toContain("✎ background")
+			expect(fields).toContain("external ACP agent")
+
+			// v refuses local prompt viewer
+			setup.mockInput.pressKey("v")
+			await settle(setup)
+			expect(text(frame())).toContain("external agent has no local system-prompt file")
+
+			// m opens agy model picker and persists agyModel
+			setup.mockInput.pressKey("m")
+			await settle(setup)
+			expect(text(frame())).toContain("gemini-4-neon")
+			setup.mockInput.pressArrow("down")
+			await settle(setup)
+			setup.mockInput.pressEnter()
+			await settleUntil(setup, () => text(frame()).includes("saved agy model → gemini-4-neon"))
+			expect(registryState.agyModel).toBe("gemini-4-neon")
+
+			// t opens thinking tiers and persists agyThinking
+			setup.mockInput.pressKey("t")
+			await settle(setup)
+			setup.mockInput.pressArrow("down") // low
+			await settle(setup)
+			setup.mockInput.pressEnter()
+			await settleUntil(setup, () => text(frame()).includes("saved agy thinking → low"))
+			expect(registryState.agyThinking).toBe("low")
+
+			// d toggles agyBackground
+			setup.mockInput.pressKey("d")
+			await settleUntil(setup, () => text(frame()).includes("background off"))
+			expect(registryState.agyBackground).toBe(false)
+		} finally {
+			await setup.dispose()
+		}
+	})
+
+	test("conflict retry re-describes fresh disabledAgents, preserves concurrent changes, and succeeds", async () => {
+		const { setup, settingsMutates, registryState, frame } = await mount({
+			rows: corpus(2),
+			withSettings: true,
+			initialRegistry: { disabledAgents: [] },
+			conflictOnce: (state) => {
+				// Concurrent writer disabled agent01 while we were toggling agent00
+				state.disabledAgents = ["agent01"]
+			},
+		})
+		try {
+			await settleUntil(setup, () => text(frame()).includes("agy [ext]"))
+			setup.mockInput.pressKey(" ")
+			await settleUntil(setup, () => text(frame()).includes("Agent 00 enabled") === false && text(frame()).includes("Agent 00 disabled"))
+			expect(settingsMutates).toHaveLength(2)
+			expect(registryState.disabledAgents).toEqual(["agent01", "agent00"])
+		} finally {
+			await setup.dispose()
+		}
+	})
+
+	test("zero local .md files with host registry lands on table showing agy [ext]", async () => {
+		const { setup, frame } = await mount({
+			rows: [],
+			withSettings: true,
+			initialRegistry: { agyEnabled: false },
+		})
+		try {
+			await settleUntil(setup, () => text(frame()).includes("agy [ext]"))
+			const flat = text(frame())
+			expect(flat).toContain("STATE")
+			expect(flat).toContain("agy [ext]")
+			expect(flat).toContain("○ off")
+		} finally {
+			await setup.dispose()
+		}
+	})
+
+	test("local-file / read-only settings degrade honestly without mutating", async () => {
+		const local = await mount({
+			rows: corpus(1),
+			withSettings: true,
+			settingsSource: "local-file",
+		})
+		try {
+			await settle(local.setup)
+			const flat = text(local.frame())
+			expect(flat).not.toContain("agy [ext]")
+			local.setup.mockInput.pressKey(" ")
+			await settle(local.setup)
+			expect(text(local.frame())).toContain("registry settings unavailable")
+			expect(local.settingsMutates).toHaveLength(0)
+		} finally {
+			await local.setup.dispose()
+		}
+
+		const ro = await mount({
+			rows: corpus(1),
+			withSettings: true,
+			settingsWritable: false,
+		})
+		try {
+			await settleUntil(ro.setup, () => text(ro.frame()).includes("agy [ext]"))
+			ro.setup.mockInput.pressKey(" ")
+			await settle(ro.setup)
+			expect(text(ro.frame())).toContain("host settings are read-only")
+			expect(ro.settingsMutates).toHaveLength(0)
+		} finally {
+			await ro.setup.dispose()
+		}
+	})
+
+	test("user-owned agy.md shadows built-in agy (no duplicate row)", async () => {
+		const { setup, frame } = await mount({
+			rows: [
+				...corpus(1),
+				{ name: "agy", displayName: "User Agy", deep: 1, file: "/tmp/agy.md" },
+			],
+			withSettings: true,
+		})
+		try {
+			await settleUntil(setup, () => text(frame()).includes("User Agy"))
+			const flat = text(frame())
+			expect(flat).toContain("User Agy")
+			expect(flat).not.toContain("agy [ext]")
+		} finally {
+			await setup.dispose()
+		}
+	})
+
+	test("host mutate refusal (home patch overlay) surfaces error, keeps state, and closes unchanged", async () => {
+		const summaries: (string | undefined)[] = []
+		const refusal = 'Configuration for "dsh-subagent-registry" is overridden by a home patch or command-line overlay'
+		const { setup, registryState, frame } = await mount({
+			rows: corpus(1),
+			withSettings: true,
+			preselect: "agy",
+			initialRegistry: { agyEnabled: true },
+			mutateError: refusal,
+			onClosed: (summary) => summaries.push(summary),
+		})
+		try {
+			await settleUntil(setup, () => text(frame()).includes("agy [ext]"))
+			setup.mockInput.pressKey(" ")
+			await settleUntil(setup, () => text(frame()).includes("overridden by a home patch"))
+			const flat = text(frame())
+			expect(flat).toContain(`✘ ${refusal}`)
+			expect(flat).toContain("● on")
+			expect(registryState.agyEnabled).toBe(true)
+
+			setup.mockInput.pressEscape()
+			await settleUntil(setup, () => summaries.length > 0)
+			expect(summaries.at(-1)).toBe("Agents unchanged.")
+		} finally {
+			await setup.dispose()
+		}
+	})
+
+	test("fields toggle, external agy limits layer, and reopen persistence round-trip", async () => {
+		const summaries: (string | undefined)[] = []
+		const { setup, registryState, frame } = await mount({
+			rows: corpus(1),
+			withSettings: true,
+			preselect: "agy",
+			initialRegistry: { agyEnabled: false, agyModel: "gemini-4-neon", agyThinking: "high", agyBackground: true },
+			onClosed: (summary) => summaries.push(summary),
+		})
+		try {
+			await settleUntil(setup, () => text(frame()).includes("agy [ext]"))
+
+			// Enter fields layer and toggle `enabled` with Enter on `✎ enabled`, then off with Space
+			setup.mockInput.pressEnter()
+			await settle(setup)
+			expect(text(frame())).toContain("✎ enabled")
+			setup.mockInput.pressEnter() // enables agy (cursor is on row 0 = enabled)
+			await settleUntil(setup, () => text(frame()).includes("agy [ext] enabled"))
+			expect(registryState.agyEnabled).toBe(true)
+
+			setup.mockInput.pressKey(" ") // disables agy again via Space inside fields
+			await settleUntil(setup, () => text(frame()).includes("agy [ext] disabled"))
+			expect(registryState.agyEnabled).toBe(false)
+
+			// Esc back to table, open limits layer (l) on agy [ext]
+			setup.mockInput.pressEscape()
+			await settle(setup)
+			setup.mockInput.pressKey("l")
+			await settle(setup)
+			const limits = text(frame())
+			expect(limits).toContain("target: agy [ext]")
+			expect(limits).not.toContain("maxRounds")
+			expect(limits).toContain("background")
+			expect(limits).toContain("maxActiveSubagents")
+			expect(limits).toContain("maxDepth")
+
+			// Toggle background via Enter on the limits row (row 0 = background)
+			setup.mockInput.pressEnter()
+			await settleUntil(setup, () => text(frame()).includes("background off"))
+			expect(registryState.agyBackground).toBe(false)
+
+			// Close manager completely, then reopen to verify persisted state reloads
+			setup.mockInput.pressEscape()
+			await settle(setup)
+			setup.mockInput.pressEscape()
+			await settleUntil(setup, () => summaries.length > 0)
+			expect(summaries.at(-1)).toBe("Agents updated: agy")
+
+			openAgentsPanel()
+			await settleUntil(setup, () => text(frame()).includes("agy [ext]"))
+			const reopened = text(frame())
+			expect(reopened).toContain("gemini-4-neon")
+			expect(reopened).toContain("high")
+			expect(reopened).toContain("○ off")
+			expect(reopened).not.toContain("external · background")
 		} finally {
 			await setup.dispose()
 		}

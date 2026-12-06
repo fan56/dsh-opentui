@@ -57,8 +57,8 @@ const FALLBACK = 'not mounted in this entry'
 // title + `esc` hint; the List paints its own column titles. The old inline
 // panel's `● Agents` / `⚙ Limits` glyph titles and the three-zone /settings
 // frame no longer exist, so the markers below are the new ones.
-const AGENT_TABLE_HEADER = /NAME\s+MODEL\s+THINK\s+DEEP\s+LIMITS/
-const AGENT_TABLE_HINT = 'enter open · l limits'
+const AGENT_TABLE_HEADER = /NAME\s+STATE\s+MODEL\s+THINK\s+DEEP\s+LIMITS/
+const AGENT_TABLE_HINT = 'enter open · space/e toggle · l limits'
 const AGENT_LIMITS_KEYS = ['maxRounds', 'background', 'maxActiveSubagents', 'maxDepth']
 const SETTINGS_SUBTITLE = 'section navigation · instant save · Esc walks back'
 /** Resting text of the action band's status line (instant-save contract). */
@@ -154,8 +154,8 @@ const agentTableBudget = (cols, rows) => {
   const inset = inner < 64 || rows - 4 < 20 ? 1 : 3
   return Math.max(20, inner - inset * 2)
 }
-const AGENT_TABLE_WIDTHS = [18, 30, 10, 5, 24]
-/** One table row split into its five declared cells (header gives the origin). */
+const AGENT_TABLE_WIDTHS = [18, 6, 28, 10, 6, 22]
+/** One table row split into its six declared cells (header gives the origin). */
 const agentTableCells = (headerLine, rowLine) => {
   const origin = panelInterior(headerLine).indexOf('NAME')
   if (origin < 0) return undefined
@@ -166,8 +166,8 @@ const agentTableCells = (headerLine, rowLine) => {
     bounds.push([at, at + width])
     at += width + 1
   }
-  const [name, model, think, deep, limits] = bounds.map(([from, to]) => cols.slice(from, to).join('').trim())
-  return { name, model, think, deep, limits }
+  const [name, state, model, think, deep, limits] = bounds.map(([from, to]) => cols.slice(from, to).join('').trim())
+  return { name, state, model, think, deep, limits }
 }
 /** Parsed table data rows (header + action-hint excluded). */
 const agentTableParsed = (out) => {
@@ -588,7 +588,7 @@ try {
         parsedTable.length >= 1 && parsedTable.every((row) => row.name !== '' && row.model !== ''),
         [`${parsedTable.length} rows`, `first: ${JSON.stringify(parsedTable[0] ?? {})}`])
       record('/agents table rows fill the THINK, DEEP and LIMITS cells',
-        parsedTable.every((row) => row.think !== '' && /^\d+$/.test(row.deep) && row.limits !== ''),
+        parsedTable.every((row) => row.state !== '' && row.think !== '' && /^(\d+|—)$/.test(row.deep) && row.limits !== ''),
         [`think cells: ${JSON.stringify(parsedTable.map((row) => row.think))}`,
           `deep cells: ${JSON.stringify(parsedTable.map((row) => row.deep))}`,
           `limits cells: ${JSON.stringify(parsedTable.map((row) => row.limits))}`])

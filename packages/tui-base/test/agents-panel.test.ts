@@ -11,6 +11,8 @@
 import { beforeAll, describe, expect, test } from "bun:test"
 import { createRoot } from "solid-js"
 import {
+	AGY_MODEL_FAMILIES,
+	AGY_THINKING_TIERS,
 	agentFieldContent,
 	agentFieldItems,
 	agentLimitsCell,
@@ -19,23 +21,29 @@ import {
 	agentName,
 	agentPickerItems,
 	agentEffortItems,
+	agentStateCell,
 	agentTableItem,
 	agentTableItems,
 	agentsPanelOpen,
 	agentsSummary,
+	agyPickerModels,
 	beginPickerFlow,
 	effortCursorFor,
+	extractRegistryAgentsState,
 	initialAgentLevel,
+	mergeRegistryAgents,
 	officialCapSettingsRow,
 	parseDeepInput,
 	parseMaxRoundsInput,
 	pickerSelectEffort,
 	pickerSelectModel,
+	planAgentEnableOps,
+	planExternalFieldOps,
 	preselectAgentIndex,
 	useAgentsPanelOpenState,
 	viewerWindow,
 } from "../src/routes/session/agents-panel"
-import type { SeamAgentRow, SeamEffortOption } from "../src/seams/session"
+import type { SeamAgentRow, SeamEffortOption, SeamSettingsDocument } from "../src/seams/session"
 import { bundledLocalesDir, loadLocales, setLanguages } from "@dsh-opentui/i18n"
 
 // The facet copy resolves through `t()` (T6 panel facet migration): boot the
@@ -258,5 +266,164 @@ describe("open-state lifetime", () => {
 		})
 		dispose()
 		expect(agentsPanelOpen()).toBe(false)
+	})
+})
+
+describe("registry toggles & built-in external agy models", () => {
+	function hostDoc(value: Record<string, unknown>, writable = true): SeamSettingsDocument {
+		return {
+			writable,
+			hasDocument: true,
+			source: "host",
+			namespaces: [{ ns: "dsh-subagent-registry", revision: 4, value }],
+		}
+	}
+
+	test("extractRegistryAgentsState rejects undefined, local-file, and missing namespace", () => {
+		expect(extractRegistryAgentsState(undefined).available).toBe(false)
+		expect(
+			extractRegistryAgentsState({
+				writable: true,
+				hasDocument: true,
+				source: "local-file",
+				namespaces: [{ ns: "dsh-subagent-registry", revision: 1, value: { agyEnabled: true } }],
+			}).available,
+		).toBe(false)
+		expect(
+			extractRegistryAgentsState({
+				writable: true,
+				hasDocument: true,
+				source: "host",
+				namespaces: [{ ns: "subagent", revision: 1, value: {} }],
+			}).available,
+		).toBe(false)
+	})
+
+	test("extractRegistryAgentsState extracts values and schema defaults on host doc", () => {
+		const state = extractRegistryAgentsState(
+			hostDoc({
+				disabledAgents: ["reviewer", 123, ""],
+				agyEnabled: true,
+				agyModel: " gemini-4-neon ",
+				agyThinking: "high",
+			}),
+		)
+		expect(state).toEqual({
+			available: true,
+			writable: true,
+			revision: 4,
+			disabledAgents: ["reviewer"],
+			agyEnabled: true,
+			agyModel: "gemini-4-neon",
+			agyThinking: "high",
+			agyBackground: true,
+		})
+	})
+
+	test("mergeRegistryAgents attaches enabled state and appends built-in agy when available", () => {
+		const registry = extractRegistryAgentsState(
+			hostDoc({ disabledAgents: ["reviewer"], agyEnabled: false, agyBackground: false }),
+		)
+		const merged = mergeRegistryAgents(rows, new Set(), registry)
+		expect(merged.map((r) => r.name)).toEqual(["workhorse", "reviewer", "agy"])
+		expect(merged[0]!.enabled).toBe(true)
+		expect(merged[1]!.enabled).toBe(false)
+		expect(merged[2]!).toMatchObject({
+			name: "agy",
+			displayName: "agy [ext]",
+			external: true,
+			enabled: false,
+			background: false,
+			deep: 0,
+		})
+	})
+
+	test("user-owned agy.md (valid or broken) shadows built-in external agy", () => {
+		const registry = extractRegistryAgentsState(hostDoc({ agyEnabled: true }))
+		const withValid = mergeRegistryAgents([...rows, { name: "agy", deep: 1, file: "/tmp/agy.md" }], new Set(), registry)
+		expect(withValid.filter((r) => r.name === "agy")).toHaveLength(1)
+		expect(withValid.find((r) => r.name === "agy")!.external).toBeUndefined()
+
+		const withBroken = mergeRegistryAgents(rows, new Set(["agy"]), registry)
+		expect(withBroken.some((r) => r.name === "agy")).toBe(false)
+	})
+
+	test("unavailable registry leaves file rows unchanged without fabricating agy", () => {
+		const merged = mergeRegistryAgents(rows, new Set(), extractRegistryAgentsState(undefined))
+		expect(merged).toEqual(rows)
+		expect(merged[0]!.enabled).toBeUndefined()
+	})
+
+	test("planAgentEnableOps toggles disabledAgents for file agents and both keys for agy", () => {
+		const current = extractRegistryAgentsState(hostDoc({ disabledAgents: ["reviewer"], agyEnabled: false }))
+		expect(planAgentEnableOps({ name: "workhorse" }, false, current)).toEqual([
+			{ op: "set", path: ["disabledAgents"], value: ["reviewer", "workhorse"] },
+		])
+		expect(planAgentEnableOps({ name: "reviewer" }, true, current)).toEqual([
+			{ op: "set", path: ["disabledAgents"], value: [] },
+		])
+		expect(planAgentEnableOps({ name: "agy", external: true }, true, current)).toEqual([
+			{ op: "set", path: ["agyEnabled"], value: true },
+		])
+		const withDisabledAgy = extractRegistryAgentsState(
+			hostDoc({ disabledAgents: ["reviewer", "agy"], agyEnabled: false }),
+		)
+		expect(planAgentEnableOps({ name: "agy", external: true }, true, withDisabledAgy)).toEqual([
+			{ op: "set", path: ["agyEnabled"], value: true },
+			{ op: "set", path: ["disabledAgents"], value: ["reviewer"] },
+		])
+		expect(planAgentEnableOps({ name: "agy", external: true }, false, current)).toEqual([
+			{ op: "set", path: ["agyEnabled"], value: false },
+			{ op: "set", path: ["disabledAgents"], value: ["reviewer", "agy"] },
+		])
+	})
+
+	test("planExternalFieldOps maps agy model, thinking, and background", () => {
+		expect(planExternalFieldOps("model", "gemini-4-neon")).toEqual([
+			{ op: "set", path: ["agyModel"], value: "gemini-4-neon" },
+		])
+		expect(planExternalFieldOps("model", "")).toEqual([{ op: "set", path: ["agyModel"], value: "" }])
+		expect(planExternalFieldOps("thinking", "xhigh")).toEqual([
+			{ op: "set", path: ["agyThinking"], value: "xhigh" },
+		])
+		expect(planExternalFieldOps("background", false)).toEqual([
+			{ op: "set", path: ["agyBackground"], value: false },
+		])
+	})
+
+	test("table item, field items, limits rows, and picker models handle external agy and enabled file rows", () => {
+		const registry = extractRegistryAgentsState(
+			hostDoc({ disabledAgents: ["reviewer"], agyEnabled: true, agyModel: "custom-family", agyThinking: "high" }),
+		)
+		const merged = mergeRegistryAgents(rows, new Set(), registry)
+		const fileItem = agentTableItem(merged[0]!)
+		expect(fileItem.cells?.state).toBe("● on")
+		const offItem = agentTableItem(merged[1]!)
+		expect(offItem.cells?.state).toBe("○ off")
+		const agyRow = merged[2]!
+		const agyItem = agentTableItem(agyRow)
+		expect(agyItem.cells).toMatchObject({
+			state: "● on",
+			model: "custom-family",
+			thinking: "high",
+			deep: "—",
+			limits: "external · background",
+		})
+		expect(agentStateCell({ name: "x", deep: 0, file: "" })).toBe("—")
+
+		expect(agentFieldItems(merged[0]!).map((i) => i.id)).toEqual(["enabled", "model", "thinking", "deep"])
+		expect(agentFieldItems(agyRow).map((i) => i.id)).toEqual(["enabled", "model", "thinking", "background"])
+		expect(agentFieldContent(agyRow).at(-1)).toContain("host dsh-subagent-registry settings")
+		expect(agentLimitsRows(agyRow, { maxActiveSubagents: 8, maxDepth: 1 }).map((r) => r.key)).toEqual([
+			"background",
+			"maxActiveSubagents",
+			"maxDepth",
+		])
+
+		const agyModels = agyPickerModels("custom-family")
+		expect(agyModels[0]).toEqual({ providerID: "acp", modelID: "", label: "(agy default)" })
+		expect(agyModels.some((m) => m.modelID === AGY_MODEL_FAMILIES[0])).toBe(true)
+		expect(agyModels.at(-1)).toEqual({ providerID: "acp", modelID: "custom-family" })
+		expect(AGY_THINKING_TIERS.map((t) => t.id)).toEqual(["low", "medium", "high", "xhigh"])
 	})
 })
