@@ -849,6 +849,20 @@ export function bridgeReplayRowsToSeamTranscript(
 		if (row.kind === "tool") {
 			return { kind: "tool", text: row.name, final: true, args: row.args, output: row.brief, ok: row.ok, ...seqProp }
 		}
+		// append-toggle-system-rows: injected rows MUST carry their provenance
+		// through the production resume/re-attach mapping. `source`/`name` are
+		// optional on SeamTranscriptRow, so dropping them here is a SILENT
+		// degradation (the label would fall back to "system" on every resume).
+		if (row.kind === "injected") {
+			return {
+				kind: "injected",
+				source: row.source,
+				...(row.name !== undefined ? { name: row.name } : {}),
+				text: row.text,
+				final: true,
+				...seqProp,
+			}
+		}
 		return { kind: row.kind, text: row.text, final: true, ...seqProp }
 	})
 	if (sessionId === undefined || sessionId === "" || sessionId === "unknown") return stored

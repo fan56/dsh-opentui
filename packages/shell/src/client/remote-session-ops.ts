@@ -35,7 +35,7 @@
  * newest first, capped.
  */
 
-import { blocksText } from "./remote-follow.ts"
+import { blocksText, NOTICE_SOURCE_KINDS } from "./remote-follow.ts"
 import { ASK_TOOL_NAME, parseAskCallArgs, parseAskAnswers, type ParsedAskQuestion } from "../features/ask-transcript.ts"
 import type { StoredTranscriptRow } from "./seam-types.ts"
 import type { MuxSocketFactory } from "./mux-frame.ts"
@@ -81,9 +81,27 @@ function projectJournalTranscript(
 	for (const entry of skip > 0 ? entries.slice(skip) : entries) {
 		if (entry.type === "user/message") {
 			const kind = sourceKind(entry.data)
-			if (kind !== undefined && kind !== "user") continue
 			const text = blocksText(entry.data.content)
-			if (text) items.push({ kind: "user", text, ...maybeSeq(entry.seq) })
+			if (!text) continue
+			if (kind === undefined || kind === "user") {
+				items.push({ kind: "user", text, ...maybeSeq(entry.seq) })
+			} else if (typeof kind === "string" && NOTICE_SOURCE_KINDS.has(kind)) {
+				// Pre-existing gap, NOT this slice's scope: notices have no
+				// stored shape on the resume path (only the live drain renders
+				// them). Keep dropping the record as before — the point of this
+				// guard is only to stop a notice source from degrading into an
+				// `injected` row (it must never take the injected branch below).
+				continue
+			} else if (typeof kind === "string") {
+				// append-toggle-system-rows: reverse the 2026-11 drop. Host
+				// injections (non-user source.kind) surface as foldable rows.
+				const source = entry.data.source as Record<string, unknown>
+				items.push({
+					kind: "injected", source: kind,
+					...(typeof source.name === "string" ? { name: source.name } : {}),
+					text, ...maybeSeq(entry.seq),
+				})
+			}
 		} else if (entry.type === "assistant/message") {
 			const text = assistantText(entry.data)
 			if (text) items.push({ kind: "assistant", text, ...maybeSeq(entry.seq) })

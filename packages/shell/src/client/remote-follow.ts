@@ -70,8 +70,12 @@ export interface RemoteTodoItem {
 
 /** One transcript row replayed after a re-attach (the wake-diff row shape). */
 export interface RemoteTranscriptRow {
-	kind: "user" | "assistant"
+	kind: "user" | "assistant" | "injected"
 	text: string
+	/** append-toggle-system-rows: injected rows carry the source.kind label
+	 * and optional source.name (skill) so re-attach matches live/resume. */
+	source?: string
+	name?: string
 }
 
 /** Tool result callback payload — `ToolRun` plus the optional image path. */
@@ -212,6 +216,21 @@ export function scanUsageChunk(chunk: Record<string, unknown>): {
 		cacheWrite: Math.max(num(u.cacheWriteTokens), num(u.cache_write_tokens), num(u.cacheWrite)),
 	}
 }
+
+/** `user/message` source kinds that are NOTICES, never host injections.
+ * SINGLE SOURCE for all three projections: the live drain
+ * (`journal-projection.ts`), resume (`remote-session-ops.ts`) and re-attach
+ * (`#foldSnapshotRecords` below) must agree here, or the same journal record
+ * changes row type depending on how the user arrived at the session.
+ * Home is this bottom module (it imports only mux-frame/remote-stream/record)
+ * to keep the dependency direction acyclic; `journal-projection.ts`
+ * re-exports it so existing call sites keep their import path. */
+export const NOTICE_SOURCE_KINDS: ReadonlySet<string> = new Set([
+	"subagent-settled",
+	"agent-message",
+	"team-message",
+	"webhook",
+])
 
 /** Concatenated text of the text blocks in a message content array (parity).
  * A plain-string content body (some tool-result adapters emit the flat
@@ -497,9 +516,24 @@ export class RemoteFollowSession {
 			if (type === "user/message") {
 				const source = asRecord(data.source)
 				const kind = source.kind
-				if (kind !== undefined && kind !== "user") continue
 				const text = blocksText(data.content)
-				if (text && replay) rows.push({ kind: "user", text })
+				if (text && replay) {
+					if (kind === undefined || kind === "user") {
+						rows.push({ kind: "user", text })
+					} else if (typeof kind === "string" && NOTICE_SOURCE_KINDS.has(kind)) {
+						// Pre-existing gap, NOT this slice's scope: the re-attach
+						// snapshot has no stored notice shape (only the live drain
+						// renders notices). Drop as before — this guard exists so a
+						// notice source never degrades into an `injected` row.
+					} else if (typeof kind === "string") {
+						// append-toggle-system-rows: reverse the 2026-11 drop — the
+						// re-attach path must match live drain + resume projections.
+						rows.push({
+							kind: "injected", source: kind, text,
+							...(typeof source.name === "string" ? { name: source.name } : {}),
+						})
+					}
+				}
 			} else if (type === "assistant/message") {
 				const message = asRecord(data.message)
 				const text = blocksText(message.content)

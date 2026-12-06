@@ -1304,5 +1304,8 @@
   "orchestrator.view.section.activity": "角色活动统计",
   "orchestrator.view.section.timeline": "角色切换时间线",
   "settings.row.appendSystem": "追加 system prompt",
-  "settings.note.appendSystemRestart": "关闭=新建与恢复的会话都不再注入 $DSH_HOME/APPEND_SYSTEM.md；重启 host 后生效"
+  "settings.note.appendSystemRestart": "关闭=新建与恢复的会话都不再注入 $DSH_HOME/APPEND_SYSTEM.md；重启 host 后生效",
+  "transcript.injected.folded": "ⓘ {label} · {lines} 行",
+  "transcript.injected.expand": "点击展开",
+  "transcript.injected.toggle": "展开或折叠最新的注入行"
 }

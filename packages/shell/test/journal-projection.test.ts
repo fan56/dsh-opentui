@@ -23,9 +23,18 @@ describe("event feed (seam-rows payload contract) — shared projector", () => {
 				{ type: "user/message", seq: 9, time: 0, data: { messageID: "m-9", source: { kind, form: "context" }, content: [{ type: "text", text }] } },
 				"ses-live",
 			)
-		expect(rec("runtime-context", "Current runtime context. This snapshot supersedes…")).toEqual([])
-		expect(rec("tool-registry", "You are repeating the exact same tool call")).toEqual([])
-		expect(rec("system-prompt", "sys")).toEqual([])
+		// append-toggle-system-rows: reverse the 2026-11 drop behavior —
+		// non-user sources are host injections and now paint as `injected`
+		// rows (decision: 00-preregistered-expected.md).
+		expect(rec("runtime-context", "Current runtime context. This snapshot supersedes…")).toEqual([
+			{ type: "message.updated", details: { id: "m-9", role: "injected", text: "Current runtime context. This snapshot supersedes…", sessionID: "ses-live", source: "runtime-context" } },
+		])
+		expect(rec("tool-registry", "You are repeating the exact same tool call")).toEqual([
+			{ type: "message.updated", details: { id: "m-9", role: "injected", text: "You are repeating the exact same tool call", sessionID: "ses-live", source: "tool-registry" } },
+		])
+		expect(rec("system-prompt", "sys")).toEqual([
+			{ type: "message.updated", details: { id: "m-9", role: "injected", text: "sys", sessionID: "ses-live", source: "system-prompt" } },
+		])
 		expect(rec("user", "hi")).toEqual([{ type: "message.updated", details: { id: "m-9", role: "user", text: "hi", sessionID: "ses-live" } }])
 		expect(rec("subagent-settled", "Background subagent sa_1 finished. **阻塞点**")).toEqual([
 			{ type: "message.updated", details: { id: "m-9", role: "notice", text: "Background subagent sa_1 finished. **阻塞点**", sessionID: "ses-live" } },

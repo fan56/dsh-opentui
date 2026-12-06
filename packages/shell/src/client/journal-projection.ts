@@ -34,15 +34,17 @@ import {
 } from "../features/ask-transcript.ts"
 import type { SeamSessionEvent } from "../../../tui-base/src/seams/session"
 import type { RemoteJournalEntry } from "./remote-session-ops.ts"
-import { blocksText, turnEndErrorMessage } from "./remote-follow.ts"
+import { blocksText, NOTICE_SOURCE_KINDS, turnEndErrorMessage } from "./remote-follow.ts"
 
 // Re-export kept for API parity with the pre-C3 module surface; the single
 // implementation lives in remote-follow.ts (live follow stream + projector).
 export { blocksText, turnEndErrorMessage }
 
 /** One durable journal record → seam-rows event shapes (0..n events).
- * Payload contracts are EXACTLY what seam-rows.ts apply() consumes. */
-export const NOTICE_SOURCE_KINDS: ReadonlySet<string> = new Set(["subagent-settled", "agent-message", "team-message", "webhook"])
+ * Payload contracts are EXACTLY what seam-rows.ts apply() consumes.
+ * NOTICE_SOURCE_KINDS now lives in remote-follow.ts (the bottom module all
+ * three projections import); re-exported here to keep this import path. */
+export { NOTICE_SOURCE_KINDS } from "./remote-follow.ts"
 
 function assistantTextValue(data: Record<string, unknown>): string {
 	if (typeof data.text === "string") return data.text.trim()
@@ -62,6 +64,22 @@ export function projectJournalRecord(entry: RemoteJournalEntry, sessionId: strin
 		}
 		if (typeof kind === "string" && NOTICE_SOURCE_KINDS.has(kind)) {
 			return [{ type: "message.updated", details: { id, role: "notice", text, sessionID: sessionId } }]
+		}
+		// append-toggle-system-rows: reverse the 2026-11 drop behavior. A
+		// non-user, non-NOTICE source.kind is a HOST INJECTION (system reminder
+		// / skill content) — surface it as a foldable injected row. Decision
+		// recorded in .proof/append-toggle-system-rows/00-preregistered-expected.md.
+		if (typeof kind === "string") {
+			return [{
+				type: "message.updated",
+				details: {
+					id, role: "injected", text, sessionID: sessionId,
+					source: kind,
+					...(typeof (source as Record<string, unknown>).name === "string"
+						? { name: (source as Record<string, unknown>).name }
+						: {}),
+				},
+			}]
 		}
 		return []
 	}

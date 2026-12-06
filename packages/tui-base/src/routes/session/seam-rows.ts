@@ -185,6 +185,20 @@ export type SeamRow =
 			entries: SeamAskEntry[]
 	  }
 	| {
+			/** append-toggle-system-rows: a host-injected user/message row
+			 * (`<system-reminder>` / `<skill_content>`). Folded by default to
+			 * one info line; `collapsed` is CLIENT-ONLY state (never journaled,
+			 * never persisted) toggled in place so the renderable is not
+			 * remounted. The label is `name` (skill) else `source` (kind). */
+			key: string
+			kind: "injected"
+			source: string
+			name?: string
+			text: string
+			final: true
+			collapsed: boolean
+	  }
+	| {
 			/** Durable or live `@aiwayds/dsh-orchestrator` Planner / Executor phase card. */
 			key: string
 			kind: "orchestrator-phase"
@@ -236,6 +250,19 @@ export function toStoredRow(stored: SeamTranscriptRow, index: number): SeamRow {
 		return { key, kind: "assistant", text: stored.text, final: stored.final }
 	}
 	if (kind === "user") return { key, kind: "user", text: stored.text, final: true }
+	// append-toggle-system-rows: injected rows keep their own view kind.
+	// Collapsed starts TRUE (client-only) and is toggled in place by the view.
+	if (stored.kind === "injected") {
+		return {
+			key,
+			kind: "injected",
+			source: stored.source ?? "system",
+			...(stored.name !== undefined ? { name: stored.name } : {}),
+			text: stored.text,
+			final: true,
+			collapsed: true,
+		}
+	}
 	return { key, kind: "assistant", text: stored.text, final: stored.final }
 }
 
@@ -642,6 +669,29 @@ export function createSeamRows(
 			if (text.trim() !== "") upsert({ key: `notice:${id}`, kind: "assistant", text, final: true })
 			return
 		}
+		// append-toggle-system-rows: host-injected user/message rows become
+		// their own foldable view kind. `details` is structural (unknown on the
+		// seam event) — read role/source/name defensively like the notice/user
+		// branches above. A re-delivery upserts by the SAME id key so live and
+		// journal replay converge on ONE row.
+		if (event.type === "message.updated" && details.role === "injected") {
+			const id = typeof details.id === "string" ? details.id : `local-${++liveOrdinal}`
+			const text = typeof details.text === "string" ? details.text : ""
+			if (text.trim() === "") return
+			const source = typeof details.source === "string" ? details.source : "system"
+			const name = typeof details.name === "string" ? details.name : undefined
+			const key = `injected:${id}`
+			// Preserve an existing collapsed toggle: a re-delivered row must not
+			// snap back to folded while the reader has it open.
+			const existing = rows.find((row) => row.key === key)
+			upsert({
+				key, kind: "injected", source,
+				...(name !== undefined ? { name } : {}),
+				text, final: true,
+				collapsed: existing?.kind === "injected" ? existing.collapsed : true,
+			})
+			return
+		}
 		if (event.type === "message.updated" && details.role === "user") {
 			const id = typeof details.id === "string" ? details.id : `local-${++liveOrdinal}`
 			const text = typeof details.text === "string" ? details.text : ""
@@ -1032,7 +1082,21 @@ export function createSeamRows(
 			})
 	}
 
-	return { rows, hydrated, load, hydrate, apply, send, applySubagentViews, orchestratorState }
+	/**
+	 * append-toggle-system-rows: flip an injected row's client-only fold state
+	 * IN PLACE (produce, never replace) so the row's renderable is not
+	 * remounted. No-op for any other kind — the caller passes the exact row key.
+	 */
+	function toggleInjected(key: string): void {
+		setRows(
+			produce((draft) => {
+				const row = draft.find((item) => item.key === key)
+				if (row?.kind === "injected") row.collapsed = !row.collapsed
+			}),
+		)
+	}
+
+	return { rows, hydrated, load, hydrate, apply, send, applySubagentViews, orchestratorState, toggleInjected }
 }
 
 /** The projection handle a page shares between transcript and composer. */

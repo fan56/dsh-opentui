@@ -389,6 +389,34 @@ export function Transcript(props: TranscriptProps) {
 	 * answer text. See `AskReplayBlock`. */
 	const askRow = (row: Extract<SeamRow, { kind: "ask" }>) => <AskReplayBlock row={row} />
 
+	/** append-toggle-system-rows: a host-injected row (system reminder /
+	 * skill content). Folded to ONE info line by default; click or the `i`
+	 * shortcut toggles the fold in place (no remount). Expanded text is PLAIN
+	 * text — never markdown — so `<system-reminder>` / `<skill_content>` stay
+	 * literal on screen. */
+	const injectedRow = (row: Extract<SeamRow, { kind: "injected" }>) => {
+		// `||` not `??`: an empty-string name must fall back to the source kind,
+		// otherwise the fold line renders as `ⓘ  · N lines` with no label.
+		const label = row.name || row.source
+		const lineCount = () => row.text.split("\n").length
+		const toggle = () => {
+			if (renderer.getSelection()?.getSelectedText()) return
+			projection.toggleInjected(row.key)
+		}
+		return (
+			<box flexDirection="column" flexShrink={0}>
+				<text fg={color.system()} onMouseUp={toggle}>
+					{t("transcript.injected.folded", { label, lines: String(lineCount()) })}
+				</text>
+				<Show when={!row.collapsed}>
+					<text fg={color.text()} wrapMode="word" paddingLeft={2}>
+						{row.text}
+					</text>
+				</Show>
+			</box>
+		)
+	}
+
 	// Batch D1: tool/reasoning rows stay in the store (the widgets dock reads
 	// them there) but never paint in the flow — the visible feed is the
 	// tui-pi chat-clean set. Batch D2: the subagent tree moved to the
@@ -493,6 +521,31 @@ export function Transcript(props: TranscriptProps) {
 	const keymap = Keymap.useOptional()
 	const liveToBottomKeys = keymap ? Keymap.useShortcut("session.scroll.to_bottom") : undefined
 	const toBottomKeys = () => liveToBottomKeys?.() ?? keybindLabel(TuiKeybind.defaultValue("session.scroll.to_bottom"))
+
+	// append-toggle-system-rows: keyboard path for the fold. `i` toggles the
+	// NEWEST injected row (mouse click toggles any specific row). Deliberately
+	// a literal bind instead of a new TuiKeybind definition — adding a config
+	// key would expand the schema out of scope; the composer guard matches the
+	// other layers so typing `i` never fires this. FLAGGED for oldfox review.
+	// `createLayer` calls useValue() and THROWS without a Provider — bare FT
+	// harnesses mount Transcript without one. Provider presence is fixed for
+	// the component's lifetime (useOptional's contract), so gating is safe.
+	if (keymap) {
+		Keymap.createLayer(() => ({
+			enabled: () => renderer.currentFocusedEditor === null,
+			commands: [{
+				id: "session.toggle.injected",
+				// Neutral key: "click to expand" would be wrong for a keyboard command.
+			title: t("transcript.injected.toggle"),
+				group: "Session",
+				bind: "i",
+				run: () => {
+					const newest = [...projection.rows].reverse().find((row) => row.kind === "injected")
+					if (newest) projection.toggleInjected(newest.key)
+				},
+			}],
+		}))
+	}
 	const hintText = () => {
 		const keys = toBottomKeys()
 		const count = newRows()
@@ -548,6 +601,8 @@ export function Transcript(props: TranscriptProps) {
 				return <text fg={color.system()}>{row.text}</text>
 			case "ask":
 				return askRow(row)
+			case "injected":
+				return injectedRow(row)
 			case "orchestrator-phase":
 				return <OrchestratorPhaseCard entry={row.entry} />
 			case "orchestrator-final":
