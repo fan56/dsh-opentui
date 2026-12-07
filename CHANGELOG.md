@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.32.7] - 2026-12-07
+
+### Fixed
+
+- Restore Planner, Executor, and Final orchestrator cards on staged/resumed sessions and live turns by falling back to `stagedSessionId` in `v2-entry.tsx`, accepting `orchestrator.replay` during `load()` and reconciling post-turn `storedTranscript` replays in `seam-rows.ts`, forwarding `journal.replay` timestamps and `turn/end` abort reasons from the bridge, and handling lazy phase card opens / aborted turn seals in `OrchestratorStateFold`.
+
+### Changed
+
+- Redesign `OrchestratorPhaseCard` and `OrchestratorFinalCard` for OpenTUI with 4-sided rounded accent borders (`╭─╮ │ ╰─╯`), theme-adaptive layered surfaces (`cardBg` / `headerBg` / `insetBg`), WCAG-checked solid role pills, Executor Todo progress bars, recessed ask/reply panels, click-to-collapse headers, and clickable `点击详情 ▸` / `Details ▸` inspector chips (removing `Alt+O` shortcut labels from visible card/dock UI).
+
 ## [0.32.6] - 2026-12-07
 
 ### Fixed

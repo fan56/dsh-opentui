@@ -225,4 +225,61 @@ describe("BridgeSessionSeam orchestrator integration (E2)", () => {
 			rmSync(home, { recursive: true, force: true })
 		}
 	})
+
+	test("preserves BridgeReplayRow.time in orchestrator.replay and clears orchActive on aborted/error", async () => {
+		const replayRows: BridgeReplayRow[] = [
+			{
+				seq: 1,
+				time: 1700000001000,
+				type: "plugin:dsh-orchestrator/role",
+				payload: {
+					role: "planner",
+					prev: null,
+					reason: "user",
+					plan: null,
+					notes: null,
+					reviewRound: 0,
+					selection: { provider: "zai", model: "glm-5.4" },
+				},
+			},
+			{ seq: 2, time: 1700000002000, type: "assistant/message", payload: { message: { content: [{ type: "text", text: "muted" }] } } },
+			{
+				seq: 3,
+				time: 1700000003000,
+				type: "plugin:dsh-orchestrator/role",
+				payload: {
+					role: "planner",
+					prev: "planner",
+					reason: "aborted",
+					plan: null,
+					notes: null,
+					reviewRound: 0,
+					selection: { provider: "zai", model: "glm-5.4" },
+				},
+			},
+			{ seq: 4, time: 1700000004000, type: "assistant/message", payload: { message: { content: [{ type: "text", text: "visible after abort" }] } } },
+		]
+		const projected = bridgeReplayRowsToSeamTranscript(replayRows, 0, "sess-orch-time")
+		expect(projected).toEqual([{ kind: "assistant", text: "visible after abort", final: true, seq: 4 }])
+
+		const mock = createMockTransport(replayRows)
+		const home = mkdtempSync(join(tmpdir(), "dsh-orch-time-"))
+		const seam = new BridgeSessionSeam({
+			transport: mock.transport,
+			ctx: { logger: { info() {}, warn() {}, error() {} } },
+			dshHome: home,
+		})
+		const events: SeamSessionEvent[] = []
+		seam.onSessionEvent((e) => events.push(e))
+		try {
+			await seam.storedTranscript("sess-orch-time")
+			const replayEv = events.find((e) => e.type === "orchestrator.replay")
+			const rows = (replayEv?.details as { rows?: Array<{ time?: number }> } | undefined)?.rows
+			expect(rows?.[0]?.time).toBe(1700000001000)
+			expect(rows?.[2]?.time).toBe(1700000003000)
+		} finally {
+			await seam.dispose()
+			rmSync(home, { recursive: true, force: true })
+		}
+	})
 })

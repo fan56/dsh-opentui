@@ -204,6 +204,8 @@ export type TranscriptProps = {
 	renderNode?: (node: any) => any
 	/** Upstream syntax style (vendored app: `useThemes().currentSyntax`). */
 	syntaxStyle?: SyntaxStyle
+	/** Optional handler to open the Orchestrator Inspector from inline cards. */
+	onOrchestratorInspect?: () => void
 		/** Bottom slot: the composer (legacy hosts). The v2 page passes the
 		 * composer to the page-root dock seat instead, so a dock can take this
 		 * position as a sibling of the transcript (spec §2). */
@@ -614,13 +616,21 @@ export function Transcript(props: TranscriptProps) {
 			case "injected":
 				return injectedRow(row)
 			case "orchestrator-phase":
-				return <OrchestratorPhaseCard entry={row.entry} />
+				return (
+					<OrchestratorPhaseCard
+						entry={row.entry}
+						syntaxStyle={syntaxStyle()}
+						renderNode={skinRenderNode(row.key, row.entry.closedSeq !== null, props.renderNode, renderer, color.codeBorder())}
+						onInspect={props.onOrchestratorInspect}
+					/>
+				)
 			case "orchestrator-final":
 				return (
 					<OrchestratorFinalCard
 						entry={row.entry}
 						syntaxStyle={syntaxStyle()}
 						renderNode={skinRenderNode(row.key, true, props.renderNode, renderer, color.codeBorder())}
+						onInspect={props.onOrchestratorInspect}
 					/>
 				)
 			default:

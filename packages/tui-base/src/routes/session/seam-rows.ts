@@ -297,6 +297,7 @@ export function createSeamRows(
 	const orchestratorFold = new OrchestratorStateFold()
 	const [orchestratorState, setOrchestratorState] = createSignal<OrchestratorState>(orchestratorFold.getState())
 	let orchestratorSessionId = ""
+	let loadingSessionId: string | undefined
 
 	function publishOrchestratorState() {
 		const s = orchestratorFold.getState()
@@ -350,9 +351,9 @@ export function createSeamRows(
 	 * timer can never hide a same-key row of the next session (no ghost
 	 * lines). The docks' visibility state is timestamp-derived, so dropping
 	 * the timers plus the empty/hydrated row set is the whole cleanup. */
-	function hydrate(stored: SeamTranscriptRow[]) {
+	function hydrate(stored: SeamTranscriptRow[], loadedSessionId?: string) {
 		clearDockFadeTimers()
-		const currentId = sessionID()
+		const currentId = loadedSessionId ?? sessionID()
 		if (orchestratorSessionId !== "" && currentId !== orchestratorSessionId) {
 			orchestratorFold.reset()
 			orchestratorSessionId = ""
@@ -395,10 +396,11 @@ export function createSeamRows(
 			hydrate([])
 			return Promise.resolve()
 		}
+		loadingSessionId = id
 		return seam
 			.storedTranscript(id)
 			.then((stored) => {
-				if (sessionIdOverride !== undefined || sessionID() === id) hydrate(stored)
+				if (sessionIdOverride !== undefined || sessionID() === id) hydrate(stored, id)
 			})
 			.catch((error: unknown) => {
 				// A failed read never clears rows already on screen (the
@@ -412,8 +414,11 @@ export function createSeamRows(
 				console.warn(`[seam-rows] transcript read failed for ${id}`)
 				if (!hydrated()) {
 					const message = error instanceof Error ? error.message : String(error)
-					hydrate([{ kind: "assistant", text: `error: transcript read failed (${message})`, final: true }])
+					hydrate([{ kind: "assistant", text: `error: transcript read failed (${message})`, final: true }], id)
 				}
+			})
+			.finally(() => {
+				if (loadingSessionId === id) loadingSessionId = undefined
 			})
 	}
 
@@ -609,15 +614,31 @@ export function createSeamRows(
 
 	function apply(event: SeamSessionEvent) {
 		const details = (event.details ?? {}) as Record<string, unknown>
-		if (typeof details.sessionID === "string" && details.sessionID !== sessionID()) return
+		const eventSessionId = typeof details.sessionID === "string" ? details.sessionID : undefined
+		const matchesActiveSession =
+			eventSessionId === undefined
+			|| eventSessionId === sessionID()
+			|| (event.type === "orchestrator.replay" && loadingSessionId !== undefined && eventSessionId === loadingSessionId)
+		if (!matchesActiveSession) return
 		if (event.type === "orchestrator.replay") {
 			const reset = details.reset !== false
 			const replayRows = Array.isArray(details.rows) ? (details.rows as OrchestratorSessionEvent[]) : []
-			orchestratorSessionId = typeof details.sessionID === "string" ? details.sessionID : sessionID()
+			orchestratorSessionId = eventSessionId ?? sessionID()
 			const changed = orchestratorFold.replayRows(replayRows, reset)
 			if (changed || reset) publishOrchestratorState()
-			if (!reset) {
-				for (const card of orchestratorFold.getState().cards) {
+			if (loadingSessionId === undefined) {
+				const cards = orchestratorFold.getState().cards
+				if (reset) {
+					const nextKeys = new Set(cards.map((card) => card.key))
+					const staleKeys = new Set<string>()
+					for (const row of rows) {
+						if ((row.kind === "orchestrator-phase" || row.kind === "orchestrator-final") && !nextKeys.has(row.key)) {
+							staleKeys.add(row.key)
+						}
+					}
+					if (staleKeys.size > 0) dropRows(staleKeys)
+				}
+				for (const card of cards) {
 					upsertOrchestratorCard(card)
 				}
 			}

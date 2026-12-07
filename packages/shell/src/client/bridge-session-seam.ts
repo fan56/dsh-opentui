@@ -581,6 +581,7 @@ function unsupported(capability: string): never {
 export interface BridgeReplayRow {
 	seq: number
 	type: string
+	time?: number
 	payload: unknown
 }
 
@@ -806,7 +807,7 @@ function filterOrchestratorReplayEntries(
 		if (entry.type === "plugin:dsh-orchestrator/role") {
 			const role = entry.data.role
 			const reason = typeof entry.data.reason === "string" ? entry.data.reason : undefined
-			orchActive = (role === "planner" || role === "executor") && reason !== "done"
+			orchActive = (role === "planner" || role === "executor") && reason !== "done" && reason !== "aborted" && reason !== "error"
 		} else if (entry.type === "plugin:dsh-orchestrator/phase") {
 			if (entry.data.status === "start" || entry.data.status === "continue") orchActive = true
 		} else if (entry.type === "plugin:dsh-orchestrator/completion") {
@@ -833,7 +834,7 @@ export function bridgeReplayRowsToSeamTranscript(
 	const entries: RemoteJournalEntry[] = rows.map((row) => ({
 		type: row.type,
 		seq: row.seq,
-		time: 0,
+		time: typeof row.time === "number" && Number.isFinite(row.time) ? row.time : 0,
 		data: asRecord(row.payload),
 	}))
 	const hasOrchestrator = rows.some((row) => row.type.startsWith("plugin:dsh-orchestrator/"))
@@ -1130,7 +1131,12 @@ export function bridgeReplayRowsToSeamEvents(
 	}
 	const toolCalls = new Map<string, { seq: number; name: string; args: string }>()
 	for (const row of rows) {
-		const entry: RemoteJournalEntry = { type: row.type, seq: row.seq, time: 0, data: asRecord(row.payload) }
+		const entry: RemoteJournalEntry = {
+			type: row.type,
+			seq: row.seq,
+			time: typeof row.time === "number" && Number.isFinite(row.time) ? row.time : 0,
+			data: asRecord(row.payload),
+		}
 		for (const event of projectJournalRecord(entry, sessionId)) push(event)
 		const data = entry.data
 		if (row.type === "tool/call") {
@@ -5630,7 +5636,7 @@ export class BridgeSessionSeam implements SessionSeam {
 		return rows.map((row) => ({
 			type: row.type,
 			seq: row.seq,
-			time: 0,
+			time: typeof row.time === "number" && Number.isFinite(row.time) ? row.time : 0,
 			data: asRecord(row.payload),
 		}))
 	}
@@ -5783,7 +5789,7 @@ export class BridgeSessionSeam implements SessionSeam {
 				reset,
 				rows: rows.map((row) => ({
 					seq: row.seq,
-					time: 0,
+					time: typeof row.time === "number" && Number.isFinite(row.time) ? row.time : 0,
 					type: row.type,
 					data: asRecord(row.payload),
 				})),

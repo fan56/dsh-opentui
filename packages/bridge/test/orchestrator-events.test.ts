@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import {
+	forwardOrchestratorEvent,
+	initOrchestratorTracking,
 	isOrchestratorActivationRow,
 	projectModelSelectionFrame,
 	projectOrchestratorEventData,
@@ -75,5 +77,38 @@ describe("bridge orchestrator-events projection (E1)", () => {
 				content: [{ type: "reasoning" }, { type: "text", text: "Completed step 1" }],
 			},
 		})
+	})
+
+	test("projects turn/end reason.kind and seeds tracking from snapshotEvents on init", () => {
+		expect(
+			projectOrchestratorEventData("turn/end", {
+				turn: 2,
+				reason: { kind: "aborted", reason: { kind: "user" } },
+			}),
+		).toEqual({ reason: { kind: "aborted" } })
+		expect(projectOrchestratorEventData("turn/end", { turn: 1 })).toEqual({})
+
+		const emitted: Array<{ type: string; payload: unknown }> = []
+		const binding = initOrchestratorTracking({
+			sessionId: "sess-snap",
+			handle: {
+				agent: {
+					model: { current: () => ({ provider: "zai", model: "glm-5.4" }) },
+					session: {
+						snapshotEvents: () => [
+							{ type: "plugin:dsh-orchestrator/role", data: { role: "planner", reason: "activate" } },
+						],
+					},
+				},
+			},
+		})
+		forwardOrchestratorEvent(
+			binding,
+			"sess-snap",
+			{ seq: 5, time: 123, type: "step/start", data: {} },
+			(type, payload) => emitted.push({ type, payload }),
+		)
+		expect(emitted).toHaveLength(1)
+		expect(emitted[0]?.type).toBe("orchestrator.event")
 	})
 })
