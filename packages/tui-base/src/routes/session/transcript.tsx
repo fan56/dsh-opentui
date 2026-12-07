@@ -48,6 +48,7 @@ import { createSeamRows, type SeamRow, type SeamRows } from "./seam-rows"
 import { splitRecommended } from "./ask-options"
 import type { ComposerPendingRow } from "./composer-state"
 import { useThemeOptional, useThemesOptional } from "../../context/theme"
+import { useIsPageOwner } from "../../context/input-ownership"
 import { Keymap } from "../../context/keymap"
 import { t } from "../../i18n"
 import { TuiKeybind } from "../../config/keybind"
@@ -55,6 +56,7 @@ import { motionAnimationRunning, motionDecorationsEnabled, motionFrameRate } fro
 import { transcriptFrame, unfocusedBorderColor } from "../../skin/semantic"
 import { mixSkinColor, skinFadeInColor, skinFaintColor, SKIN_FADE_IN_MS, SKIN_PULSE_DIM } from "./widgets-dock"
 import { OrchestratorFinalCard, OrchestratorPhaseCard } from "./orchestrator-cards"
+import { skillsPanelOpen } from "./skills-panel"
 import {
 	awayFromBottom,
 	keybindLabel,
@@ -282,6 +284,7 @@ export function Transcript(props: TranscriptProps) {
 	// and the subagent tree (the docks own their width budgets now) — the
 	// transcript's reactive-dimensions read left with them.
 	const theme = useThemeOptional()
+	const pageOwns = useIsPageOwner()
 	const dimensions = useTerminalSize()
 	// Pane-focus frame: the SAME compact rule as the composer (≤30 rows →
 	// left/right rules only, zero rows; >30 rows → full frame + title).
@@ -544,11 +547,12 @@ export function Transcript(props: TranscriptProps) {
 	// the component's lifetime (useOptional's contract), so gating is safe.
 	if (keymap) {
 		Keymap.createLayer(() => ({
-			enabled: () => renderer.currentFocusedEditor === null,
+			capture: "main",
+			enabled: () => pageOwns() && !skillsPanelOpen() && renderer.currentFocusedEditor === null,
 			commands: [{
 				id: "session.toggle.injected",
 				// Neutral key: "click to expand" would be wrong for a keyboard command.
-			title: t("transcript.injected.toggle"),
+				title: t("transcript.injected.toggle"),
 				group: "Session",
 				bind: "i",
 				run: () => {

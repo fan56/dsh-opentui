@@ -2662,5 +2662,49 @@ describe("workspace-scoped /permission persistence", () => {
 		expect(seam.permissionSwitchCalls).toHaveLength(0)
 		expect(ctx.lines[0]).toContain("saved for this workspace")
 	})
+
+	test("reload() runs before say() on /permission and /preset so feedback is not wiped", async () => {
+		const permSeam = new RecordingSeam()
+		const permEvents: string[] = []
+		const permCtx = makeCtx(permSeam)
+		permCtx.say = (text) => {
+			permEvents.push(`say:${text}`)
+			permCtx.lines.push(text)
+		}
+		permCtx.reload = () => {
+			permEvents.push("reload")
+			permCtx.lines.length = 0
+		}
+		await permCmd().run(permCtx, "workspace-write")
+		expect(permEvents[0]).toBe("reload")
+		expect(permCtx.lines.length).toBeGreaterThan(0)
+		expect(permCtx.lines[0]).toContain("permission preset set to workspace-write")
+
+		const presetSeam = new RecordingSeam()
+		const presetEvents: string[] = []
+		const presetCtx = makeCtx(presetSeam, "switch")
+		presetCtx.seam = {
+			...presetSeam.seam,
+			preset: {
+				list: async () => [
+					{ id: "default", name: "Default" },
+					{ id: "dev", name: "Developer" },
+				],
+				currentId: async () => "default",
+				select: async () => true,
+			},
+		}
+		presetCtx.say = (text) => {
+			presetEvents.push(`say:${text}`)
+			presetCtx.lines.push(text)
+		}
+		presetCtx.reload = () => {
+			presetEvents.push("reload")
+			presetCtx.lines.length = 0
+		}
+		await coreCommands().find((c) => c.name === "/preset")!.run(presetCtx, "dev")
+		expect(presetEvents[0]).toBe("reload")
+		expect(presetCtx.lines).toEqual(["preset → Developer (new session)"])
+	})
 })
 

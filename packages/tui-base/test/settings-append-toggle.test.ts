@@ -22,7 +22,7 @@ import {
 	planHostWrite,
 } from "../src/routes/session/settings-panel"
 import { buildOpentuiRows, buildHostRows } from "../src/routes/session/settings-modal"
-import type { SeamSettingsDocument, SeamSettingsRow } from "../src/src/seams/session"
+import type { SeamSettingsDocument, SeamSettingsRow } from "../src/seams/session"
 
 beforeAll(() => {
 	const { languages } = loadLocales({ bundledDir: bundledLocalesDir() })

@@ -76,7 +76,7 @@ import {
 } from "../src/routes/session/slash-palette"
 import { buildSlashDeps } from "../src/routes/session/slash-deps"
 import { presetLabelFor, coreCommands, mergeHostCommands, type PickOneExtras } from "../src/routes/session/commands"
-import type { SeamHostCommandRow } from "../src/seams/session"
+import type { SeamHostCommandRow, SessionSeam } from "../src/seams/session"
 import { join } from "node:path"
 import { agentsHomeEnvWarning, discoverSkills, resolveAgentsHome, withSkillCommands, type SkillRow } from "../src/routes/session/skills-source"
 import { SkillsPanel, openSkillsPanel } from "../src/routes/session/skills-panel"
@@ -296,6 +296,7 @@ function V2SessionPageBody(props: {
 	// events into the three-state footer, the composer-disable gate and the
 	// persistent banner. The page owns no copy: texts are t() getters.
 	const [bridgeStatus, setBridgeStatus] = createSignal<"ready" | "recovering" | "dead">("ready")
+	const [composerDisabled, setComposerDisabled] = createSignal(false)
 	// The controller is installed here but /new needs the slash host created
 	// below, so the new-session action rides a holder assigned later. Quit is
 	// the boot-owned path and resolves straight through props.quit.
@@ -358,7 +359,12 @@ function V2SessionPageBody(props: {
 	// "recovering" (and back to ready/failed) WITHOUT any seam event, so this
 	// subscription is the single source of truth for the footer — including the
 	// auto `bridge.dead` event path (dead), which the controller also emits.
-	onCleanup(recovery.subscribe(() => setBridgeStatus(recovery.footerStatus)))
+	onCleanup(
+		recovery.subscribe(() => {
+			setBridgeStatus(recovery.footerStatus)
+			setComposerDisabled(recovery.composerDisabled)
+		}),
+	)
 	const [now, setNow] = createSignal(new Date())
 	// Composer context row (user feedback batch): a bump re-reads the git
 	// branch above the input box. Session switches (/new → clear, /fork /
@@ -577,20 +583,19 @@ function V2SessionPageBody(props: {
 					: []),
 		]
 		dialog.replace(
-			() => (
-				<DialogConfirm
-					title={t("turn.stop.confirmTitle")}
-					message={t("turn.stop.confirmMessage", { parts: parts.join(", ") })}
-					label={{ confirm: t("turn.stop.confirmLabel"), cancel: t("turn.stop.cancelLabel") }}
-					onConfirm={() => {
+			() =>
+				createComponent(DialogConfirm, {
+					title: t("turn.stop.confirmTitle"),
+					message: t("turn.stop.confirmMessage", { parts: parts.join(", ") }),
+					label: { confirm: t("turn.stop.confirmLabel"), cancel: t("turn.stop.cancelLabel") },
+					onConfirm: () => {
 						turnAborted = true
 						// Stop the main turn AND every live subagent through the
 						// shared leg (also used by /stop); the helper isolates
 						// per-child failures so one bad child cannot strand the rest.
 						void stopEverything(seam)
-					}}
-				/>
-			),
+					},
+				}),
 			undefined,
 			{ tone: "warning" },
 		)
@@ -820,21 +825,24 @@ function V2SessionPageBody(props: {
 			// parity; the vendored options effect reconciles the cursor onto the
 			// moved row on every change).
 			const [extrasTick, bumpExtrasTick] = createSignal(0)
-			const actions = extras?.actions?.map((action) => ({
-				command: action.command,
-				title:
-					typeof action.title === "function"
-						? (option: { value: string } | undefined) => action.title(option === undefined ? undefined : String(option.value))
-						: action.title,
-				bind: action.bind,
-				disabled: action.disabled
-					? (option: { value: string } | undefined) => (option === undefined ? false : action.disabled!(String(option.value)))
-					: undefined,
-				onTrigger: (option: { value: string }) => {
-					extras.onAction?.(action.command, String(option.value))
-					bumpExtrasTick((n) => n + 1)
-				},
-			}))
+			const actions = extras?.actions?.map((action) => {
+				const actionTitle = action.title
+				return {
+					command: action.command,
+					title:
+						typeof actionTitle === "function"
+							? (option: { value: string } | undefined) => actionTitle(option === undefined ? undefined : String(option.value))
+							: actionTitle,
+					bind: action.bind,
+					disabled: action.disabled
+						? (option: { value: string } | undefined) => (option === undefined ? false : action.disabled!(String(option.value)))
+						: undefined,
+					onTrigger: (option: { value: string }) => {
+						extras.onAction?.(action.command, String(option.value))
+						bumpExtrasTick((n) => n + 1)
+					},
+				}
+			})
 			dialog.replace(
 				() =>
 					createComponent(DialogSelect, {
@@ -903,6 +911,7 @@ function V2SessionPageBody(props: {
 					createComponent(DialogPrompt, {
 						title,
 						placeholder: opts?.placeholder,
+						mask: opts?.mask,
 						value: opts?.initial,
 						onConfirm: (value: string) => done(value),
 						onCancel: () => done(undefined),
@@ -1582,11 +1591,11 @@ function V2SessionPageBody(props: {
 							send,
 							footerHint: false,
 							// A3b: RECOVERING refuses submits; the typed draft is kept.
-							disabled: () => recovery.composerDisabled,
+							disabled: composerDisabled,
 							disabledReason: () => t("recovery.composer.disabled"),
 							frameTitle: () => contextFrameTitle?.() ?? "",
 							onBusyChange: setComposerBusy,
-							ref: (r: { focused(): boolean; focus(): void; node(): import("@opentui/core").TextareaRenderable | undefined; resetDeliveries(): void }) => (composerRef = r),
+							ref: (r: { focused(): boolean; focus(): void; node(): import("@opentui/core").TextareaRenderable | undefined; resetDeliveries(): void; flushQueue(): import("../src/routes/session/composer-state").ComposerFlushResult }) => (composerRef = r),
 							// Steer/queue batch: busy Enter opens the two-row choice on
 							// the page's dialog stack (Steer highlighted first; Esc keeps
 							// the typed text). The queue lives client-side in the
@@ -1771,6 +1780,7 @@ export async function bootClientV2(options: {
 	bridgeTransport?: {
 		request(method: string, params?: Record<string, unknown>): Promise<unknown>
 		onEvent(listener: (event: { type: string; payload: unknown }) => void): () => void
+		close?(): void
 	}
 	/** Injected seam logger (inproc mode). */
 	bridgeCtx?: { logger: { info(...a: unknown[]): void; warn(...a: unknown[]): void; error(...a: unknown[]): void } }
@@ -1933,8 +1943,10 @@ export async function bootClientV2(options: {
 			const patch: Record<string, unknown> = { skinMigration: migration.skinMigration }
 			if (migration.layer === "workspace") patch.workspaceTheme = migration.theme
 			else patch.theme = migration.theme
-			await seam.configSave(patch)
-			pendingMigrationNotice = migration.notice
+			if (seam.configSave) {
+				await seam.configSave(patch)
+				pendingMigrationNotice = migration.notice
+			}
 		} catch (error) {
 			console.error("[v2] skin migration persist failed (will retry next boot):", error)
 		}

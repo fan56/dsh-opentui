@@ -21,6 +21,7 @@
 	* switches re-render the same line; only a fresh session rolls a new one.
 	*/
 import { For, Show, type JSX } from "solid-js"
+import type { RGBA } from "@opentui/core"
 import { pickDailyQuote } from "./quotes"
 import { GradientAsciiText } from "../component/gradient-text"
 import type { SkinColorMode } from "../skin/identity"
@@ -71,7 +72,7 @@ export interface WelcomeHeroState {
 	/** Model label; undefined keeps the cwd-only line while the boot label is pending. */
 	model: () => string | undefined
 	/** Dim color for the info/quote lines (theme.text.muted). */
-	muted?: () => string | undefined
+	muted?: () => string | RGBA | undefined
 	/**
 	 * Active theme color mode for the identity gradient (skin contract §1);
 	 * dark default until the theme lane passes it through.

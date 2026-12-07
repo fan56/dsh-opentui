@@ -10,6 +10,7 @@ import { bundledLocalesDir, loadLocales, setLanguages } from "@dsh-opentui/i18n"
 import { ConfigProvider, resolve } from "../src/config"
 import { ThemeProvider, createThemeSource } from "../src/context/theme"
 import { Keymap } from "../src/context/keymap"
+import { InputOwnershipProvider, useInputOwnership } from "../src/context/input-ownership"
 import { NullSessionSeam, type SeamTranscriptRow } from "../src/seams/session"
 import { Transcript } from "../src/routes/session/transcript"
 import { createSeamRows } from "../src/routes/session/seam-rows"
@@ -72,6 +73,42 @@ describe("transcript injected fold FT", () => {
       const refolded = setup.captureCharFrame()
       expect(refolded).not.toContain("<skill_content")
       expect(refolded).toContain("ⓘ grill-me")
+    } finally {
+      await setup.dispose()
+      dispose()
+    }
+  })
+
+  test("`i` does not leak behind an overlay ownership frame (dock)", async () => {
+    const seam = new SeedSeam()
+    let dispose!: () => void
+    const projection = createRoot((d) => { dispose = d; return createSeamRows(seam, () => "s1") })
+    const setup = await testRender(
+      () => (
+        <ConfigProvider config={resolve({}, { terminalSuspend: true })}>
+          <ThemeProvider mode="dark" source={createThemeSource("")}>
+            <InputOwnershipProvider>
+              <Keymap.Provider>
+                {(() => {
+                  const ownership = useInputOwnership()
+                  ownership.push("dock")
+                  return <Transcript seam={seam} projection={projection} />
+                })()}
+              </Keymap.Provider>
+            </InputOwnershipProvider>
+          </ThemeProvider>
+        </ConfigProvider>
+      ),
+      { width: 100, height: 20 },
+    )
+    try {
+      projection.load()
+      await settle(setup)
+      setup.mockInput.pressKey("i")
+      await settle(setup)
+      const frame = setup.captureCharFrame()
+      expect(frame).toContain("ⓘ grill-me")
+      expect(frame).not.toContain("<skill_content")
     } finally {
       await setup.dispose()
       dispose()

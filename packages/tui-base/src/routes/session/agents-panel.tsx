@@ -1645,12 +1645,19 @@ export function AgentsPanel(props: { seam: SessionSeam; onClosed?: (summary?: st
 	}
 
 	function renderFields(): JSX.Element {
-		const current = agent()
+		const fieldContent = createMemo(() => {
+			const row = agent()
+			return row === undefined ? [] : agentFieldContent(row)
+		})
+		const fieldItems = createMemo(() => {
+			const row = agent()
+			return row === undefined ? [] : agentFieldItems(row)
+		})
 		return (
 			<FocusRoot>
 				<PanelBody>
-					<Show when={current !== undefined} fallback={<text fg={theme().text.muted}>{t("panel.agents.fields.notFound")}</text>}>
-						<For each={agentFieldContent(current!)}>
+					<Show when={agent() !== undefined} fallback={<text fg={theme().text.muted}>{t("panel.agents.fields.notFound")}</text>}>
+						<For each={fieldContent()}>
 							{(line) => (
 								<text fg={theme().text.muted} wrapMode="none">
 									{clipText(line === "" ? " " : line, bodyWidth())}
@@ -1659,18 +1666,20 @@ export function AgentsPanel(props: { seam: SessionSeam; onClosed?: (summary?: st
 						</For>
 						<box height={1} flexShrink={0} />
 						<List
-							items={agentFieldItems(current!)}
+							items={fieldItems()}
 							columns={agentFieldColumns()}
 							width={bodyWidth()}
 							query=""
 							onQueryChange={() => {}}
-							activeId={agentFieldItems(current!)[fieldCursor()]?.id}
+							activeId={fieldItems()[fieldCursor()]?.id}
 							onActiveChange={(id) => {
-								const index = agentFieldItems(current!).findIndex((item) => item.id === id)
+								const index = fieldItems().findIndex((item) => item.id === id)
 								if (index >= 0) setFieldCursor(index)
 							}}
 							onSelect={(item) => {
-								if (item.value === "enabled") void toggleEnabled(current!)
+								const row = agent()
+								if (row === undefined) return
+								if (item.value === "enabled") void toggleEnabled(row)
 								else if (item.value === "model") void openModelPicker()
 								else if (item.value === "thinking") void openThinkingPicker()
 								else if (item.value === "background") void toggleBackground()
@@ -1680,19 +1689,18 @@ export function AgentsPanel(props: { seam: SessionSeam; onClosed?: (summary?: st
 						{statusLine()}
 					</Show>
 				</PanelBody>
-				<PanelActions hint={current?.external === true ? t("panel.agents.hint.fieldsExternal") : t("panel.agents.hint.fields")} />
+				<PanelActions hint={agent()?.external === true ? t("panel.agents.hint.fieldsExternal") : t("panel.agents.hint.fields")} />
 			</FocusRoot>
 		)
 	}
 
 	function renderLimits(): JSX.Element {
-		const current = agent()
 		const emptyCopy = () =>
 			t("panel.agents.empty.dir", { dir: props.seam.agents?.dir?.() ?? "$DSH_HOME/agents" })
 		return (
 			<FocusRoot>
 				<PanelBody>
-					<Show when={current === undefined}>
+					<Show when={agent() === undefined}>
 						<text fg={theme().text.muted} wrapMode="none">
 							{clipText(emptyCopy(), bodyWidth())}
 						</text>

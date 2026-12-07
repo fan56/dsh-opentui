@@ -906,6 +906,28 @@ describe("covered lifecycle + turn stream", () => {
 		})
 	}
 
+	test("/new: session.close failure does not overwrite a concurrent resumeSession", async () => {
+		const h = makeHarness()
+		h.replies.set("session.open", { kind: "value", value: { sessionId: "old" } })
+		h.replies.set("session.send", { kind: "value", value: { turnId: "t1" } })
+		h.seam.resumeSession("old")
+		const first = h.seam.turn("1", turnCb())
+		await Bun.sleep(0)
+		h.emit({ type: "turn.end", payload: { turnId: "t1", text: "" } })
+		await first
+
+		const gate = deferred<Reply>()
+		h.replies.set("session.close", { kind: "async", fn: () => gate.promise })
+		h.seam.newSession()
+		const pendingTurn = h.seam.turn("2", turnCb())
+		await Bun.sleep(0)
+
+		expect(h.seam.resumeSession("concurrent-resume")).toBe("ok")
+		gate.resolve({ kind: "error", error: new BridgeProtocolError("BRIDGE_DEAD", "close timed out") })
+		await expect(pendingTurn).rejects.toMatchObject({ code: "BRIDGE_DEAD" })
+		expect(h.seam.stagedSessionId()).toBe("concurrent-resume")
+	})
+
 	test("/new: close ok but open-new fails → attached=false; next turn self-heals with a bare open (no close)", async () => {
 		const h = makeHarness()
 		h.replies.set("session.open", { kind: "value", value: { sessionId: "old" } })
@@ -3743,6 +3765,35 @@ describe("026 permission face — commands/execute", () => {
 		expect(out).toEqual({ ok: true, matched: true, text: "preset workspace-write" })
 		expect(h.lastRequest("commands.execute")?.params).toEqual({
 			agentId: "s-resumed",
+			line: "/permission workspace-write",
+			submittedAttachments: [],
+		})
+	})
+
+	test("staged unopened session hitting scope BAD_PARAMS runs session.open once and retries commands.execute", async () => {
+		const h = makeHarness()
+		expect(h.seam.resumeSession("s-staged-unopened")).toBe("ok")
+		h.replies.set("session.open", { kind: "value", value: { sessionId: "s-staged-unopened" } })
+		let attempts = 0
+		h.replies.set("commands.execute", {
+			kind: "fn",
+			fn: () => {
+				attempts += 1
+				if (attempts === 1) {
+					return {
+						kind: "error",
+						error: new BridgeProtocolError("BAD_PARAMS", 'commands.execute agentId scope lookup failed for id "s-staged-unopened"'),
+					}
+				}
+				return { kind: "value", value: { commandId: "c-retry", result: { kind: "success", text: "preset workspace-write" } } }
+			},
+		})
+		const out = await h.seam.permission!.switch("workspace-write")
+		expect(out).toEqual({ ok: true, matched: true, text: "preset workspace-write" })
+		expect(h.requests.map((r) => r.method)).toEqual(["commands.execute", "session.open", "commands.execute"])
+		expect(h.lastRequest("session.open")?.params).toEqual({ mode: "resume", id: "s-staged-unopened" })
+		expect(h.lastRequest("commands.execute")?.params).toEqual({
+			agentId: "s-staged-unopened",
 			line: "/permission workspace-write",
 			submittedAttachments: [],
 		})
