@@ -75,4 +75,10 @@ describe("v2-entry reconnect layer (RM-2b V3: dead-state R must reach recovery)"
 		expect(source).toMatch(/deadReason:/)
 		expect(source).toMatch(/overlay\.ask\.invalidated\.disconnected/)
 	})
+
+	test("v2-entry keeps zero raw JSX (<DialogConfirm) and drives SessionComposer disabled via reactive signal", () => {
+		expect(source).not.toMatch(/<DialogConfirm\b/)
+		expect(source).toMatch(/setComposerDisabled\(recovery\.composerDisabled\)/)
+		expect(source).toMatch(/disabled:\s*composerDisabled,/)
+	})
 })

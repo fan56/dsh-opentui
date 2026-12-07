@@ -8,6 +8,7 @@ import { OrchestratorDock, buildOrchestratorDockLayout, formatOrchestratorDockPl
 import {
 	OrchestratorFinalCard,
 	OrchestratorPhaseCard,
+	formatOrchestratorDuration,
 	formatTodoProgressBar,
 	formatTopToolsSummary,
 	reasonLocaleKey,
@@ -858,5 +859,11 @@ describe("orchestrator UI, seam-rows & routing (E4, E5, E7, E9)", () => {
 		}
 		expect(formatTodoProgressBar(3, 4, 8)).toEqual({ filled: "▓▓▓▓▓▓", empty: "░░", label: "3/4 · 75%" })
 		expect(formatTopToolsSummary({ bash: 2, read: 5, grep: 1, write: 1 })).toBe("read×5 · bash×2 · grep×1")
+		expect(formatOrchestratorDuration(999)).toBe("999ms")
+		expect(formatOrchestratorDuration(1000)).toBe("1.0s")
+		expect(formatOrchestratorDuration(59_949)).toBe("59.9s")
+		expect(formatOrchestratorDuration(59_950)).toBe("1m00s")
+		expect(formatOrchestratorDuration(119_499)).toBe("1m59s")
+		expect(formatOrchestratorDuration(119_500)).toBe("2m00s")
 	})
 })

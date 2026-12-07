@@ -24,6 +24,7 @@ export type DialogPromptProps = {
   subtitle?: string
   description?: () => JSX.Element
   placeholder?: string
+  mask?: boolean
   value?: string
   busy?: boolean
   busyText?: string
@@ -38,6 +39,7 @@ export function DialogPrompt(props: DialogPromptProps) {
   const theme = useTheme().surface("dialog")
   const cursorStyle = useCursorStyle()
   const [textareaTarget, setTextareaTarget] = createSignal<TextareaRenderable>()
+  const [maskedLen, setMaskedLen] = createSignal((props.value ?? "").length)
   let textarea: TextareaRenderable
 
   function confirm() {
@@ -49,6 +51,7 @@ export function DialogPrompt(props: DialogPromptProps) {
     setValue(value: string) {
       textarea.setText(value)
       textarea.gotoLineEnd()
+      setMaskedLen(value.length)
     },
   }
 
@@ -160,23 +163,64 @@ export function DialogPrompt(props: DialogPromptProps) {
     >
       <box gap={1}>
         {props.description?.()}
-        <textarea
-          height={1}
-          wrapMode="none"
-          ref={(val: TextareaRenderable) => {
-            textarea = val
-            setTextareaTarget(val)
-          }}
-          initialValue={props.value}
-          placeholder={props.placeholder ?? "Enter text"}
-          placeholderColor={theme.text.muted}
-          textColor={props.busy ? theme.text.formfield.disabled : theme.text.formfield.base}
-          focusedTextColor={props.busy ? theme.text.formfield.disabled : theme.text.formfield.base}
-          // Skin cursor rule (same as the composer): color rides cursorColor
-          // ONLY; busy swaps it to the warning tier (instant, never animated).
-          cursorColor={props.busy ? warningColor(theme) : theme.text.base}
-          cursorStyle={cursorStyle()}
-        />
+        <Show
+          when={props.mask}
+          fallback={
+            <textarea
+              height={1}
+              wrapMode="none"
+              ref={(val: TextareaRenderable) => {
+                textarea = val
+                setTextareaTarget(val)
+              }}
+              initialValue={props.value}
+              placeholder={props.placeholder ?? "Enter text"}
+              placeholderColor={theme.text.muted}
+              textColor={props.busy ? theme.text.formfield.disabled : theme.text.formfield.base}
+              focusedTextColor={props.busy ? theme.text.formfield.disabled : theme.text.formfield.base}
+              // Skin cursor rule (same as the composer): color rides cursorColor
+              // ONLY; busy swaps it to the warning tier (instant, never animated).
+              cursorColor={props.busy ? warningColor(theme) : theme.text.base}
+              cursorStyle={cursorStyle()}
+            />
+          }
+        >
+          <box position="relative" height={1} width="100%">
+            <textarea
+              height={1}
+              width="100%"
+              wrapMode="none"
+              selectable={false}
+              showCursor={false}
+              ref={(val: TextareaRenderable) => {
+                textarea = val
+                setTextareaTarget(val)
+                setMaskedLen(val.plainText.length)
+              }}
+              initialValue={props.value}
+              placeholder=""
+              textColor="transparent"
+              focusedTextColor="transparent"
+              onContentChange={() => setMaskedLen(textarea?.plainText.length ?? 0)}
+            />
+            <box position="absolute" top={0} left={0} width="100%" height={1} backgroundColor={theme.background.base}>
+              <text
+                fg={
+                  maskedLen() === 0
+                    ? theme.text.muted
+                    : props.busy
+                      ? theme.text.formfield.disabled
+                      : theme.text.formfield.base
+                }
+                wrapMode="none"
+              >
+                {maskedLen() === 0
+                  ? (props.placeholder ?? "Enter text")
+                  : `${"•".repeat(maskedLen())}${props.busy ? "" : "▎"}`}
+              </text>
+            </box>
+          </box>
+        </Show>
         <Show when={props.busy}>
           <Spinner color={theme.text.muted}>{props.busyText ?? "Working…"}</Spinner>
         </Show>

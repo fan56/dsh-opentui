@@ -101,10 +101,11 @@ function tryUseRenderer() {
 export function formatOrchestratorDuration(ms: number): string {
 	if (!Number.isFinite(ms) || ms <= 0) return "0s"
 	if (ms < 1000) return `${Math.round(ms)}ms`
-	const totalSec = ms / 1000
-	if (totalSec < 60) return `${totalSec.toFixed(1)}s`
+	const tenths = Math.round(ms / 100)
+	if (tenths < 600) return `${(tenths / 10).toFixed(1)}s`
+	const totalSec = Math.round(ms / 1000)
 	const mins = Math.floor(totalSec / 60)
-	const remSec = Math.round(totalSec % 60)
+	const remSec = totalSec % 60
 	return `${mins}m${String(remSec).padStart(2, "0")}s`
 }
 

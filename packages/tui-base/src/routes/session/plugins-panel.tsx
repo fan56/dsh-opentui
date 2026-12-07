@@ -980,9 +980,9 @@ function PluginsPanelBody(props: {
 	})
 
 	const listSection = () => {
-		const paneW = leftPaneWidth()
+		const paneW = leftPaneWidth
 		const stateColW = 14
-		const nameColW = Math.max(10, paneW - stateColW - 8)
+		const nameColW = () => Math.max(10, paneW() - stateColW - 8)
 		const posText = () =>
 			visible().length === 0
 				? "0/0"
@@ -992,7 +992,7 @@ function PluginsPanelBody(props: {
 					})
 		return (
 			<box
-				width={splitMode() ? paneW : "100%"}
+				width={splitMode() ? paneW() : "100%"}
 				height={splitMode() ? contentRows() : listViewportRows() + 2}
 				flexShrink={0}
 				flexDirection="column"
@@ -1003,7 +1003,7 @@ function PluginsPanelBody(props: {
 			>
 				<box height={1} flexShrink={0} flexDirection="row" justifyContent="space-between" gap={1}>
 					<text fg={mutedFg()} attributes={TextAttributes.BOLD} wrapMode="none">
-						{`${t("panel.plugins.header.bundleColumn").padEnd(nameColW + 2)}${t("panel.plugins.header.stateColumn")}`}
+						{`${t("panel.plugins.header.bundleColumn").padEnd(nameColW() + 2)}${t("panel.plugins.header.stateColumn")}`}
 					</text>
 					<text fg={mutedFg()} wrapMode="none">
 						{posText()}
@@ -1027,7 +1027,7 @@ function PluginsPanelBody(props: {
 						scrollX={false}
 						scrollY={true}
 						height={listViewportRows()}
-						width={Math.max(12, paneW - (splitMode() ? 2 : 0))}
+						width={Math.max(12, paneW() - (splitMode() ? 2 : 0))}
 					>
 						<For each={visible()}>
 							{(row, index) => {
@@ -1051,7 +1051,7 @@ function PluginsPanelBody(props: {
 											attributes={selected() ? TextAttributes.BOLD : TextAttributes.NONE}
 											wrapMode="none"
 										>
-											{`${selected() ? "› " : "  "}${clipText(formatPluginLine(row), nameColW).padEnd(nameColW + 1)}`}
+											{`${selected() ? "› " : "  "}${clipText(formatPluginLine(row), nameColW()).padEnd(nameColW() + 1)}`}
 										</text>
 										<text fg={stateFg()} wrapMode="none">
 											{`${pluginStateGlyph(row)} ${clipText(bundleStateText(row), stateColW - 2)}`}
@@ -1067,30 +1067,32 @@ function PluginsPanelBody(props: {
 	}
 
 	const inspectorSection = () => {
-		const paneW = rightPaneWidth()
-		const row = current()
+		const paneW = rightPaneWidth
+		const row = current
 		const toggleLabel = () => {
-			if (row === undefined) return ""
-			if (!row.toggleable) return t("panel.plugins.inspector.actionToggleLocked")
-			return row.enabled
+			const r = row()
+			if (r === undefined) return ""
+			if (!r.toggleable) return t("panel.plugins.inspector.actionToggleLocked")
+			return r.enabled
 				? t("panel.plugins.inspector.actionToggleDisable")
 				: t("panel.plugins.inspector.actionToggleEnable")
 		}
 		const removeLabel = () => {
-			if (row === undefined) return ""
-			return row.removable
+			const r = row()
+			if (r === undefined) return ""
+			return r.removable
 				? t("panel.plugins.inspector.actionUninstall")
 				: t("panel.plugins.inspector.actionBuiltin")
 		}
 		const actionsLine = () =>
-			row !== undefined
+			row() !== undefined
 				? `${toggleLabel()}  ·  ${removeLabel()}  ·  ${t("panel.plugins.inspector.actionInstall")}${cancelArmed() ? `  ·  ${t("panel.plugins.inspector.actionCancelInstall")}` : ""}`
 				: t("panel.plugins.inspector.actionInstall")
 
 		return (
 			<box
 				flexGrow={1}
-				width={splitMode() ? paneW : "100%"}
+				width={splitMode() ? paneW() : "100%"}
 				height={splitMode() ? contentRows() : compactInspectorRows()}
 				paddingLeft={splitMode() ? 1 : 0}
 				flexDirection="column"
@@ -1101,8 +1103,8 @@ function PluginsPanelBody(props: {
 						<>
 							<box height={1} flexShrink={0}>
 								<text fg={accentFg()} attributes={TextAttributes.BOLD} wrapMode="none">
-									{row !== undefined
-										? clipText(`${row.name} · v${row.version || "—"} · ${bundleStateText(row)}`, paneW)
+									{row() !== undefined
+										? clipText(`${row()!.name} · v${row()!.version || "—"} · ${bundleStateText(row()!)}`, paneW())
 										: t("panel.plugins.inspector.empty")}
 								</text>
 							</box>
@@ -1111,17 +1113,17 @@ function PluginsPanelBody(props: {
 								scrollX={false}
 								scrollY={true}
 								height={detailViewportRows()}
-								width={Math.max(16, paneW - 1)}
+								width={Math.max(16, paneW() - 1)}
 							>
 								<text fg={mutedFg()} wrapMode="word">
-									{detail() !== undefined || detailLoading() || row !== undefined
+									{detail() !== undefined || detailLoading() || row() !== undefined
 										? pluginDetailLines(detail(), detailLoading()).join("\n")
 										: ""}
 								</text>
 							</scrollbox>
 							<box height={1} flexShrink={0}>
 								<text fg={baseFg()} wrapMode="none">
-									{clipText(actionsLine(), paneW)}
+									{clipText(actionsLine(), paneW())}
 								</text>
 							</box>
 						</>
@@ -1130,7 +1132,7 @@ function PluginsPanelBody(props: {
 					{/* Region 3a: Header + Metadata */}
 					<box height={1} flexShrink={0}>
 						<text fg={accentFg()} attributes={TextAttributes.BOLD} wrapMode="none">
-							{row !== undefined ? clipText(row.name, paneW) : t("panel.plugins.inspector.empty")}
+							{row() !== undefined ? clipText(row()!.name, paneW()) : t("panel.plugins.inspector.empty")}
 						</text>
 					</box>
 					<box
@@ -1141,18 +1143,18 @@ function PluginsPanelBody(props: {
 						borderColor={dividerColor()}
 					>
 						<text fg={mutedFg()} wrapMode="none">
-							{row !== undefined
-								? clipText(`${t("panel.plugins.inspector.version")}: ${row.version || "—"}   ${t("panel.plugins.inspector.status")}: ${bundleStateText(row)}`, paneW)
+							{row() !== undefined
+								? clipText(`${t("panel.plugins.inspector.version")}: ${row()!.version || "—"}   ${t("panel.plugins.inspector.status")}: ${bundleStateText(row()!)}`, paneW())
 								: " "}
 						</text>
 						<text fg={mutedFg()} wrapMode="none">
-							{row !== undefined
-								? clipText(`${t("panel.plugins.inspector.flags")}: ${inspectorFlags()}`, paneW)
+							{row() !== undefined
+								? clipText(`${t("panel.plugins.inspector.flags")}: ${inspectorFlags()}`, paneW())
 								: " "}
 						</text>
-						<Show when={row?.error !== undefined && row.error !== ""}>
+						<Show when={row()?.error !== undefined && row()!.error !== ""}>
 							<text fg={kitTheme().text.danger ?? warningColor(theme ?? undefined)} wrapMode="none">
-								{clipText(row?.error ?? "", paneW)}
+								{clipText(row()?.error ?? "", paneW())}
 							</text>
 						</Show>
 					</box>
@@ -1160,8 +1162,8 @@ function PluginsPanelBody(props: {
 					{/* Region 3b: Description / README (scrollable) */}
 					<box height={1} flexShrink={0}>
 						<text fg={baseFg()} attributes={TextAttributes.BOLD} wrapMode="none">
-							{row !== undefined
-								? clipText(t("panel.plugins.detail.title", { name: row.name }), paneW)
+							{row() !== undefined
+								? clipText(t("panel.plugins.detail.title", { name: row()!.name }), paneW())
 								: t("panel.plugins.inspector.descriptionHeading")}
 						</text>
 					</box>
@@ -1170,10 +1172,10 @@ function PluginsPanelBody(props: {
 						scrollX={false}
 						scrollY={true}
 						height={detailViewportRows()}
-						width={Math.max(16, paneW - 1)}
+						width={Math.max(16, paneW() - 1)}
 					>
 						<text fg={mutedFg()} wrapMode="word">
-							{detail() !== undefined || detailLoading() || row !== undefined
+							{detail() !== undefined || detailLoading() || row() !== undefined
 								? pluginDetailLines(detail(), detailLoading()).join("\n")
 								: ""}
 						</text>
@@ -1191,7 +1193,7 @@ function PluginsPanelBody(props: {
 							{t("panel.plugins.inspector.actionsHeading")}
 						</text>
 						<text fg={baseFg()} wrapMode="none">
-							{clipText(actionsLine(), paneW)}
+							{clipText(actionsLine(), paneW())}
 						</text>
 					</box>
 				</Show>

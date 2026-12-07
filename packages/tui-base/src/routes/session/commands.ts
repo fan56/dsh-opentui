@@ -2145,8 +2145,8 @@ export function coreCommands(): SlashCommand[] {
 					ctx.say(t("command.preset.switchFailed", { name: target.name }))
 					return
 				}
-				ctx.say(t("command.preset.set", { name: target.name }))
 				await ctx.reload()
+				ctx.say(t("command.preset.set", { name: target.name }))
 			},
 		},
 		{
@@ -2278,19 +2278,21 @@ export function coreCommands(): SlashCommand[] {
 						ctx.say(t("command.permission.failed", { reason: result.text || "error" }))
 						return
 					}
+					const messages: string[] = []
 					if (hasWorkspaceSave) {
 						try {
 							await Promise.resolve(ctx.seam.configSave!({ workspacePermissionPreset: target.value }))
-							ctx.say(t("command.permission.setWorkspace", { name: target.value }))
+							messages.push(t("command.permission.setWorkspace", { name: target.value }))
 						} catch (error) {
-							ctx.say(t("command.permission.set", { name: target.value }))
-							ctx.say(t("command.permission.saveWorkspaceFailed", { reason: seamFailureReason(error) }))
+							messages.push(t("command.permission.set", { name: target.value }))
+							messages.push(t("command.permission.saveWorkspaceFailed", { reason: seamFailureReason(error) }))
 						}
 					} else {
-						ctx.say(t("command.permission.set", { name: target.value }))
+						messages.push(t("command.permission.set", { name: target.value }))
 					}
-					if (result.text !== "") ctx.say(result.text)
+					if (result.text !== "") messages.push(result.text)
 					await ctx.reload()
+					for (const msg of messages) ctx.say(msg)
 				} catch (error) {
 					ctx.say(t("command.permission.failed", { reason: seamFailureReason(error) }))
 				}

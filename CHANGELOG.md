@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.32.8] - 2026-12-07
+
+### Fixed
+
+- Make `/agents` `renderFields()` and `renderLimits()` read `agent()` reactively so saving a subagent's model, thinking level, depth, or enabled state updates the fields UI in place instead of staying frozen on the mount-time snapshot.
+- Retry `commands.execute` once via `#ensureSession()` on scope `BAD_PARAMS` in `#permissionSwitch` and `#hostCommandsExecute` for staged-but-unopened sessions, and guard `#ensureSession()`'s `session.close` failure rollback against clobbering concurrent `resumeSession()` / `dispose()`.
+- Run `await ctx.reload()` before `ctx.say(...)` in `/permission` and `/preset` so command feedback survives transcript reload.
+- Support `mask: true` in `DialogPrompt` and forward it from `v2-entry.tsx` so `/login` API keys render as bullets instead of plaintext.
+- Drive `SessionComposer`'s `disabled` prop from a reactive `composerDisabled` signal during bridge recovery, replace raw `<DialogConfirm />` JSX in `v2-entry.tsx` with `createComponent`, and fix hidden `v2-entry.tsx` contract/null-guard defects.
+- Gate the transcript `i` fold shortcut with `capture: "main"` and `pageOwns() && !skillsPanelOpen()`, and allow `Shift+I` to auto-focus the composer.
+- Eliminate eager top-level signal reads in `/plugins` `listSection` and `inspectorSection` so cursor moves update in place without remounting the detail scrollbox.
+- Fix `formatOrchestratorDuration` minute-rounding boundaries (`59.95s` → `1m00s`, `119.5s` → `2m00s`).
+
+### Changed
+
+- Remove dead legacy script `packages/shell/scripts/install-profile.mjs`, add `"build": "bun ../../scripts/build-client.mjs"` to `packages/shell/package.json` so root `pnpm build` builds both bridge and client bundles, and fix the `../src/src/seams/session` import typo in `settings-append-toggle.test.ts`.
+
 ## [0.32.7] - 2026-12-07
 
 ### Fixed

@@ -732,6 +732,46 @@ describe("/agents panel-kit modal (8 layers)", () => {
 		}
 	})
 
+	test("fields UI repaints model and enabled rows immediately in place after saving", async () => {
+		const { setup, writes, registryState, frame } = await mount({
+			rows: corpus(2),
+			withSettings: true,
+		})
+		try {
+			await settleUntil(setup, () => text(frame()).includes("STATE"))
+			// table → fields for agent00 (bigmodel/glm-5.3, enabled on)
+			setup.mockInput.pressEnter()
+			await settle(setup)
+			expect(text(frame())).toContain("bigmodel/glm-5.3")
+			expect(text(frame())).toContain("● on")
+
+			// m → picker → down to other/model (empty effort ladder) → Enter commits back to fields
+			setup.mockInput.pressKey("m")
+			await settle(setup)
+			expect(text(frame())).toContain("model other")
+			setup.mockInput.pressKey("\u001b[B")
+			await settle(setup)
+			setup.mockInput.pressEnter()
+			await settleUntil(setup, () => text(frame()).includes("other/model") && text(frame()).includes("saved"))
+
+			const updatedFields = text(frame())
+			expect(updatedFields).toContain("other/model")
+			expect(updatedFields).not.toContain("bigmodel/glm-5.3")
+			expect(writes.some((w) => w.name === "agent00" && w.field === "model" && w.value === "other/model")).toBe(true)
+
+			// Row 0 in fields is enabled: Enter twice must toggle ● on → ○ off → ● on in place
+			setup.mockInput.pressEnter()
+			await settleUntil(setup, () => text(frame()).includes("○ off"))
+			expect(registryState.disabledAgents).toContain("agent00")
+
+			setup.mockInput.pressEnter()
+			await settleUntil(setup, () => text(frame()).includes("● on"))
+			expect(registryState.disabledAgents).not.toContain("agent00")
+		} finally {
+			await setup.dispose()
+		}
+	})
+
 	test("host settings surfaces STATE column, built-in agy [ext], and Space/e toggle", async () => {
 		const summaries: (string | undefined)[] = []
 		const { setup, settingsMutates, registryState, frame } = await mount({

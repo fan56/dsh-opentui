@@ -146,15 +146,6 @@ const NON_TYPING_KEY_NAMES = new Set([
 	"super", "leftsuper", "rightsuper",
 	"hyper", "command", "option",
 	"capslock", "numlock", "scrolllock", "printscreen", "pause", "menu",
-	// `i` is the transcript's injected-row fold shortcut (transcript.tsx
-	// `session.toggle.injected`). It must NOT count as typing intent, or the
-	// intercept below moves focus to the composer before the keymap layer can
-	// run — while that layer is itself gated on `currentFocusedEditor === null`,
-	// so the two conditions could never both hold and the shortcut was
-	// unreachable on the real client. Listing it here keeps the bare key a
-	// transcript command; `/` (slash menu) and ordinary letters still retarget
-	// the composer as before, and Ctrl/Alt/Meta chords were never typing keys.
-	"i",
 ])
 
 /**
@@ -171,6 +162,9 @@ export function isTranscriptAutoFocusKey(event: KeyEvent): boolean {
 	if (event.ctrl || event.meta || event.option || event.super === true || event.hyper === true) return false
 	const name = (event.name ?? "").toLowerCase()
 	if (NON_TYPING_KEY_NAMES.has(name)) return false
+	// Bare lowercase `i` is the transcript's injected-row fold shortcut;
+	// Shift+I ("I") has no fold binding and remains typing intent.
+	if (name === "i" && !event.shift && event.sequence === "i") return false
 	if (/^f([1-9]|1[0-9]|2[0-4])$/.test(name)) return false
 
 	const seq = event.sequence

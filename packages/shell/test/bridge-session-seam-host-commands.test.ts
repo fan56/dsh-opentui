@@ -364,6 +364,34 @@ describe("BridgeSessionSeam.hostCommands (027)", () => {
 		})
 	})
 
+	test("staged unopened session hitting scope BAD_PARAMS on execute ensures session and retries once", async () => {
+		const h = makeHarness()
+		expect(h.seam.resumeSession("s-staged")).toBe("ok")
+		h.replies.set("session.open", { kind: "value", value: { sessionId: "s-staged" } })
+		let calls = 0
+		h.replies.set("commands.execute", {
+			kind: "async",
+			fn: async () => {
+				calls += 1
+				if (calls === 1) {
+					return {
+						kind: "error",
+						error: new BridgeProtocolError("BAD_PARAMS", 'commands.execute agentId scope lookup failed for id "s-staged"'),
+					}
+				}
+				return { kind: "value", value: { commandId: "c-2", result: { kind: "success", text: "compacted" } } }
+			},
+		})
+		expect(await h.seam.hostCommands.execute("/compact")).toEqual({ text: "compacted" })
+		expect(h.requests.map((r) => r.method)).toEqual(["commands.execute", "session.open", "commands.execute"])
+		expect(h.lastRequest("session.open")?.params).toEqual({ mode: "resume", id: "s-staged" })
+		expect(h.lastRequest("commands.execute")?.params).toEqual({
+			agentId: "s-staged",
+			line: "/compact",
+			submittedAttachments: [],
+		})
+	})
+
 	test("scope BAD_PARAMS keeps available() true but records lastError()", async () => {
 		const h = makeHarness()
 		h.replies.set("session.open", { kind: "value", value: { sessionId: "sess-1" } })

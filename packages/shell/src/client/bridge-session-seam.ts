@@ -2373,12 +2373,27 @@ export class BridgeSessionSeam implements SessionSeam {
 			throw new BridgeProtocolError("UNSUPPORTED", "permission.switch: no active session (agentId unavailable)")
 		}
 		const line = `/permission ${preset}`
-		const reply = await this.#transport.request("commands.execute", {
-			agentId,
-			line,
-			submittedAttachments: [],
-		})
-		return projectPermissionSwitch(reply)
+		try {
+			const reply = await this.#transport.request("commands.execute", {
+				agentId,
+				line,
+				submittedAttachments: [],
+			})
+			return projectPermissionSwitch(reply)
+		} catch (err) {
+			if (this.#classifyHostCommandsUnavailable("commands.execute", err)?.kind === "scope") {
+				const ensuredId = await this.#ensureSession()
+				if (ensuredId !== undefined && ensuredId !== "") {
+					const retryReply = await this.#transport.request("commands.execute", {
+						agentId: ensuredId,
+						line,
+						submittedAttachments: [],
+					})
+					return projectPermissionSwitch(retryReply)
+				}
+			}
+			throw err
+		}
 	}
 
 	/**
@@ -2703,6 +2718,32 @@ export class BridgeSessionSeam implements SessionSeam {
 			const result = await this.#hostCommandsOps().commandsExecute(agentId, line)
 			return result?.text ? { text: result.text } : {}
 		} catch (err) {
+			if (this.#classifyHostCommandsUnavailable("commands.execute", err)?.kind === "scope") {
+				let ensuredId: string | undefined
+				try {
+					ensuredId = await this.#ensureSession()
+				} catch (ensureErr) {
+					const { message } = formatHostCommandError(ensureErr)
+					this.#degradeOnce("hostCommands.execute", `ensure session failed: ${message}`)
+					return undefined
+				}
+				if (
+					ensuredId !== undefined &&
+					ensuredId !== "" &&
+					(this.currentSessionId() ?? this.stagedSessionId()) === ensuredId
+				) {
+					try {
+						const retryResult = await this.#hostCommandsOps().commandsExecute(ensuredId, line)
+						return retryResult?.text ? { text: retryResult.text } : {}
+					} catch (retryErr) {
+						this.#degradeOnce(
+							"hostCommands.execute",
+							`execute failed: ${retryErr instanceof Error ? retryErr.message : String(retryErr)}`,
+						)
+						return undefined
+					}
+				}
+			}
 			this.#degradeOnce("hostCommands.execute", `execute failed: ${err instanceof Error ? err.message : String(err)}`)
 			return undefined
 		}
@@ -5985,7 +6026,9 @@ export class BridgeSessionSeam implements SessionSeam {
 							// restore the staged intent so the next turn() retries the
 							// whole close→open sequence instead of silently sending
 							// into the old journal with no bound id (oldfox F1).
-							this.#pendingOpen = pending
+							if (this.#pendingOpen === undefined && !this.#disposed) {
+								this.#pendingOpen = pending
+							}
 							throw err
 						}
 					}
