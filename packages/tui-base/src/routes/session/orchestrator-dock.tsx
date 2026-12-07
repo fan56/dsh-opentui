@@ -189,7 +189,7 @@ export function OrchestratorDock(props: {
 	const roleColor = (role: OrchestratorRole): string | RGBA =>
 		role === "planner"
 			? (theme?.hue.accent[400] ?? theme?.text.action.primary.base ?? "#7aa2f7")
-			: (theme?.hue.interactive[400] ?? theme?.text.feedback.warning.base ?? "#e0af68")
+			: (theme?.text.feedback.success.base ?? "#9ece6a")
 
 	const toneColor = (tone: DockSegmentTone, current: OrchestratorDockLayout): string | RGBA => {
 		switch (tone) {

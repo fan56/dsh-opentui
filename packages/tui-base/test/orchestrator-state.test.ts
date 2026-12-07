@@ -356,4 +356,58 @@ describe("OrchestratorStateFold (E3)", () => {
 		expect(changed.openedFinalCard).toBeUndefined()
 		expect(fold.isActive()).toBe(false)
 	})
+
+	test("opens lazy phase card after done and seals open phase card on aborted turn/end", () => {
+		const fold = new OrchestratorStateFold()
+		fold.applyEvent({
+			seq: 1,
+			time: 100,
+			type: ORCHESTRATOR_ROLE_RECORD,
+			data: {
+				role: "planner",
+				prev: null,
+				reason: "activate",
+				plan: null,
+				notes: null,
+				reviewRound: 0,
+				selection: { provider: "zai", model: "glm-5.4" },
+			},
+		})
+		fold.applyEvent({
+			seq: 2,
+			time: 200,
+			type: ORCHESTRATOR_ROLE_RECORD,
+			data: {
+				role: "planner",
+				prev: "planner",
+				reason: "done",
+				plan: null,
+				notes: null,
+				reviewRound: 0,
+				selection: { provider: "zai", model: "glm-5.4" },
+				direct: true,
+				summary: "First reply",
+			},
+		})
+		const nextStep = fold.applyEvent({ seq: 3, time: 300, type: "step/start", data: {} })
+		expect(nextStep.openedCard?.role).toBe("planner")
+		expect(nextStep.openedCard?.openSeq).toBe(3)
+
+		const aborted = fold.applyEvent({
+			seq: 4,
+			time: 900,
+			type: "turn/end",
+			data: { reason: { kind: "aborted" } },
+		})
+		expect(aborted.changed).toBe(true)
+		expect(aborted.updatedCards).toHaveLength(1)
+		const sealed = aborted.updatedCards[0]!
+		expect(sealed.kind).toBe("phase")
+		if (sealed.kind === "phase") {
+			expect(sealed.closedSeq).toBe(4)
+			expect(sealed.closedAt).toBe(900)
+			expect(sealed.closeReason).toBe("aborted")
+		}
+		expect(fold.getState().openCard).toBeNull()
+	})
 })

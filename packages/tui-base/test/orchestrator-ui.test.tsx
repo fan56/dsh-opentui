@@ -1,11 +1,19 @@
 import { beforeAll, describe, expect, test } from "bun:test"
 import { createRoot } from "solid-js"
 import { createComponent, testRender, useRenderer } from "@opentui/solid"
-import { RGBA, SyntaxStyle } from "@opentui/core"
+import { RGBA, SyntaxStyle, parseColor } from "@opentui/core"
 import { bundledLocalesDir, loadLocales, setLanguages } from "@dsh-opentui/i18n"
 import { createSeamRows } from "../src/routes/session/seam-rows"
 import { OrchestratorDock, buildOrchestratorDockLayout, formatOrchestratorDockPlain } from "../src/routes/session/orchestrator-dock"
-import { OrchestratorFinalCard, OrchestratorPhaseCard, reasonLocaleKey } from "../src/routes/session/orchestrator-cards"
+import {
+	OrchestratorFinalCard,
+	OrchestratorPhaseCard,
+	formatTodoProgressBar,
+	formatTopToolsSummary,
+	reasonLocaleKey,
+	resolveCardPalette,
+} from "../src/routes/session/orchestrator-cards"
+import { contrastRatio } from "../src/theme/contrast"
 import { buildInspectorTabLines } from "../src/routes/session/orchestrator-inspector"
 import { ORCHESTRATOR_ROLE_RECORD, OrchestratorStateFold } from "../src/routes/session/orchestrator-state"
 import { TuiKeybind } from "../src/config/keybind"
@@ -269,6 +277,10 @@ describe("orchestrator UI, seam-rows & routing (E4, E5, E7, E9)", () => {
 		}
 		expect(frame).toContain("Planner")
 		expect(frame).toContain("All complete.")
+		expect(frame).toContain("╭")
+		expect(frame).toContain("╮")
+		expect(frame).toContain("╰")
+		expect(frame).toContain("╯")
 		setup.renderer.destroy()
 	})
 
@@ -534,5 +546,317 @@ describe("orchestrator UI, seam-rows & routing (E4, E5, E7, E9)", () => {
 		expect(reasonLocaleKey("user")).toBe("orchestrator.reason.newTurn")
 		expect(reasonLocaleKey("model-changed")).toBe("orchestrator.reason.modelChanged")
 		dispose()
+	})
+
+	test("staged resume (currentSessionId=undefined, stagedSessionId=id) loads Planner, Executor, and Final cards", async () => {
+		let listener: ((event: SeamSessionEvent) => void) | undefined
+		const seam = {
+			currentSessionId: () => undefined,
+			stagedSessionId: () => "sess-staged",
+			storedTranscript: async (id: string) => {
+				listener?.({
+					type: "orchestrator.replay",
+					details: {
+						sessionID: id,
+						reset: true,
+						rows: [
+							{
+								seq: 2,
+								time: 1000,
+								type: ORCHESTRATOR_ROLE_RECORD,
+								data: {
+									role: "planner",
+									prev: null,
+									reason: "user",
+									plan: null,
+									notes: null,
+									reviewRound: 0,
+									selection: { provider: "zai", model: "glm-5.4" },
+								},
+							},
+							{
+								seq: 4,
+								time: 2000,
+								type: ORCHESTRATOR_ROLE_RECORD,
+								data: {
+									role: "executor",
+									prev: "planner",
+									reason: "handoff",
+									plan: "## Steps\n1. Fix bug",
+									notes: null,
+									reviewRound: 0,
+									selection: { provider: "xiaomi", model: "mimo-v2.6-pro" },
+								},
+							},
+							{
+								seq: 6,
+								time: 4000,
+								type: ORCHESTRATOR_ROLE_RECORD,
+								data: {
+									role: "planner",
+									prev: "executor",
+									reason: "done",
+									plan: "## Steps\n1. Fix bug",
+									notes: null,
+									reviewRound: 0,
+									selection: { provider: "zai", model: "glm-5.4" },
+									summary: "Bug fixed.",
+								},
+							},
+						],
+					},
+				})
+				return [{ kind: "user", text: "fix it", final: true, seq: 1 }]
+			},
+			turn: async () => {},
+			onSessionEvent(fn: (event: SeamSessionEvent) => void) {
+				listener = fn
+				return () => {
+					listener = undefined
+				}
+			},
+		} as unknown as SessionSeam
+
+		let rowsHandle!: ReturnType<typeof createSeamRows>
+		const dispose = createRoot((d) => {
+			rowsHandle = createSeamRows(seam, () => seam.currentSessionId() ?? seam.stagedSessionId?.() ?? "")
+			return d
+		})
+		await rowsHandle.load("sess-staged")
+		expect(rowsHandle.orchestratorState().seen).toBe(true)
+		expect(rowsHandle.rows.map((r) => r.kind)).toEqual([
+			"user",
+			"orchestrator-phase",
+			"orchestrator-phase",
+			"orchestrator-final",
+		])
+		const phaseRoles = rowsHandle.rows
+			.filter((r): r is Extract<typeof r, { kind: "orchestrator-phase" }> => r.kind === "orchestrator-phase")
+			.map((r) => r.entry.role)
+		expect(phaseRoles).toEqual(["planner", "executor"])
+		dispose()
+	})
+
+	test("post-turn storedTranscript replay syncs orchestrator cards into rows without zeroing live timestamps", async () => {
+		let listener: ((event: SeamSessionEvent) => void) | undefined
+		const seam = {
+			currentSessionId: () => "sess-1",
+			storedTranscript: async (id: string) => {
+				listener?.({
+					type: "orchestrator.replay",
+					details: {
+						sessionID: id,
+						reset: true,
+						rows: [
+							{
+								seq: 2,
+								time: 0,
+								type: ORCHESTRATOR_ROLE_RECORD,
+								data: {
+									role: "planner",
+									prev: null,
+									reason: "user",
+									plan: null,
+									notes: null,
+									reviewRound: 0,
+									selection: { provider: "zai", model: "glm-5.4" },
+								},
+							},
+							{
+								seq: 5,
+								time: 0,
+								type: ORCHESTRATOR_ROLE_RECORD,
+								data: {
+									role: "planner",
+									prev: "planner",
+									reason: "done",
+									plan: null,
+									notes: null,
+									reviewRound: 0,
+									selection: { provider: "zai", model: "glm-5.4" },
+									direct: true,
+									summary: "Done in journal.",
+								},
+							},
+						],
+					},
+				})
+				return [{ kind: "user", text: "hi", final: true, seq: 1 }]
+			},
+			turn: async () => {
+				listener?.({
+					type: "orchestrator.event",
+					details: {
+						sessionID: "sess-1",
+						seq: 2,
+						time: 12_345,
+						eventType: ORCHESTRATOR_ROLE_RECORD,
+						data: {
+							role: "planner",
+							prev: null,
+							reason: "user",
+							plan: null,
+							notes: null,
+							reviewRound: 0,
+							selection: { provider: "zai", model: "glm-5.4" },
+						},
+					},
+				})
+			},
+			onSessionEvent(fn: (event: SeamSessionEvent) => void) {
+				listener = fn
+				return () => {
+					listener = undefined
+				}
+			},
+		} as unknown as SessionSeam
+
+		let rowsHandle!: ReturnType<typeof createSeamRows>
+		const dispose = createRoot((d) => {
+			rowsHandle = createSeamRows(seam, () => seam.currentSessionId() ?? "")
+			return d
+		})
+		await rowsHandle.send("hi")
+		await Bun.sleep(20)
+		expect(rowsHandle.rows.some((r) => r.kind === "orchestrator-phase")).toBe(true)
+		expect(rowsHandle.rows.some((r) => r.kind === "orchestrator-final")).toBe(true)
+		const phaseRow = rowsHandle.rows.find(
+			(r): r is Extract<typeof r, { kind: "orchestrator-phase" }> => r.kind === "orchestrator-phase",
+		)
+		expect(phaseRow?.entry.startedAt).toBe(12_345)
+		dispose()
+	})
+
+	test("OrchestratorPhaseCard renders OpenTUI rounded card border, role pill, Todo progress bar, asks, sealed Markdown reply, and collapsed state", async () => {
+		const fold = new OrchestratorStateFold()
+		fold.applyEvent({
+			seq: 1,
+			time: 1000,
+			type: ORCHESTRATOR_ROLE_RECORD,
+			data: {
+				role: "executor",
+				prev: "planner",
+				reason: "handoff",
+				plan: "## Steps\n1. Inspect code\n2. Write fix",
+				notes: null,
+				reviewRound: 1,
+				selection: { provider: "xiaomi", model: "mimo-v2.6-pro" },
+			},
+		})
+		fold.applyEvent({
+			seq: 2,
+			time: 1200,
+			type: "tool/call",
+			surfaceOp: "append",
+			data: {
+				callId: "ask-1",
+				name: "ask_user_question",
+				arguments: "{\"questions\":[{\"id\":\"q1\",\"question\":\"Deploy now?\"}]}",
+			},
+		})
+		fold.applyEvent({
+			seq: 3,
+			time: 1300,
+			type: "user/message",
+			surfaceOp: "append",
+			data: {
+				source: { kind: "user-question-reply", callId: "ask-1" },
+				content: "{\"answers\":[{\"id\":\"q1\",\"selected\":[\"Yes\"]}]}",
+			},
+		})
+		fold.applyEvent({
+			seq: 4,
+			time: 1500,
+			type: "assistant/message",
+			surfaceOp: "append",
+			data: { message: { content: [{ type: "text", text: "Implemented the fix cleanly." }] } },
+		})
+		const closed = fold.applyEvent({
+			seq: 5,
+			time: 2000,
+			type: ORCHESTRATOR_ROLE_RECORD,
+			data: {
+				role: "planner",
+				prev: "executor",
+				reason: "review",
+				plan: "## Steps\n1. Inspect code\n2. Write fix",
+				notes: null,
+				reviewRound: 1,
+				selection: { provider: "zai", model: "glm-5.4" },
+			},
+		})
+		const executorCard = closed.updatedCards.find((c): c is Extract<typeof c, { kind: "phase" }> => c.kind === "phase")!
+		let inspectCalls = 0
+		const setup = await testRender(
+			() =>
+				createComponent(
+					() => {
+						const renderer = useRenderer()
+						return (
+							<OrchestratorPhaseCard
+								entry={executorCard}
+								syntaxStyle={SyntaxStyle.fromStyles(
+									{ default: { fg: RGBA.fromHex("#e6e6e6") } },
+									renderer.nativeScene,
+								)}
+								onInspect={() => {
+									inspectCalls += 1
+								}}
+							/>
+						)
+					},
+					{},
+				),
+			{ width: 92, height: 26 },
+		)
+		let frame = ""
+		for (let i = 0; i < 25; i++) {
+			await setup.renderOnce()
+			frame = setup.captureCharFrame()
+			if (frame.includes("Implemented the fix cleanly.")) break
+			await Bun.sleep(20)
+		}
+		expect(frame).toContain("╭")
+		expect(frame).toContain("╮")
+		expect(frame).toContain("╰")
+		expect(frame).toContain("╯")
+		expect(frame).toContain("Executor")
+		expect(frame).toContain("░")
+		expect(frame).toContain("0/2 · 0%")
+		expect(frame).toContain("1. Inspect code")
+		expect(frame).toContain("Deploy now? → Yes")
+		expect(frame).toContain("Implemented the fix cleanly.")
+		expect(frame).toContain("Details ▸")
+		expect(frame).not.toContain("Alt+O")
+		expect(inspectCalls).toBe(0)
+		const lines = frame.split("\n")
+		const btnY = lines.findIndex((line) => line.includes("Details ▸"))
+		expect(btnY).toBeGreaterThan(-1)
+		const btnX = lines[btnY]!.indexOf("Details ▸") + 1
+		await setup.mockMouse.click(btnX, btnY)
+		expect(inspectCalls).toBe(1)
+		setup.renderer.destroy()
+
+		// Collapsed state renders compact header summary and hides body content
+		const collapsedSetup = await testRender(
+			() => <OrchestratorPhaseCard entry={executorCard} initialCollapsed={true} />,
+			{ width: 92, height: 6 },
+		)
+		await collapsedSetup.renderOnce()
+		const collapsedFrame = collapsedSetup.captureCharFrame()
+		expect(collapsedFrame).toContain("╭")
+		expect(collapsedFrame).toContain("╯")
+		expect(collapsedFrame).toContain("Executor")
+		expect(collapsedFrame).toContain("1 tools · 0 steps")
+		expect(collapsedFrame).not.toContain("1. Inspect code")
+		collapsedSetup.renderer.destroy()
+
+		// Pure palette & progress helpers maintain WCAG >= 4.5 contrast across dark and light accents
+		for (const accent of ["#7aa2f7", "#9ece6a", "#e0af68", "#f7768e", "#2b5b84", "#d7e8ff"]) {
+			const pal = resolveCardPalette(accent)
+			expect(contrastRatio(parseColor(pal.pillFg), parseColor(pal.pillBg))).toBeGreaterThanOrEqual(4.5)
+		}
+		expect(formatTodoProgressBar(3, 4, 8)).toEqual({ filled: "▓▓▓▓▓▓", empty: "░░", label: "3/4 · 75%" })
+		expect(formatTopToolsSummary({ bash: 2, read: 5, grep: 1, write: 1 })).toBe("read×5 · bash×2 · grep×1")
 	})
 })

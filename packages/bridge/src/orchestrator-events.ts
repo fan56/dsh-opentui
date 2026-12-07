@@ -98,9 +98,15 @@ export function projectOrchestratorEventData(
 
   switch (type) {
     case 'turn/start':
-    case 'turn/end':
     case 'step/start':
       return {}
+
+    case 'turn/end': {
+      const reason = isRecord(data.reason) && typeof data.reason.kind === 'string'
+        ? { kind: data.reason.kind }
+        : undefined
+      return reason !== undefined ? { reason } : {}
+    }
 
     case 'todo/write': {
       const todos = Array.isArray(data.todos)
@@ -176,9 +182,24 @@ export function projectOrchestratorEventData(
 const trackedBindings = new WeakSet<object>()
 
 export function initOrchestratorTracking<T extends { sessionId: string; handle: { agent: unknown } }>(binding: T): T {
-  const agent = binding.handle.agent as { model?: { current?: () => { provider?: unknown } | undefined } }
+  const agent = binding.handle.agent as {
+    model?: { current?: () => { provider?: unknown } | undefined }
+    session?: { snapshotEvents?: () => unknown }
+  }
   if (agent.model?.current?.()?.provider === 'dsh-orchestrator') {
     trackedBindings.add(binding)
+    return binding
+  }
+  const snapshotEvents = agent.session?.snapshotEvents
+  if (typeof snapshotEvents === 'function') {
+    try {
+      const events = snapshotEvents.call(agent.session)
+      if (Array.isArray(events)) {
+        seedOrchestratorTracking(binding, events as ReadonlyArray<{ type?: unknown; payload?: unknown; data?: unknown }>)
+      }
+    } catch {
+      /* defensive: ignore host session snapshot errors during init */
+    }
   }
   return binding
 }
@@ -204,7 +225,7 @@ export function forwardOrchestratorEvent(
   binding: { sessionId: string } | undefined,
   sessionId: string,
   event: unknown,
-  emitEvent: (type: string, payload: unknown) => void,
+  emitEvent: (type: string, payload: Record<string, unknown>) => void,
 ): void {
   if (binding === undefined || sessionId !== binding.sessionId) return
   const e = event as { type?: unknown; data?: unknown; seq?: unknown; time?: unknown; surfaceOp?: unknown }

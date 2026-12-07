@@ -79,6 +79,7 @@ export interface PhaseCardEntry {
   kind: 'phase'
   key: string
   role: OrchestratorRole
+  openReason?: OrchestratorReason
   openSeq: number
   startedAt: number
   closedSeq: number | null
@@ -756,11 +757,13 @@ function createPhaseCard(
   role: OrchestratorRole,
   model: RoleSelection | null,
   state: Pick<OrchestratorState, 'sessionTodos' | 'reviewRound' | 'plan' | 'notes'>,
+  openReason?: OrchestratorReason,
 ): PhaseCardEntry {
   return {
     kind: 'phase',
     key: `orch:phase:${seq}:${role}`,
     role,
+    ...(openReason !== undefined ? { openReason } : {}),
     openSeq: seq,
     startedAt: now,
     closedSeq: null,
@@ -853,6 +856,18 @@ export class OrchestratorStateFold {
 
   /** Replay a batch of journal rows, returning whether state changed. */
   replayRows(rows: readonly OrchestratorSessionEvent[], reset = true): boolean {
+    type PriorCardTime =
+      | { kind: 'phase'; startedAt: number; closedAt: number | null }
+      | { kind: 'final'; completedAt: number; elapsedMs: number }
+    const priorTimes: Map<string, PriorCardTime> | undefined = reset
+      ? new Map<string, PriorCardTime>(
+          this.state.cards.map((card): [string, PriorCardTime] =>
+            card.kind === 'phase'
+              ? [card.key, { kind: 'phase', startedAt: card.startedAt, closedAt: card.closedAt }]
+              : [card.key, { kind: 'final', completedAt: card.completedAt, elapsedMs: card.elapsedMs }],
+          ),
+        )
+      : undefined
     if (reset) this.reset()
     let anyChanged = reset
     for (const row of rows) {
@@ -860,6 +875,22 @@ export class OrchestratorStateFold {
         continue
       }
       if (this.applyEvent(row).changed) anyChanged = true
+    }
+    if (priorTimes !== undefined && priorTimes.size > 0) {
+      const hasRowTimestamps = rows.some((row) => typeof row.time === 'number' && row.time > 0)
+      for (const card of this.state.cards) {
+        const prev = priorTimes.get(card.key)
+        if (prev === undefined) continue
+        if (card.kind === 'phase' && prev.kind === 'phase') {
+          if ((!hasRowTimestamps || card.startedAt === 0) && prev.startedAt > 0) card.startedAt = prev.startedAt
+          if ((!hasRowTimestamps || card.closedAt === null || card.closedAt === 0) && card.closedSeq !== null && prev.closedAt !== null && prev.closedAt > 0) {
+            card.closedAt = prev.closedAt
+          }
+        } else if (card.kind === 'final' && prev.kind === 'final') {
+          if ((!hasRowTimestamps || card.completedAt === 0) && prev.completedAt > 0) card.completedAt = prev.completedAt
+          if ((!hasRowTimestamps || card.elapsedMs === 0) && prev.elapsedMs > 0) card.elapsedMs = prev.elapsedMs
+        }
+      }
     }
     return anyChanged
   }
@@ -915,6 +946,20 @@ export class OrchestratorStateFold {
       case 'turn/end': {
         this.state.running = false
         this.state.lastTurnEndedSeq = event.seq
+        const endReason = isRecord(event.data.reason) && typeof event.data.reason.kind === 'string'
+          ? event.data.reason.kind
+          : undefined
+        if (endReason === 'aborted' && this.state.openCard !== null) {
+          const card = this.state.openCard
+          const now = typeof event.time === 'number' && event.time > 0 ? event.time : Date.now()
+          card.closedSeq = event.seq
+          card.closedAt = now
+          card.closeReason = 'aborted'
+          card.streamPreview = ''
+          this.lastClosedSeq = card.openSeq
+          this.state.openCard = null
+          updatedCards.push(card)
+        }
         return { changed: true, updatedCards }
       }
 
@@ -933,7 +978,7 @@ export class OrchestratorStateFold {
         this.state.currentTurnSteps += 1
         let openedCard: PhaseCardEntry | undefined
         if (this.state.role !== null) {
-          if (this.state.openCard === null && this.state.reason === 'activate') {
+          if (this.canOpenLazyPhaseCard()) {
             openedCard = this.openLazyActivateCard(event)
           }
           this.state.phaseSteps += 1
@@ -982,7 +1027,7 @@ export class OrchestratorStateFold {
         const role = this.state.role
         let openedCard: PhaseCardEntry | undefined
         if (role !== null && isAppendOp(event)) {
-          if (this.state.openCard === null && this.state.reason === 'activate') {
+          if (this.canOpenLazyPhaseCard()) {
             openedCard = this.openLazyActivateCard(event)
           }
           this.state.phaseActivity = addToolCall(this.state.phaseActivity, name)
@@ -1094,7 +1139,7 @@ export class OrchestratorStateFold {
           this.state.sessionActivity[role] = bumpReasoning(this.state.sessionActivity[role], blocks)
         }
         const replyText = assistantTextOf(event)
-        if (role !== null && this.state.openCard === null && this.state.reason === 'activate' && (blocks > 0 || replyText !== '')) {
+        if (this.canOpenLazyPhaseCard() && (blocks > 0 || replyText !== '')) {
           openedCard = this.openLazyActivateCard(event)
         }
         if (this.state.openCard !== null) {
@@ -1125,6 +1170,14 @@ export class OrchestratorStateFold {
     }
   }
 
+  private canOpenLazyPhaseCard(): boolean {
+    return (
+      this.state.role !== null
+      && this.state.openCard === null
+      && (this.state.reason === 'activate' || isTerminalRunReason(this.state.reason))
+    )
+  }
+
   private openLazyActivateCard(event: OrchestratorSessionEvent): PhaseCardEntry | undefined {
     if (this.state.role === null) return undefined
     const now = typeof event.time === 'number' && event.time > 0 ? event.time : Date.now()
@@ -1134,6 +1187,7 @@ export class OrchestratorStateFold {
       this.state.role,
       this.state.selection ?? this.state.latestModelSelection,
       this.state,
+      this.state.reason,
     )
     this.state.openCard = card
     this.state.cards.push(card)
@@ -1281,6 +1335,7 @@ export class OrchestratorStateFold {
           record.role,
           record.selection ?? this.state.latestModelSelection ?? prevSelection,
           this.state,
+          record.reason,
         )
         this.state.openCard = card
         this.state.cards.push(card)

@@ -240,7 +240,7 @@ function V2SessionPageBody(props: {
 				cb.onContentDelta?.(text)
 			},
 		})
-	const projection = createSeamRows(seam, () => seam.currentSessionId() ?? "", {
+	const projection = createSeamRows(seam, () => seam.currentSessionId() ?? seam.stagedSessionId?.() ?? "", {
 		// Mid-turn approvals route through the batch-5 card.
 		onApprove: (name, args) => overlays.requestApproval(name, args),
 		// Skin wiring (contract §1 报错通知): turn errors surface as a
@@ -1505,6 +1505,7 @@ function V2SessionPageBody(props: {
 				createComponent(Transcript, {
 					seam,
 					projection,
+					onOrchestratorInspect: () => openOrchestratorInspector(),
 					// Scrollbar (round7 AMEND): the v2 page opts in by default,
 					// but an explicit `session.scrollbar: false` turns it off.
 					// `configLoad()`'s whitelist omits nested `session`, so the

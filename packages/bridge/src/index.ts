@@ -268,7 +268,7 @@ interface DefaultModelLike {
 /** One durable journal event, transcribed from `@deepseek-ai/dsh-session`'s
  *  `SessionEvent`. The bridge never imports the host package at runtime. */
 interface JournalEventLike {
-  seq?: unknown
+  seq?: unknown; time?: unknown
   type?: unknown
   data?: unknown
 }
@@ -5938,7 +5938,7 @@ export function apply(ctx: BridgeContext, config: unknown): unknown {
         }
 
         let maxSeq = -1
-        const rows: Array<{ seq: number; type: string; payload: unknown }> = []
+        const rows: Array<{ seq: number; type: string; time?: number; payload: unknown }> = []
         for (const e of events) {
           if (typeof e.seq !== 'number' || !Number.isFinite(e.seq)) {
             throw { name: 'SessionPersistenceCorruptionError', message: 'journal event has no numeric seq' }
@@ -5948,7 +5948,7 @@ export function apply(ctx: BridgeContext, config: unknown): unknown {
           rows.push({
             seq: e.seq,
             type: typeof e.type === 'string' ? e.type : '',
-            payload: e.data !== undefined ? e.data : {},
+            payload: e.data !== undefined ? e.data : {}, ...(typeof e.time === 'number' && Number.isFinite(e.time) ? { time: e.time } : {}),
           })
         }
         const cursor = maxSeq + 1
