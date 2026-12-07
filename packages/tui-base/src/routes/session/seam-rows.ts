@@ -634,6 +634,9 @@ export function createSeamRows(
 			}
 			const result = orchestratorFold.applyEvent(foldEvent)
 			if (!result.changed) return
+			if (result.droppedCardKeys !== undefined && result.droppedCardKeys.length > 0) {
+				dropRows(new Set(result.droppedCardKeys))
+			}
 			if (result.openedCard !== undefined && turnOpen && pendingTurns.length > 0) {
 				const activeTurn = pendingTurns[pendingTurns.length - 1]
 				if (activeTurn !== undefined) {

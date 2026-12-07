@@ -5,7 +5,7 @@ import { RGBA, SyntaxStyle } from "@opentui/core"
 import { bundledLocalesDir, loadLocales, setLanguages } from "@dsh-opentui/i18n"
 import { createSeamRows } from "../src/routes/session/seam-rows"
 import { OrchestratorDock, buildOrchestratorDockLayout, formatOrchestratorDockPlain } from "../src/routes/session/orchestrator-dock"
-import { OrchestratorFinalCard, OrchestratorPhaseCard } from "../src/routes/session/orchestrator-cards"
+import { OrchestratorFinalCard, OrchestratorPhaseCard, reasonLocaleKey } from "../src/routes/session/orchestrator-cards"
 import { buildInspectorTabLines } from "../src/routes/session/orchestrator-inspector"
 import { ORCHESTRATOR_ROLE_RECORD, OrchestratorStateFold } from "../src/routes/session/orchestrator-state"
 import { TuiKeybind } from "../src/config/keybind"
@@ -434,5 +434,105 @@ describe("orchestrator UI, seam-rows & routing (E4, E5, E7, E9)", () => {
 		])
 		expect(selectedEfforts).toEqual([])
 		expect(footerRefreshes).toBe(2)
+	})
+
+	test("handles dsh-orchestrator >=0.7.0 activate, user, planner-role done, and off in live seam-rows + dock", async () => {
+		const mock = makeMockSeam()
+		let rowsHandle!: ReturnType<typeof createSeamRows>
+		const dispose = createRoot((d) => {
+			rowsHandle = createSeamRows(mock.seam, () => "sess-1")
+			return d
+		})
+
+		mock.emit({
+			type: "orchestrator.event",
+			details: {
+				sessionID: "sess-1",
+				seq: 1,
+				time: 100,
+				eventType: ORCHESTRATOR_ROLE_RECORD,
+				data: {
+					role: "planner",
+					prev: null,
+					reason: "activate",
+					plan: null,
+					notes: null,
+					reviewRound: 0,
+					selection: { provider: "kimi", model: "kimi-k3.1-pro" },
+				},
+			},
+		})
+		expect(rowsHandle.orchestratorState().role).toBe("planner")
+		expect(buildOrchestratorDockLayout(rowsHandle.orchestratorState(), { innerWidth: 100, isRunning: false })).not.toBeNull()
+		expect(rowsHandle.rows.some((r) => r.kind === "orchestrator-phase")).toBe(false)
+
+		mock.emit({
+			type: "orchestrator.event",
+			details: {
+				sessionID: "sess-1",
+				seq: 2,
+				time: 200,
+				eventType: ORCHESTRATOR_ROLE_RECORD,
+				data: {
+					role: "planner",
+					prev: "planner",
+					reason: "user",
+					plan: null,
+					notes: null,
+					reviewRound: 0,
+					selection: { provider: "kimi", model: "kimi-k3.1-pro" },
+				},
+			},
+		})
+		await rowsHandle.send("hello")
+		expect(rowsHandle.rows.some((r) => r.kind === "assistant" || r.kind === "reasoning" || r.kind === "tool")).toBe(false)
+		expect(rowsHandle.rows.some((r) => r.kind === "orchestrator-phase")).toBe(true)
+
+		mock.emit({
+			type: "orchestrator.event",
+			details: {
+				sessionID: "sess-1",
+				seq: 3,
+				time: 500,
+				eventType: ORCHESTRATOR_ROLE_RECORD,
+				data: {
+					role: "planner",
+					prev: "planner",
+					reason: "done",
+					plan: null,
+					notes: null,
+					reviewRound: 0,
+					selection: { provider: "kimi", model: "kimi-k3.1-pro" },
+					direct: true,
+					summary: "Plugin inventory ready.",
+				},
+			},
+		})
+		expect(rowsHandle.rows.some((r) => r.kind === "orchestrator-final")).toBe(true)
+		expect(buildOrchestratorDockLayout(rowsHandle.orchestratorState(), { innerWidth: 100, isRunning: false })).not.toBeNull()
+
+		mock.emit({
+			type: "orchestrator.event",
+			details: {
+				sessionID: "sess-1",
+				seq: 4,
+				time: 600,
+				eventType: ORCHESTRATOR_ROLE_RECORD,
+				data: {
+					role: null,
+					prev: "planner",
+					reason: "off",
+					plan: null,
+					notes: null,
+					reviewRound: 0,
+					selection: null,
+				},
+			},
+		})
+		expect(buildOrchestratorDockLayout(rowsHandle.orchestratorState(), { innerWidth: 100, isRunning: false })).toBeNull()
+		expect(reasonLocaleKey("activate")).toBe("orchestrator.reason.activate")
+		expect(reasonLocaleKey("user")).toBe("orchestrator.reason.newTurn")
+		expect(reasonLocaleKey("model-changed")).toBe("orchestrator.reason.modelChanged")
+		dispose()
 	})
 })

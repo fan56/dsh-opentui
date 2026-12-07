@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.32.6] - 2026-12-07
+
+### Fixed
+
+- Adapt `OrchestratorStateFold`, `seam-rows.ts`, `orchestrator-cards.tsx`, and `en`/`zh-CN` locales to `@aiwayds/dsh-orchestrator` `>=0.7.0` (`activate`, `user`, `model-changed` reasons, `role: "planner"` + `reason: "done"` completion with `direct` flag, whole-value `plan`/`notes` replacement, and idle placeholder card pruning) so phase/final cards and `OrchestratorDock` render and clear reliably across turns.
+
 ## [0.32.5] - 2026-12-06
 
 ### Added
