@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.32.9] - 2026-12-07
+
+### Fixed
+
+- Persist `/agents` model and thinking edits to host `dsh-subagent-registry.agentSwitches` (the highest-precedence runtime override layer) instead of writing `model-profiles.json` or agent frontmatter, refusing with an explicit error when host registry settings are unavailable or read-only.
+- Whitelist `agentSwitches` on `dsh-subagent-registry` in `bridge-settings-route.ts` and `local-config-faces.ts`, display the runtime-effective model/thinking (`agentSwitches > profile > frontmatter > inherit`), and show `[switch]` / `[profile: ...]` / `[frontmatter]` source tags in the `/agents` fields view.
+- Fix the `/agents` stage-2 effort picker overwriting `thinking` against the previous model when selecting a model that exposes an effort ladder (`pendingModel`), committing `{ model, thinking }` atomically to `agentSwitches`.
+
 ## [0.32.8] - 2026-12-07
 
 ### Fixed
