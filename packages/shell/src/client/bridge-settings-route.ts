@@ -46,6 +46,7 @@ export const SETTINGS_NS_VALUE_FIELDS: Readonly<Record<string, readonly string[]
 		"agyModel",
 		"agyThinking",
 		"agyBackground",
+		"agentSwitches",
 	],
 	"dsh-opentui-bridge": ["appendSystem"],
 }

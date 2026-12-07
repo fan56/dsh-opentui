@@ -658,12 +658,17 @@ export interface SeamPresetRow {
  * workspace-pinned profile override); `pin` names the profile the workspace
  * is pinned to when it resolves. `deep` is the numeric spawn budget.
  */
+/** Where an agent's displayed model/thinking value originates. */
+export type SeamAgentValueSource = "switch" | "profile" | "frontmatter" | "inherit"
+
 export interface SeamAgentRow {
 	name: string
 	displayName?: string
 	description?: string
 	model?: string
+	modelSource?: SeamAgentValueSource
 	thinking?: string
+	thinkingSource?: SeamAgentValueSource
 	deep: number
 	/** Per-agent round cap (registry `maxRounds`, positive integer); absent =
 	 * inherit the global ladder. 0 is not a valid value on this surface. */
@@ -698,7 +703,7 @@ export interface SeamAgentOfficialCaps {
 }
 
 /** Where a model/thinking edit landed (drives the scope note). */
-export type SeamAgentEditTarget = { kind: "profile"; name: string } | { kind: "frontmatter" }
+export type SeamAgentEditTarget = { kind: "switch" } | { kind: "profile"; name: string } | { kind: "frontmatter" }
 
 /** Result of one agent field write. */
 export interface SeamAgentSetResult {
