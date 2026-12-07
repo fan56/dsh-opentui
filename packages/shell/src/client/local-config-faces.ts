@@ -92,6 +92,7 @@ export const NS_VALUE_FIELDS: Readonly<Record<SettingsNs, readonly string[]>> = 
 		"agyModel",
 		"agyThinking",
 		"agyBackground",
+		"agentSwitches",
 	],
 	"dsh-opentui-bridge": ["appendSystem"],
 }
@@ -113,6 +114,7 @@ const NS_DEFAULTS: Readonly<Record<SettingsNs, Readonly<Record<string, unknown>>
 		agyModel: "",
 		agyThinking: "",
 		agyBackground: true,
+		agentSwitches: {},
 	},
 	"dsh-opentui-bridge": { appendSystem: true },
 }
@@ -599,7 +601,9 @@ export class LocalAgentsFace {
 			...(row.displayName ? { displayName: row.displayName } : {}),
 			...(row.description ? { description: row.description } : {}),
 			...(row.model ? { model: row.model } : {}),
+			...(row.modelSource ? { modelSource: row.modelSource } : {}),
 			...(row.thinking ? { thinking: row.thinking } : {}),
+			...(row.thinkingSource ? { thinkingSource: row.thinkingSource } : {}),
 			deep: row.deep,
 			...(row.maxRounds !== undefined ? { maxRounds: row.maxRounds } : {}),
 			...(row.background !== undefined ? { background: row.background } : {}),

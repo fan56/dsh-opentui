@@ -75,6 +75,7 @@ interface FakeSeam {
 		agyModel: string
 		agyThinking: string
 		agyBackground: boolean
+		agentSwitches: Record<string, { model?: string; thinking?: string }>
 	}
 }
 
@@ -103,6 +104,7 @@ function fakeSeam(rows: FakeAgent[], options: FakeSeamOptions = {}): FakeSeam {
 		agyModel: options.initialRegistry?.agyModel ?? "",
 		agyThinking: options.initialRegistry?.agyThinking ?? "",
 		agyBackground: options.initialRegistry?.agyBackground ?? true,
+		agentSwitches: structuredClone(options.initialRegistry?.agentSwitches ?? {}),
 	}
 	let conflictArmed = options.conflictOnce !== undefined
 	const corpus = rows.map((row) => ({ ...row }))
@@ -125,6 +127,7 @@ function fakeSeam(rows: FakeAgent[], options: FakeSeamOptions = {}): FakeSeam {
 											agyModel: registryState.agyModel,
 											agyThinking: registryState.agyThinking,
 											agyBackground: registryState.agyBackground,
+											agentSwitches: structuredClone(registryState.agentSwitches),
 										},
 									},
 								],
@@ -154,6 +157,10 @@ function fakeSeam(rows: FakeAgent[], options: FakeSeamOptions = {}): FakeSeam {
 									registryState.agyThinking = op.value
 								} else if (key === "agyBackground" && typeof op.value === "boolean") {
 									registryState.agyBackground = op.value
+								} else if (key === "agentSwitches" && op.value !== null && typeof op.value === "object" && !Array.isArray(op.value)) {
+									registryState.agentSwitches = structuredClone(
+										op.value as Record<string, { model?: string; thinking?: string }>,
+									)
 								}
 							}
 							registryState.revision += 1
@@ -585,14 +592,16 @@ describe("/agents panel-kit modal (8 layers)", () => {
 		}
 	})
 
-	test("a landed model write still reports changed when the effort write fails", async () => {
+	test("atomic model+thinking host switch failure keeps state and exit summary unchanged", async () => {
 		const summaries: (string | undefined)[] = []
-		const { setup, writes, frame } = await mount({
+		const { setup, writes, registryState, frame } = await mount({
 			rows: corpus(2),
-			failThinking: true,
+			withSettings: true,
+			mutateError: "host refused switch write",
 			onClosed: (summary) => summaries.push(summary),
 		})
 		try {
+			await settleUntil(setup, () => text(frame()).includes("STATE"))
 			setup.mockInput.pressEnter() // fields
 			await settle(setup)
 			setup.mockInput.pressKey("m") // picker
@@ -600,22 +609,91 @@ describe("/agents panel-kit modal (8 layers)", () => {
 			setup.mockInput.pressArrow("down") // other/model has no ladder → direct commit
 			await settle(setup)
 			setup.mockInput.pressEnter()
-			await settle(setup)
+			await settleUntil(setup, () => text(frame()).includes("host refused switch write"))
 
-			expect(writes).toEqual([
-				{ name: "agent00", field: "model", value: "other/model" },
-				{ name: "agent00", field: "thinking", value: null },
-			])
+			expect(writes).toEqual([])
+			expect(registryState.agentSwitches).toEqual({})
 			const flat = text(frame())
-			expect(flat).toContain("thinking not saved: thinking write refused")
-			expect(flat).toContain("model agent00 → other/model saved")
+			expect(flat).toContain("✘ host refused switch write")
+			expect(flat).toContain("bigmodel/glm-5.3")
 			expect(flat).toContain("FIELD")
 
 			setup.mockInput.pressEscape() // fields → table
 			await settle(setup)
 			setup.mockInput.pressEscape() // table → closed
 			await settleUntil(setup, () => summaries.length > 0)
-			expect(summaries.at(-1)).toBe("Agents updated: agent00")
+			expect(summaries.at(-1)).toBe("Agents unchanged.")
+		} finally {
+			await setup.dispose()
+		}
+	})
+
+	test("picking a model that has an effort ladder saves the picked model together with the effort", async () => {
+		const { setup, writes, registryState, settingsMutates, frame } = await mount({
+			rows: corpus(2),
+			preselect: "agent01",
+			withSettings: true,
+		})
+		try {
+			await settleUntil(setup, () => text(frame()).includes("STATE"))
+			// agent01 runs other/model; the laddered route bigmodel/glm-5.3 is a DIFFERENT
+			// model, so a regression that saves only the effort cannot pass this test.
+			setup.mockInput.pressEnter() // fields (agent01: other/model)
+			await settle(setup)
+			setup.mockInput.pressKey("m") // picker (cursor starts on the current other/model row)
+			await settle(setup)
+			setup.mockInput.pressArrow("up") // bigmodel/glm-5.3 (has a low/high ladder)
+			await settle(setup)
+			setup.mockInput.pressEnter() // → effort layer
+			await settle(setup)
+			expect(text(frame())).toContain("EFFORT")
+			setup.mockInput.pressArrow("up") // cursor starts on the current "high" → low
+			await settle(setup)
+			setup.mockInput.pressEnter()
+			await settleUntil(setup, () => text(frame()).includes("saved agent01 → bigmodel/glm-5.3 · think low (agent switch)"))
+
+			// Written atomically to host dsh-subagent-registry.agentSwitches, never legacy seam.agents.set.
+			expect(writes).toEqual([])
+			expect(settingsMutates.at(-1)?.ns).toBe("dsh-subagent-registry")
+			expect(registryState.agentSwitches).toEqual({
+				agent01: { model: "bigmodel/glm-5.3", thinking: "low" },
+			})
+			expect(text(frame())).toContain("FIELD")
+			expect(text(frame())).toContain("bigmodel/glm-5.3 [switch]")
+			expect(text(frame())).toContain("low [switch]")
+		} finally {
+			await setup.dispose()
+		}
+	})
+
+	test("a thinking-only edit after an abandoned model flow does not write a stale model", async () => {
+		const { setup, writes, registryState, frame } = await mount({
+			rows: corpus(2),
+			withSettings: true,
+			initialRegistry: { agentSwitches: { agent01: { model: "other/model" } } },
+		})
+		try {
+			await settleUntil(setup, () => text(frame()).includes("STATE"))
+			setup.mockInput.pressEnter() // fields
+			await settle(setup)
+			setup.mockInput.pressKey("m")
+			await settle(setup)
+			setup.mockInput.pressEnter() // → effort layer (pendingModel set)
+			await settle(setup)
+			setup.mockInput.pressEscape() // effort → picker
+			await settle(setup)
+			setup.mockInput.pressEscape() // picker → fields
+			await settle(setup)
+			setup.mockInput.pressKey("t") // thinking-only picker
+			await settle(setup)
+			setup.mockInput.pressArrow("up")
+			await settle(setup)
+			setup.mockInput.pressEnter()
+			await settleUntil(setup, () => text(frame()).includes("(agent switch)"))
+			expect(writes).toEqual([])
+			expect(registryState.agentSwitches.agent00).toEqual({ thinking: "low" })
+			// Sibling agentSwitches entry is preserved.
+			expect(registryState.agentSwitches.agent01).toEqual({ model: "other/model" })
 		} finally {
 			await setup.dispose()
 		}
@@ -755,9 +833,10 @@ describe("/agents panel-kit modal (8 layers)", () => {
 			await settleUntil(setup, () => text(frame()).includes("other/model") && text(frame()).includes("saved"))
 
 			const updatedFields = text(frame())
-			expect(updatedFields).toContain("other/model")
+			expect(updatedFields).toContain("other/model [switch]")
 			expect(updatedFields).not.toContain("bigmodel/glm-5.3")
-			expect(writes.some((w) => w.name === "agent00" && w.field === "model" && w.value === "other/model")).toBe(true)
+			expect(writes).toEqual([])
+			expect(registryState.agentSwitches.agent00).toEqual({ model: "other/model" })
 
 			// Row 0 in fields is enabled: Enter twice must toggle ● on → ○ off → ● on in place
 			setup.mockInput.pressEnter()
@@ -1039,6 +1118,125 @@ describe("/agents panel-kit modal (8 layers)", () => {
 			expect(reopened).not.toContain("external · background")
 		} finally {
 			await setup.dispose()
+		}
+	})
+
+	test("host agentSwitches override profile/frontmatter with source labels and conflict retry", async () => {
+		const rows: FakeAgent[] = [
+			{
+				name: "workhorse",
+				displayName: "Workhorse",
+				model: "openai/gpt-5",
+				modelSource: "profile",
+				pin: "desktop",
+				thinking: "medium",
+				thinkingSource: "frontmatter",
+				deep: 1,
+				file: "/tmp/workhorse.md",
+			},
+			{
+				name: "reviewer",
+				displayName: "Reviewer",
+				model: "anthropic/claude-sonnet-4",
+				modelSource: "frontmatter",
+				deep: 1,
+				file: "/tmp/reviewer.md",
+			},
+		]
+		const { setup, writes, registryState, settingsMutates, frame } = await mount({
+			rows,
+			withSettings: true,
+			initialRegistry: {
+				agentSwitches: {
+					workhorse: { model: "bigmodel/glm-5.3" },
+					reviewer: { model: "other/model" },
+				},
+			},
+			conflictOnce: (state) => {
+				// Concurrent writer changed reviewer while we update workhorse thinking.
+				state.agentSwitches = {
+					...state.agentSwitches,
+					reviewer: { model: "openai/gpt-5.4", thinking: "high" },
+				}
+			},
+		})
+		try {
+			await settleUntil(setup, () => text(frame()).includes("STATE"))
+			const table = text(frame())
+			expect(table).toContain("bigmodel/glm-5.3")
+			expect(table).not.toContain("openai/gpt-5")
+
+			setup.mockInput.pressEnter() // fields for workhorse
+			await settle(setup)
+			const fields = text(frame())
+			expect(fields).toContain("bigmodel/glm-5.3 [switch]")
+			expect(fields).toContain("medium [frontmatter]")
+
+			// Clear thinking to provider default while model stays bigmodel/glm-5.3 in switch.
+			setup.mockInput.pressKey("t")
+			await settle(setup)
+			setup.mockInput.pressEnter() // row 0 = (provider default) -> null
+			await settleUntil(setup, () => text(frame()).includes("saved workhorse → think inherit (agent switch)"))
+
+			expect(writes).toEqual([])
+			expect(settingsMutates).toHaveLength(2)
+			expect(registryState.agentSwitches).toEqual({
+				workhorse: { model: "bigmodel/glm-5.3" },
+				reviewer: { model: "openai/gpt-5.4", thinking: "high" },
+			})
+		} finally {
+			await setup.dispose()
+		}
+	})
+
+	test("local model/thinking edits refuse without falling back when registry settings are unavailable or read-only", async () => {
+		const missing = await mount({ rows: corpus(1), withSettings: false })
+		try {
+			await settle(missing.setup)
+			missing.setup.mockInput.pressEnter() // fields
+			await settle(missing.setup)
+			missing.setup.mockInput.pressKey("m")
+			await settle(missing.setup)
+			missing.setup.mockInput.pressArrow("down")
+			await settle(missing.setup)
+			missing.setup.mockInput.pressEnter()
+			await settle(missing.setup)
+			expect(text(missing.frame())).toContain("host subagent-registry settings unavailable")
+			expect(missing.writes).toEqual([])
+		} finally {
+			await missing.setup.dispose()
+		}
+
+		const localFile = await mount({ rows: corpus(1), withSettings: true, settingsSource: "local-file" })
+		try {
+			await settle(localFile.setup)
+			localFile.setup.mockInput.pressEnter()
+			await settle(localFile.setup)
+			localFile.setup.mockInput.pressKey("t")
+			await settle(localFile.setup)
+			localFile.setup.mockInput.pressEnter()
+			await settle(localFile.setup)
+			expect(text(localFile.frame())).toContain("host subagent-registry settings unavailable")
+			expect(localFile.writes).toEqual([])
+			expect(localFile.settingsMutates).toHaveLength(0)
+		} finally {
+			await localFile.setup.dispose()
+		}
+
+		const ro = await mount({ rows: corpus(1), withSettings: true, settingsWritable: false })
+		try {
+			await settleUntil(ro.setup, () => text(ro.frame()).includes("STATE"))
+			ro.setup.mockInput.pressEnter()
+			await settle(ro.setup)
+			ro.setup.mockInput.pressKey("t")
+			await settle(ro.setup)
+			ro.setup.mockInput.pressEnter()
+			await settle(ro.setup)
+			expect(text(ro.frame())).toContain("host settings are read-only")
+			expect(ro.writes).toEqual([])
+			expect(ro.settingsMutates).toHaveLength(0)
+		} finally {
+			await ro.setup.dispose()
 		}
 	})
 })

@@ -400,7 +400,7 @@ describe("025-w1b C1/C2/C3 — registerRoute persists the full custom route, val
 })
 
 describe("dsh-subagent-registry whitelist — field-level projection", () => {
-	test("projectHostSettingsDocument projects only the 5 whitelisted fields and strips secrets", () => {
+	test("projectHostSettingsDocument projects only the 6 whitelisted fields and strips secrets", () => {
 		const doc = projectHostSettingsDocument({
 			writable: true,
 			hasDocument: true,
@@ -414,6 +414,9 @@ describe("dsh-subagent-registry whitelist — field-level projection", () => {
 						agyModel: "gemini-4-neon",
 						agyThinking: "high",
 						agyBackground: false,
+						agentSwitches: {
+							oldfox: { model: "openai/gpt-5.4", thinking: "high" },
+						},
 						jevSecretFile: "/etc/secret/SENTINEL_SECRET",
 						storageDir: "/tmp/SENTINEL_DIR",
 						apiKey: "SENTINEL_KEY",
@@ -434,6 +437,9 @@ describe("dsh-subagent-registry whitelist — field-level projection", () => {
 			agyModel: "gemini-4-neon",
 			agyThinking: "high",
 			agyBackground: false,
+			agentSwitches: {
+				oldfox: { model: "openai/gpt-5.4", thinking: "high" },
+			},
 		})
 	})
 })

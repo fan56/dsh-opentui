@@ -55,6 +55,7 @@ import { stringWidth } from "../../util/string-width"
 import type {
 	SeamAgentOfficialCaps,
 	SeamAgentRow,
+	SeamAgentValueSource,
 	SeamEffortOption,
 	SeamSettingsDocument,
 	SeamSettingsOp,
@@ -97,6 +98,38 @@ export const AGY_THINKING_TIERS: readonly SeamEffortOption[] = [
 	{ id: "xhigh", name: "xhigh" },
 ]
 
+/** Authoritative thinking levels accepted by `dsh-subagent-registry.agentSwitches`. */
+export const AGENT_SWITCH_THINKING_LEVELS: readonly string[] = ["off", "low", "medium", "high", "xhigh", "max"]
+const AGENT_SWITCH_THINKING_SET = new Set(AGENT_SWITCH_THINKING_LEVELS)
+
+export interface AgentSwitchEntry {
+	model?: string
+	thinking?: string
+}
+
+function isCompleteModelString(value: unknown): value is string {
+	if (typeof value !== "string") return false
+	const trimmed = value.trim()
+	if (trimmed === "") return false
+	const slash = trimmed.indexOf("/")
+	return slash > 0 && slash < trimmed.length - 1
+}
+
+/** Normalize one `dsh-subagent-registry.agentSwitches` entry (mirrors `lib/agent-switches.js`). */
+export function normalizeAgentSwitch(raw: unknown, agentName?: string): AgentSwitchEntry | null {
+	if (typeof agentName === "string" && agentName.trim() === BUILTIN_AGY_ID) return null
+	if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return null
+	const rec = raw as Record<string, unknown>
+	const model = isCompleteModelString(rec.model) ? rec.model.trim() : undefined
+	const thinkingRaw = typeof rec.thinking === "string" ? rec.thinking.trim() : ""
+	const thinking = AGENT_SWITCH_THINKING_SET.has(thinkingRaw) ? thinkingRaw : undefined
+	if (model === undefined && thinking === undefined) return null
+	return {
+		...(model !== undefined ? { model } : {}),
+		...(thinking !== undefined ? { thinking } : {}),
+	}
+}
+
 export interface RegistryAgentsState {
 	available: boolean
 	writable: boolean
@@ -106,6 +139,7 @@ export interface RegistryAgentsState {
 	agyModel: string
 	agyThinking: string
 	agyBackground: boolean
+	agentSwitches: Record<string, AgentSwitchEntry>
 }
 
 function unavailableRegistryState(): RegistryAgentsState {
@@ -117,6 +151,7 @@ function unavailableRegistryState(): RegistryAgentsState {
 		agyModel: "",
 		agyThinking: "",
 		agyBackground: true,
+		agentSwitches: {},
 	}
 }
 
@@ -132,6 +167,15 @@ export function extractRegistryAgentsState(doc: SeamSettingsDocument | undefined
 	const disabledAgents = Array.isArray(raw.disabledAgents)
 		? raw.disabledAgents.filter((name): name is string => typeof name === "string" && name !== "")
 		: []
+	const agentSwitches: Record<string, AgentSwitchEntry> = {}
+	if (raw.agentSwitches !== null && typeof raw.agentSwitches === "object" && !Array.isArray(raw.agentSwitches)) {
+		for (const [key, val] of Object.entries(raw.agentSwitches as Record<string, unknown>)) {
+			const name = key.trim()
+			if (name === "") continue
+			const normalized = normalizeAgentSwitch(val, name)
+			if (normalized !== null) agentSwitches[name] = normalized
+		}
+	}
 	return {
 		available: true,
 		writable: doc.writable !== false,
@@ -141,10 +185,11 @@ export function extractRegistryAgentsState(doc: SeamSettingsDocument | undefined
 		agyModel: typeof raw.agyModel === "string" ? raw.agyModel.trim() : "",
 		agyThinking: typeof raw.agyThinking === "string" ? raw.agyThinking.trim() : "",
 		agyBackground: raw.agyBackground !== false,
+		agentSwitches,
 	}
 }
 
-/** Merge file-based rows with live host registry enablement and built-in `agy`.
+/** Merge file-based rows with live host registry enablement, inline `agentSwitches`, and built-in `agy`.
  * A user-owned `agy.md` (valid OR broken) shadows the built-in external row. */
 export function mergeRegistryAgents(
 	fileRows: readonly SeamAgentRow[],
@@ -153,10 +198,28 @@ export function mergeRegistryAgents(
 ): SeamAgentRow[] {
 	if (!registry?.available) return [...fileRows]
 	const disabledSet = new Set(registry.disabledAgents)
-	const merged = fileRows.map((row) => ({
-		...row,
-		enabled: !disabledSet.has(row.name),
-	}))
+	const merged = fileRows.map((row) => {
+		const sw = registry.agentSwitches[row.name]
+		const model = sw?.model ?? row.model
+		const modelSource: SeamAgentValueSource =
+			sw?.model !== undefined
+				? "switch"
+				: row.modelSource ?? (row.model !== undefined ? (row.pin !== undefined ? "profile" : "frontmatter") : "inherit")
+		const thinking = sw?.thinking ?? row.thinking
+		const thinkingSource: SeamAgentValueSource =
+			sw?.thinking !== undefined
+				? "switch"
+				: row.thinkingSource ?? (row.thinking !== undefined ? (row.pin !== undefined ? "profile" : "frontmatter") : "inherit")
+		const next: SeamAgentRow = {
+			...row,
+			enabled: !disabledSet.has(row.name),
+			modelSource,
+			thinkingSource,
+		}
+		if (model !== undefined) next.model = model
+		if (thinking !== undefined) next.thinking = thinking
+		return next
+	})
 	const shadowedByFile =
 		fileRows.some((row) => row.name === BUILTIN_AGY_ID) || brokenNames.has(BUILTIN_AGY_ID)
 	if (!shadowedByFile) {
@@ -199,6 +262,30 @@ export function planAgentEnableOps(
 		return ops
 	}
 	return [{ op: "set", path: ["disabledAgents"], value: nextDisabled ?? [...disabled] }]
+}
+
+/** Plan `settings.mutate` ops to update one agent's `agentSwitches` entry (mirrors `lib/presets-rpc.js`). */
+export function planAgentSwitchOps(
+	agentName: string,
+	patch: { model?: string | null; thinking?: string | null },
+	current: RegistryAgentsState,
+): SeamSettingsOp[] {
+	const next: Record<string, AgentSwitchEntry> = {}
+	for (const [key, entry] of Object.entries(current.agentSwitches)) {
+		next[key] = { ...entry }
+	}
+	const updated: AgentSwitchEntry = { ...(next[agentName] ?? {}) }
+	if ("model" in patch) {
+		if (patch.model === null || patch.model === "") delete updated.model
+		else updated.model = patch.model
+	}
+	if ("thinking" in patch) {
+		if (patch.thinking === null || patch.thinking === "") delete updated.thinking
+		else updated.thinking = patch.thinking
+	}
+	if (updated.model === undefined && updated.thinking === undefined) delete next[agentName]
+	else next[agentName] = updated
+	return [{ op: "set", path: ["agentSwitches"], value: next }]
 }
 
 /** Plan `settings.mutate` ops for built-in external `agy` fields. */
@@ -398,12 +485,23 @@ export function agentFieldContent(agent: SeamAgentRow): string[] {
 		lines.push(t("panel.agents.field.externalScope"))
 		return lines
 	}
-	lines.push(
-		agent.pin !== undefined
-			? t("panel.agents.field.pinProfile", { name: agent.pin })
-			: t("panel.agents.field.noPin"),
-	)
+	lines.push(t("panel.agents.field.switchScope"))
 	return lines
+}
+
+function formatAgentFieldWithSource(
+	value: string,
+	source: SeamAgentValueSource | undefined,
+	pin: string | undefined,
+): string {
+	if (source === "switch") return t("panel.agents.valueWithSource.switch", { value })
+	if (source === "profile") {
+		return pin !== undefined
+			? t("panel.agents.valueWithSource.profile", { value, profile: pin })
+			: t("panel.agents.valueWithSource.profileUnnamed", { value })
+	}
+	if (source === "frontmatter") return t("panel.agents.valueWithSource.frontmatter", { value })
+	return value
 }
 
 export function agentFieldColumns(): ListColumn[] {
@@ -468,14 +566,24 @@ export function agentFieldItems(agent: SeamAgentRow): ListItem<AgentFieldKey>[] 
 			label: "model",
 			value: "model",
 			badge: "✎",
-			cells: { value: agent.model ?? inheritDefaultValue() },
+			cells: {
+				value:
+					agent.model !== undefined
+						? formatAgentFieldWithSource(agent.model, agent.modelSource, agent.pin)
+						: inheritDefaultValue(),
+			},
 		},
 		{
 			id: "thinking",
 			label: "thinking",
 			value: "thinking",
 			badge: "✎",
-			cells: { value: agent.thinking ?? inheritValue() },
+			cells: {
+				value:
+					agent.thinking !== undefined
+						? formatAgentFieldWithSource(agent.thinking, agent.thinkingSource, agent.pin)
+						: inheritValue(),
+			},
 		},
 		{
 			id: "deep",
@@ -820,6 +928,10 @@ export function AgentsPanel(props: { seam: SessionSeam; onClosed?: (summary?: st
 	let loadingOpen = false
 	let tableCursorTouched = false
 	let registryBusy = false
+	/** The route picked at stage 1 of the model flow while the effort layer is
+	 * open; undefined for the thinking-only picker. Without it the stage-2
+	 * commit saved only the effort against the OLD model and the pick was lost. */
+	let pendingModel: string | undefined
 	let disposed = false
 	onCleanup(() => {
 		disposed = true
@@ -884,6 +996,7 @@ export function AgentsPanel(props: { seam: SessionSeam; onClosed?: (summary?: st
 		openGeneration += 1
 		loadingOpen = false
 		tableCursorTouched = false
+		pendingModel = undefined
 		setOpen(false)
 		setStatus(undefined)
 		setSelectedName(undefined)
@@ -1068,12 +1181,13 @@ export function AgentsPanel(props: { seam: SessionSeam; onClosed?: (summary?: st
 		targetName: string,
 		buildOps: (state: RegistryAgentsState) => SeamSettingsOp[],
 		successMessage: () => string,
+		unavailableMessage?: () => string,
 	): Promise<boolean> {
 		if (registryBusy) return false
 		const settingsFace = props.seam.settings
 		const currentRegistry = registryState()
 		if (settingsFace === undefined || currentRegistry === undefined || !currentRegistry.available) {
-			setStatus(t("panel.agents.status.registryUnavailable"))
+			setStatus((unavailableMessage ?? (() => t("panel.agents.status.registryUnavailable")))())
 			return false
 		}
 		if (!currentRegistry.writable) {
@@ -1219,59 +1333,36 @@ export function AgentsPanel(props: { seam: SessionSeam; onClosed?: (summary?: st
 		}
 		const next = pickerSelectModel(beginPickerFlow(pickerCursor()), model, ladder, agent()?.thinking)
 		if (next.stage === "done") {
-			commitModel(next.model, next.thinking)
+			await commitModel(next.model, next.thinking)
 			return
 		}
 		if (next.stage === "effort") {
+			pendingModel = next.model
 			setEfforts(next.efforts)
 			setEffortCursor(next.cursor)
 			pushLevel("effort")
 		}
 	}
 
-	function commitModel(model: string, thinking: string | null) {
+	async function commitModel(model: string, thinking: string | null) {
 		const current = agent()
 		if (current === undefined) return
-		const seam = props.seam.agents
-		if (seam === undefined) return
-		const modelResult = seam.set(current.name, "model", model)
-		if (modelResult.error !== undefined) {
-			setStatus(t("panel.agents.status.error", { error: modelResult.error }))
-			popAbove("fields")
-			return
-		}
-		const thinkResult = thinking === null ? seam.set(current.name, "thinking", null) : seam.set(current.name, "thinking", thinking)
-		// The model write already landed, so this is a real change even when
-		// the effort write fails: mark it and re-read, then report both halves
-		// (a silent failure here used to leave "Agents unchanged." in the exit
-		// summary after a persisted model edit).
-		markChanged(current.name)
-		reloadRows()
-		// Conditional concat copy became full-sentence branch keys (§6 pattern 2).
-		const profileTarget = modelResult.target.kind === "profile" ? modelResult.target.name : undefined
-		const profile = profileTarget ?? ""
-		if (thinkResult.error !== undefined) {
-			setStatus(t("panel.agents.status.thinkNotSaved", { error: thinkResult.error, name: current.name, model }))
-		} else if (thinking === null) {
-			setStatus(
-				profileTarget !== undefined
-					? t("panel.agents.status.savedModelProfile", { name: current.name, model, profile })
-					: t("panel.agents.status.savedModel", { name: current.name, model }),
-			)
-		} else {
-			const thinkingText = thinking
-			setStatus(
-				profileTarget !== undefined
-					? t("panel.agents.status.savedModelThinkProfile", { name: current.name, model, thinking: thinkingText, profile })
-					: t("panel.agents.status.savedModelThink", { name: current.name, model, thinking: thinkingText }),
-			)
-		}
+		await mutateRegistryField(
+			current.name,
+			(state) => planAgentSwitchOps(current.name, { model, thinking }, state),
+			() =>
+				thinking === null
+					? t("panel.agents.status.savedModelSwitch", { name: current.name, model })
+					: t("panel.agents.status.savedModelThinkSwitch", { name: current.name, model, thinking }),
+			() => t("panel.agents.status.switchUnavailable"),
+		)
 		popAbove("fields")
 	}
 
 	async function openThinkingPicker() {
 		const current = agent()
 		if (current === undefined) return
+		pendingModel = undefined
 		if (current.external === true) {
 			setEfforts([...AGY_THINKING_TIERS])
 			const index = current.thinking === undefined ? 0 : AGY_THINKING_TIERS.findIndex((effort) => effort.id === current.thinking) + 1
@@ -1322,27 +1413,26 @@ export function AgentsPanel(props: { seam: SessionSeam; onClosed?: (summary?: st
 			popAbove("fields")
 			return
 		}
-		const seam = props.seam.agents
-		if (seam === undefined) return
+		// Model flow stage 2: commit the PICKED model together with the effort.
+		if (pendingModel !== undefined) {
+			const picked = pickerSelectEffort({ stage: "effort", model: pendingModel, efforts: efforts(), cursor }, cursor)
+			pendingModel = undefined
+			if (picked.stage === "done") {
+				await commitModel(picked.model, picked.thinking)
+				return
+			}
+		}
 		const next = pickerSelectEffort({ stage: "effort", model: current.model ?? "", efforts: efforts(), cursor }, cursor)
 		const thinking = next.stage === "done" ? next.thinking : null
-		const result = seam.set(current.name, "thinking", thinking)
-		if (result.error !== undefined) {
-			setStatus(t("panel.agents.status.error", { error: result.error }))
-		} else {
-			const profileTarget = result.target.kind === "profile" ? result.target.name : undefined
-			const profile = profileTarget ?? ""
-			// "inherit" is the en fallback value for a cleared effort (zh mirrors
-			// it via the table value), so it stays a data param, not a key.
-			const thinkingText = thinking ?? "inherit"
-			setStatus(
-				profileTarget !== undefined
-					? t("panel.agents.status.savedThinkProfile", { name: current.name, thinking: thinkingText, profile })
-					: t("panel.agents.status.savedThink", { name: current.name, thinking: thinkingText }),
-			)
-			markChanged(current.name)
-			reloadRows()
-		}
+		// "inherit" is the en fallback value for a cleared effort (zh mirrors
+		// it via the table value), so it stays a data param, not a key.
+		const thinkingText = thinking ?? "inherit"
+		await mutateRegistryField(
+			current.name,
+			(state) => planAgentSwitchOps(current.name, { thinking }, state),
+			() => t("panel.agents.status.savedThinkSwitch", { name: current.name, thinking: thinkingText }),
+			() => t("panel.agents.status.switchUnavailable"),
+		)
 		popAbove("fields")
 	}
 

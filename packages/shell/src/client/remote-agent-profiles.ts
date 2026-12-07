@@ -51,17 +51,21 @@ export interface ModelProfilesDoc {
 	profiles: ModelProfileDocEntry[]
 }
 
+export type AgentValueSource = "profile" | "frontmatter" | "inherit"
+
 /** One agent row plus the composed values and the resolved pin. */
 export interface ComposedAgentRow extends RemoteAgentRow {
 	/** Composed model (baseline (+) pinned override); absent = inherit. */
 	model?: string
+	modelSource?: AgentValueSource
 	/** Composed thinking; absent = inherit. */
 	thinking?: string
+	thinkingSource?: AgentValueSource
 	/** The pinned profile name when the pin resolved to an existing profile. */
 	pin?: string
 }
 
-export type AgentEditTarget = { kind: "profile"; name: string } | { kind: "frontmatter" }
+export type AgentEditTarget = { kind: "switch" } | { kind: "profile"; name: string } | { kind: "frontmatter" }
 
 export interface AgentEditPayload {
 	model?: string | null
@@ -204,20 +208,34 @@ export function composeAgentValues(
 	base: { model?: string | null; thinking?: string | null },
 	doc: ModelProfilesDoc | undefined,
 	startDir: string,
-): { model?: string; thinking?: string; pin?: string } {
+): { model?: string; modelSource: AgentValueSource; thinking?: string; thinkingSource: AgentValueSource; pin?: string } {
 	const profile = resolvePinnedProfile(doc, startDir)
-	const effective: { model?: string; thinking?: string; pin?: string } = {}
-	if (typeof base.model === "string" && base.model !== "") effective.model = base.model
+	const effective: {
+		model?: string
+		modelSource: AgentValueSource
+		thinking?: string
+		thinkingSource: AgentValueSource
+		pin?: string
+	} = { modelSource: "inherit", thinkingSource: "inherit" }
+	if (typeof base.model === "string" && base.model !== "") {
+		effective.model = base.model
+		effective.modelSource = "frontmatter"
+	}
 	if (typeof base.thinking === "string" && (AGENT_THINKING_LEVELS as readonly string[]).includes(base.thinking)) {
 		effective.thinking = base.thinking
+		effective.thinkingSource = "frontmatter"
 	}
 	if (profile === undefined) return effective
 	effective.pin = profile.name
 	const entry = profile.agents[agentName]
 	if (entry === undefined) return effective
-	if (entry.model !== undefined && entry.model !== "") effective.model = entry.model
+	if (entry.model !== undefined && entry.model !== "") {
+		effective.model = entry.model
+		effective.modelSource = "profile"
+	}
 	if (entry.thinking !== undefined && (AGENT_THINKING_LEVELS as readonly string[]).includes(entry.thinking)) {
 		effective.thinking = entry.thinking
+		effective.thinkingSource = "profile"
 	}
 	return effective
 }
@@ -237,7 +255,9 @@ export function listComposedAgents(home: string, startDir: string): ComposedAgen
 		return {
 			...row,
 			...(effective.model !== undefined ? { model: effective.model } : {}),
+			...(effective.modelSource !== "inherit" ? { modelSource: effective.modelSource } : {}),
 			...(effective.thinking !== undefined ? { thinking: effective.thinking } : {}),
+			...(effective.thinkingSource !== "inherit" ? { thinkingSource: effective.thinkingSource } : {}),
 			...(profile !== undefined ? { pin: profile.name } : {}),
 		}
 	})

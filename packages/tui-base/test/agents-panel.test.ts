@@ -32,12 +32,14 @@ import {
 	extractRegistryAgentsState,
 	initialAgentLevel,
 	mergeRegistryAgents,
+	normalizeAgentSwitch,
 	officialCapSettingsRow,
 	parseDeepInput,
 	parseMaxRoundsInput,
 	pickerSelectEffort,
 	pickerSelectModel,
 	planAgentEnableOps,
+	planAgentSwitchOps,
 	planExternalFieldOps,
 	preselectAgentIndex,
 	useAgentsPanelOpenState,
@@ -120,13 +122,27 @@ describe("agents field model", () => {
 		expect(items[2]!.cells?.value).toBe("0")
 	})
 
-	test("the description + scope hint (workspace pin vs global frontmatter)", () => {
-		const pinned = agentFieldContent({ ...rows[0]!, pin: "work" })
-		expect(pinned[0]).toBe("does the work")
-		expect(pinned.at(-1)).toContain('apply to profile "work"')
-		const unpinned = agentFieldContent(rows[1]!)
-		expect(unpinned[0]).toBe("")
-		expect(unpinned.at(-1)).toContain("no workspace profile pin")
+	test("the description + scope hint and source labels on fields", () => {
+		const content = agentFieldContent({ ...rows[0]!, pin: "work" })
+		expect(content[0]).toBe("does the work")
+		expect(content.at(-1)).toContain("dsh-subagent-registry.agentSwitches")
+
+		const switched = agentFieldItems({
+			...rows[0]!,
+			pin: "desktop",
+			modelSource: "switch",
+			thinkingSource: "profile",
+		})
+		expect(switched[0]!.cells?.value).toBe("bigmodel/glm-5.3 [switch]")
+		expect(switched[1]!.cells?.value).toBe("high [profile: desktop]")
+
+		const frontmattered = agentFieldItems({
+			...rows[0]!,
+			modelSource: "frontmatter",
+			thinkingSource: "inherit",
+		})
+		expect(frontmattered[0]!.cells?.value).toBe("bigmodel/glm-5.3 [frontmatter]")
+		expect(frontmattered[1]!.cells?.value).toBe("high")
 	})
 })
 
@@ -317,7 +333,77 @@ describe("registry toggles & built-in external agy models", () => {
 			agyModel: "gemini-4-neon",
 			agyThinking: "high",
 			agyBackground: true,
+			agentSwitches: {},
 		})
+	})
+
+	test("normalizeAgentSwitch, mergeRegistryAgents, and planAgentSwitchOps enforce switch precedence and cleanup", () => {
+		expect(normalizeAgentSwitch({ model: "bare-name", thinking: "high" }, "workhorse")).toEqual({ thinking: "high" })
+		expect(normalizeAgentSwitch({ model: "openai/gpt-5.4", thinking: "bogus" }, "workhorse")).toEqual({
+			model: "openai/gpt-5.4",
+		})
+		expect(normalizeAgentSwitch({ model: "openai/gpt-5.4", thinking: "xhigh" }, "agy")).toBeNull()
+
+		const registry = extractRegistryAgentsState(
+			hostDoc({
+				agentSwitches: {
+					workhorse: { model: "anthropic/claude-sonnet-4" },
+					reviewer: { thinking: "medium" },
+					agy: { model: "openai/gpt-5" },
+				},
+			}),
+		)
+		expect(registry.agentSwitches).toEqual({
+			workhorse: { model: "anthropic/claude-sonnet-4" },
+			reviewer: { thinking: "medium" },
+		})
+
+		const baseRows: SeamAgentRow[] = [
+			{
+				name: "workhorse",
+				model: "openai/gpt-5",
+				modelSource: "profile",
+				pin: "desktop",
+				thinking: "high",
+				thinkingSource: "frontmatter",
+				deep: 1,
+				file: "/tmp/workhorse.md",
+			},
+			{ name: "reviewer", deep: 0, file: "/tmp/reviewer.md" },
+		]
+		const merged = mergeRegistryAgents(baseRows, new Set(), registry)
+		expect(merged[0]).toMatchObject({
+			model: "anthropic/claude-sonnet-4",
+			modelSource: "switch",
+			thinking: "high",
+			thinkingSource: "frontmatter",
+		})
+		expect(merged[1]).toMatchObject({
+			thinking: "medium",
+			thinkingSource: "switch",
+			modelSource: "inherit",
+		})
+
+		// Clearing thinking keeps workhorse.model and reviewer untouched; clearing both deletes workhorse entry.
+		expect(planAgentSwitchOps("workhorse", { model: "openai/gpt-5.4", thinking: null }, registry)).toEqual([
+			{
+				op: "set",
+				path: ["agentSwitches"],
+				value: {
+					workhorse: { model: "openai/gpt-5.4" },
+					reviewer: { thinking: "medium" },
+				},
+			},
+		])
+		expect(planAgentSwitchOps("workhorse", { model: null, thinking: null }, registry)).toEqual([
+			{
+				op: "set",
+				path: ["agentSwitches"],
+				value: {
+					reviewer: { thinking: "medium" },
+				},
+			},
+		])
 	})
 
 	test("mergeRegistryAgents attaches enabled state and appends built-in agy when available", () => {
