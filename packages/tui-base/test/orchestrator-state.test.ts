@@ -213,4 +213,147 @@ describe("OrchestratorStateFold (E3)", () => {
 		expect(selectionModelLabel({ provider: "p", model: "m", reasoningEffort: "high" })).toBe("m · high")
 		expect(stripMarkdownLine("## [Title](https://x) `code` **bold**")).toBe("Title code bold")
 	})
+
+	test("folds dsh-orchestrator >=0.7.0 activate, user, planner-role done, plan reset, and model-changed", () => {
+		const fold = new OrchestratorStateFold()
+
+		const act = fold.applyEvent({
+			seq: 1,
+			time: 100,
+			type: ORCHESTRATOR_ROLE_RECORD,
+			data: {
+				role: "planner",
+				prev: null,
+				reason: "activate",
+				plan: null,
+				notes: null,
+				reviewRound: 0,
+				selection: { provider: "kimi", model: "kimi-k3.1-pro" },
+			},
+		})
+		expect(act.changed).toBe(true)
+		expect(act.openedCard).toBeUndefined()
+		expect(fold.isActive()).toBe(true)
+		expect(dockTaskBadgeOf(fold.getState(), false)).toEqual({ kind: "plan", state: "plan", phase: "pending" })
+
+		// Turn 1: complex handoff with plan & executor work
+		const user1 = fold.applyEvent({
+			seq: 2,
+			time: 200,
+			type: ORCHESTRATOR_ROLE_RECORD,
+			data: {
+				role: "planner",
+				prev: "planner",
+				reason: "user",
+				plan: null,
+				notes: null,
+				reviewRound: 0,
+				selection: { provider: "kimi", model: "kimi-k3.1-pro" },
+			},
+		})
+		expect(user1.openedCard?.role).toBe("planner")
+
+		fold.applyEvent({
+			seq: 3,
+			time: 300,
+			type: ORCHESTRATOR_ROLE_RECORD,
+			data: {
+				role: "executor",
+				prev: "planner",
+				reason: "handoff",
+				plan: "## Steps\n1. Inspect code",
+				notes: "Keep narrow",
+				reviewRound: 1,
+				selection: { provider: "zai", model: "glm-5.3-flash" },
+			},
+		})
+		fold.applyEvent({
+			seq: 4,
+			time: 400,
+			type: "tool/call",
+			surfaceOp: "append",
+			data: { callId: "t1", name: "read", arguments: "{\"path\":\"a.ts\"}" },
+		})
+		const done1 = fold.applyEvent({
+			seq: 5,
+			time: 800,
+			type: ORCHESTRATOR_ROLE_RECORD,
+			data: {
+				role: "planner",
+				prev: "executor",
+				reason: "done",
+				plan: "## Steps\n1. Inspect code",
+				notes: "Keep narrow",
+				reviewRound: 1,
+				selection: { provider: "kimi", model: "kimi-k3.1-pro" },
+				summary: "Inspection finished.",
+			},
+		})
+		expect(done1.openedCard).toBeUndefined()
+		expect(done1.openedFinalCard?.kind).toBe("final")
+		expect(done1.openedFinalCard?.directAnswer).toBe(false)
+		expect(done1.openedFinalCard?.summary).toBe("Inspection finished.")
+		expect(fold.getState().role).toBe("planner")
+		expect(fold.getState().openCard).toBeNull()
+		expect(fold.getState().running).toBe(false)
+		expect(dockTaskBadgeOf(fold.getState(), false)).toEqual({ kind: "tasks", state: "plan", done: 0, total: 1 })
+
+		// Turn 2: fresh user turn clears prior plan, notes, and todos; direct answer keeps direct=true
+		const user2 = fold.applyEvent({
+			seq: 6,
+			time: 1000,
+			type: ORCHESTRATOR_ROLE_RECORD,
+			data: {
+				role: "planner",
+				prev: "planner",
+				reason: "user",
+				plan: null,
+				notes: null,
+				reviewRound: 0,
+				selection: { provider: "kimi", model: "kimi-k3.1-pro" },
+			},
+		})
+		expect(user2.openedCard?.role).toBe("planner")
+		expect(fold.getState().plan).toBeNull()
+		expect(fold.getState().notes).toBeNull()
+		expect(fold.getState().sessionTodos).toEqual([])
+
+		const done2 = fold.applyEvent({
+			seq: 7,
+			time: 1500,
+			type: ORCHESTRATOR_ROLE_RECORD,
+			data: {
+				role: "planner",
+				prev: "planner",
+				reason: "done",
+				plan: null,
+				notes: null,
+				reviewRound: 0,
+				selection: { provider: "kimi", model: "kimi-k3.1-pro" },
+				direct: true,
+				summary: "Direct answer.",
+			},
+		})
+		expect(done2.openedFinalCard?.directAnswer).toBe(true)
+		expect(done2.openedFinalCard?.elapsedMs).toBe(500)
+		expect(fold.getState().role).toBe("planner")
+
+		// Model changed away from virtual route disables orchestrator without opening a final card
+		const changed = fold.applyEvent({
+			seq: 8,
+			time: 1600,
+			type: ORCHESTRATOR_ROLE_RECORD,
+			data: {
+				role: null,
+				prev: "planner",
+				reason: "model-changed",
+				plan: null,
+				notes: null,
+				reviewRound: 0,
+				selection: null,
+			},
+		})
+		expect(changed.openedFinalCard).toBeUndefined()
+		expect(fold.isActive()).toBe(false)
+	})
 })

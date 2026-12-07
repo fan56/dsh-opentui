@@ -29,6 +29,9 @@ export function formatOrchestratorDuration(ms: number): string {
 
 export function reasonLocaleKey(reason: OrchestratorReason): string {
 	switch (reason) {
+		case "activate":
+			return "orchestrator.reason.activate"
+		case "user":
 		case "new-turn":
 			return "orchestrator.reason.newTurn"
 		case "handoff":
@@ -39,6 +42,8 @@ export function reasonLocaleKey(reason: OrchestratorReason): string {
 			return "orchestrator.reason.progress"
 		case "tool-failures":
 			return "orchestrator.reason.toolFailures"
+		case "model-changed":
+			return "orchestrator.reason.modelChanged"
 		case "done":
 			return "orchestrator.reason.done"
 		case "aborted":

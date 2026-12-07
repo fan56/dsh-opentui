@@ -19,12 +19,15 @@ export const ORCHESTRATOR_PHASE_RECORD = 'plugin:dsh-orchestrator/phase'
 export type OrchestratorRole = 'planner' | 'executor'
 
 export type OrchestratorReason =
+  | 'activate'
   | 'off'
+  | 'user'
   | 'new-turn'
   | 'handoff'
   | 'review'
   | 'progress'
   | 'tool-failures'
+  | 'model-changed'
   | 'done'
   | 'aborted'
   | 'error'
@@ -140,6 +143,7 @@ export interface RoleRecordPayload {
   phase?: RoleActivity
   phaseSteps?: number
   summary?: string
+  direct?: boolean
   closedCard?: PhaseCardSnapshot
 }
 
@@ -203,15 +207,20 @@ export interface FoldEventResult {
   openedFinalCard?: FinalCardEntry
   /** Existing cards mutated by the folded event. */
   updatedCards: OrchestratorCardEntry[]
+  /** Empty placeholder phase card keys removed on clean transition. */
+  droppedCardKeys?: string[]
 }
 
 const ROLE_REASONS: ReadonlySet<string> = new Set([
+  'activate',
   'off',
+  'user',
   'new-turn',
   'handoff',
   'review',
   'progress',
   'tool-failures',
+  'model-changed',
   'done',
   'aborted',
   'error',
@@ -441,6 +450,7 @@ export function parseRoleRecord(event: OrchestratorSessionEvent): RoleRecordPayl
     ...(phase !== undefined ? { phase } : {}),
     ...(phaseSteps !== undefined ? { phaseSteps } : {}),
     ...(typeof data.summary === 'string' ? { summary: data.summary } : {}),
+    ...(typeof data.direct === 'boolean' ? { direct: data.direct } : {}),
     ...(closedCard !== undefined ? { closedCard } : {}),
   }
 }
@@ -724,6 +734,52 @@ function bumpReasoning(activity: RoleActivity, blocks: number): RoleActivity {
   return { ...activity, reasoningBlocks: activity.reasoningBlocks + blocks }
 }
 
+function isTerminalRunReason(reason: OrchestratorReason): boolean {
+  return reason === 'done' || reason === 'error' || reason === 'aborted'
+}
+
+function hasPhaseCardWork(card: PhaseCardEntry): boolean {
+  return (
+    card.phaseSteps > 0
+    || card.activity.toolCalls > 0
+    || card.activity.toolFailures > 0
+    || card.activity.reasoningBlocks > 0
+    || card.replies.length > 0
+    || card.asks.length > 0
+    || card.latestTool !== null
+  )
+}
+
+function createPhaseCard(
+  seq: number,
+  now: number,
+  role: OrchestratorRole,
+  model: RoleSelection | null,
+  state: Pick<OrchestratorState, 'sessionTodos' | 'reviewRound' | 'plan' | 'notes'>,
+): PhaseCardEntry {
+  return {
+    kind: 'phase',
+    key: `orch:phase:${seq}:${role}`,
+    role,
+    openSeq: seq,
+    startedAt: now,
+    closedSeq: null,
+    closedAt: null,
+    closeReason: null,
+    model,
+    phaseSteps: 0,
+    activity: emptyActivity(),
+    latestTool: null,
+    asks: [],
+    todos: state.sessionTodos.map((t) => ({ ...t })),
+    replies: [],
+    streamPreview: '',
+    reviewRound: state.reviewRound,
+    plan: state.plan,
+    notes: state.notes,
+  }
+}
+
 function createInitialState(): OrchestratorState {
   return {
     seen: false,
@@ -875,14 +931,22 @@ export class OrchestratorStateFold {
 
       case 'step/start': {
         this.state.currentTurnSteps += 1
+        let openedCard: PhaseCardEntry | undefined
         if (this.state.role !== null) {
+          if (this.state.openCard === null && this.state.reason === 'activate') {
+            openedCard = this.openLazyActivateCard(event)
+          }
           this.state.phaseSteps += 1
           if (this.state.openCard !== null) {
             this.state.openCard.phaseSteps = this.state.phaseSteps
-            updatedCards.push(this.state.openCard)
+            if (openedCard === undefined) updatedCards.push(this.state.openCard)
           }
         }
-        return { changed: true, updatedCards }
+        return {
+          changed: true,
+          ...(openedCard !== undefined ? { openedCard } : {}),
+          updatedCards,
+        }
       }
 
       case 'todo/write': {
@@ -916,7 +980,11 @@ export class OrchestratorStateFold {
           }
         }
         const role = this.state.role
+        let openedCard: PhaseCardEntry | undefined
         if (role !== null && isAppendOp(event)) {
+          if (this.state.openCard === null && this.state.reason === 'activate') {
+            openedCard = this.openLazyActivateCard(event)
+          }
           this.state.phaseActivity = addToolCall(this.state.phaseActivity, name)
           this.state.sessionActivity[role] = addToolCall(this.state.sessionActivity[role], name)
         }
@@ -936,9 +1004,13 @@ export class OrchestratorStateFold {
               status: 'running',
             }
           }
-          updatedCards.push(card)
+          if (openedCard === undefined) updatedCards.push(card)
         }
-        return { changed: role !== null || this.state.openCard !== null, updatedCards }
+        return {
+          changed: role !== null || this.state.openCard !== null,
+          ...(openedCard !== undefined ? { openedCard } : {}),
+          updatedCards,
+        }
       }
 
       case 'tool/result': {
@@ -1016,11 +1088,15 @@ export class OrchestratorStateFold {
         if (!isAppendOp(event)) return { changed: false, updatedCards }
         const blocks = reasoningBlocksOf(event)
         const role = this.state.role
+        let openedCard: PhaseCardEntry | undefined
         if (blocks > 0 && role !== null) {
           this.state.phaseActivity = bumpReasoning(this.state.phaseActivity, blocks)
           this.state.sessionActivity[role] = bumpReasoning(this.state.sessionActivity[role], blocks)
         }
         const replyText = assistantTextOf(event)
+        if (role !== null && this.state.openCard === null && this.state.reason === 'activate' && (blocks > 0 || replyText !== '')) {
+          openedCard = this.openLazyActivateCard(event)
+        }
         if (this.state.openCard !== null) {
           const card = this.state.openCard
           card.activity = cloneActivity(this.state.phaseActivity)
@@ -1029,11 +1105,19 @@ export class OrchestratorStateFold {
               card.replies.push({ seq: event.seq, text: replyText })
               card.streamPreview = ''
             }
-            updatedCards.push(card)
-            return { changed: true, updatedCards }
+            if (openedCard === undefined) updatedCards.push(card)
+            return {
+              changed: true,
+              ...(openedCard !== undefined ? { openedCard } : {}),
+              updatedCards,
+            }
           }
         }
-        return { changed: blocks > 0 && role !== null, updatedCards }
+        return {
+          changed: blocks > 0 && role !== null,
+          ...(openedCard !== undefined ? { openedCard } : {}),
+          updatedCards,
+        }
       }
 
       default:
@@ -1041,25 +1125,44 @@ export class OrchestratorStateFold {
     }
   }
 
+  private openLazyActivateCard(event: OrchestratorSessionEvent): PhaseCardEntry | undefined {
+    if (this.state.role === null) return undefined
+    const now = typeof event.time === 'number' && event.time > 0 ? event.time : Date.now()
+    const card = createPhaseCard(
+      event.seq,
+      now,
+      this.state.role,
+      this.state.selection ?? this.state.latestModelSelection,
+      this.state,
+    )
+    this.state.openCard = card
+    this.state.cards.push(card)
+    return card
+  }
+
   private applyRoleRecord(event: OrchestratorSessionEvent, record: RoleRecordPayload): FoldEventResult {
     const updatedCards: OrchestratorCardEntry[] = []
+    const droppedCardKeys: string[] = []
     let openedCard: PhaseCardEntry | undefined
     let openedFinalCard: FinalCardEntry | undefined
 
     const now = typeof event.time === 'number' && event.time > 0 ? event.time : Date.now()
     const prevRole = this.state.role
+    const prevReason = this.state.reason
     const prevSelection = this.state.selection
+    const prevPlan = this.state.plan
 
     this.state.seen = true
     this.state.prev = record.prev
     this.state.reason = record.reason
     this.state.reviewRound = record.reviewRound
-    if (record.plan !== null) this.state.plan = record.plan
-    if (record.planTruncated !== undefined) this.state.planTruncated = record.planTruncated
-    if (record.notes !== null) this.state.notes = record.notes
-    if (record.plan !== null && this.state.sessionTodos.length === 0) {
-      const parsed = planTodosOf(record.plan)
-      if (parsed.length > 0) this.state.sessionTodos = parsed
+    this.state.plan = record.plan
+    this.state.planTruncated = record.planTruncated === true
+    this.state.notes = record.notes
+    if (record.plan === null) {
+      this.state.sessionTodos = []
+    } else if (this.state.sessionTodos.length === 0 || record.plan !== prevPlan) {
+      this.state.sessionTodos = planTodosOf(record.plan)
     }
 
     if (this.state.openCard !== null) {
@@ -1084,11 +1187,19 @@ export class OrchestratorStateFold {
       }
       this.lastClosedSeq = closing.openSeq
       this.state.openCard = null
-      updatedCards.push(closing)
+      const dropIdlePlaceholder =
+        !hasPhaseCardWork(closing)
+        && (record.reason === 'user' || record.reason === 'activate' || record.reason === 'off' || record.reason === 'model-changed')
+      if (dropIdlePlaceholder) {
+        const idx = this.state.cards.indexOf(closing)
+        if (idx !== -1) this.state.cards.splice(idx, 1)
+        droppedCardKeys.push(closing.key)
+      } else {
+        updatedCards.push(closing)
+      }
     }
 
-    const closingPrevPhase = prevRole !== null && record.role !== prevRole
-    if (closingPrevPhase && record.phase !== undefined) {
+    if (prevRole !== null && record.phase !== undefined) {
       const deltaTools = Math.max(0, record.phase.toolCalls - this.state.phaseActivity.toolCalls)
       const deltaFail = Math.max(0, record.phase.toolFailures - this.state.phaseActivity.toolFailures)
       const deltaReason = Math.max(0, record.phase.reasoningBlocks - this.state.phaseActivity.reasoningBlocks)
@@ -1100,14 +1211,61 @@ export class OrchestratorStateFold {
     }
 
     this.state.role = record.role
-    if (record.role !== null) {
+    if (isTerminalRunReason(record.reason)) {
+      // `dsh-orchestrator >=0.7.0` emits `role: "planner", reason: "done"` to keep
+      // the loop armed for the next turn while sealing the active run into a Final card.
+      this.state.running = false
+      this.state.selection = record.role !== null
+        ? (record.selection ?? this.state.latestModelSelection ?? prevSelection)
+        : record.selection
+      this.state.runEndedAt = now
+      this.state.phaseActivity = emptyActivity()
+      this.state.phaseStartedAt = null
+      this.state.phaseSteps = 0
+
+      const directAnswer = typeof record.direct === 'boolean'
+        ? record.direct
+        : prevRole === 'planner' && this.state.plan === null && this.state.sessionActivity.executor.toolCalls === 0
+      const summary = typeof record.summary === 'string' && record.summary !== ''
+        ? record.summary
+        : this.latestReplyText()
+      const elapsedMs = this.state.runStartedAt !== null ? Math.max(0, now - this.state.runStartedAt) : 0
+      const finalCard: FinalCardEntry = {
+        kind: 'final',
+        key: `orch:final:${event.seq}`,
+        seq: event.seq,
+        completedAt: now,
+        reason: record.reason,
+        directAnswer,
+        summary,
+        plan: this.state.plan,
+        notes: this.state.notes,
+        reviewRound: record.reviewRound,
+        elapsedMs,
+        model: record.selection ?? prevSelection ?? this.state.latestModelSelection,
+        planner: cloneActivity(this.state.sessionActivity.planner),
+        executor: cloneActivity(this.state.sessionActivity.executor),
+      }
+      this.state.cards.push(finalCard)
+      openedFinalCard = finalCard
+    } else if (record.role !== null) {
+      const freshUserTurn =
+        record.reason === 'activate'
+        || record.reason === 'user'
+        || record.reason === 'new-turn'
+        || prevRole === null
+        || isTerminalRunReason(prevReason)
       this.state.selection = record.selection ?? this.state.latestModelSelection
-      if (prevRole === null) {
+      if (freshUserTurn) {
         this.state.runStartedAt = now
         this.state.runEndedAt = null
       }
-      if (record.role !== prevRole) {
+      if (record.reason === 'activate') {
+        this.state.switches = 0
+      } else if (record.role !== prevRole) {
         this.state.switches += 1
+      }
+      if (record.role !== prevRole || freshUserTurn) {
         this.state.phaseStartedAt = now
         this.state.phaseActivity = emptyActivity()
         this.state.phaseSteps = 0
@@ -1116,62 +1274,25 @@ export class OrchestratorStateFold {
         }
       }
 
-      const card: PhaseCardEntry = {
-        kind: 'phase',
-        key: `orch:phase:${event.seq}:${record.role}`,
-        role: record.role,
-        openSeq: event.seq,
-        startedAt: now,
-        closedSeq: null,
-        closedAt: null,
-        closeReason: null,
-        model: record.selection ?? this.state.latestModelSelection ?? prevSelection,
-        phaseSteps: 0,
-        activity: emptyActivity(),
-        latestTool: null,
-        asks: [],
-        todos: this.state.sessionTodos.map((t) => ({ ...t })),
-        replies: [],
-        streamPreview: '',
-        reviewRound: record.reviewRound,
-        plan: this.state.plan,
-        notes: this.state.notes,
+      if (record.reason !== 'activate') {
+        const card = createPhaseCard(
+          event.seq,
+          now,
+          record.role,
+          record.selection ?? this.state.latestModelSelection ?? prevSelection,
+          this.state,
+        )
+        this.state.openCard = card
+        this.state.cards.push(card)
+        openedCard = card
       }
-      this.state.openCard = card
-      this.state.cards.push(card)
-      openedCard = card
     } else {
+      this.state.running = false
       this.state.selection = record.selection
       this.state.runEndedAt = now
       this.state.phaseActivity = emptyActivity()
       this.state.phaseStartedAt = null
       this.state.phaseSteps = 0
-
-      if (record.reason === 'done' || record.reason === 'error' || record.reason === 'aborted') {
-        const directAnswer = prevRole === 'planner' && this.state.sessionActivity.executor.toolCalls === 0
-        const summary = typeof record.summary === 'string' && record.summary !== ''
-          ? record.summary
-          : this.latestReplyText()
-        const elapsedMs = this.state.runStartedAt !== null ? Math.max(0, now - this.state.runStartedAt) : 0
-        const finalCard: FinalCardEntry = {
-          kind: 'final',
-          key: `orch:final:${event.seq}`,
-          seq: event.seq,
-          completedAt: now,
-          reason: record.reason,
-          directAnswer,
-          summary,
-          plan: this.state.plan,
-          notes: this.state.notes,
-          reviewRound: record.reviewRound,
-          elapsedMs,
-          model: record.selection ?? prevSelection ?? this.state.latestModelSelection,
-          planner: cloneActivity(this.state.sessionActivity.planner),
-          executor: cloneActivity(this.state.sessionActivity.executor),
-        }
-        this.state.cards.push(finalCard)
-        openedFinalCard = finalCard
-      }
     }
 
     this.state.timeline.push({
@@ -1189,6 +1310,7 @@ export class OrchestratorStateFold {
       changed: true,
       ...(openedCard !== undefined ? { openedCard } : {}),
       ...(openedFinalCard !== undefined ? { openedFinalCard } : {}),
+      ...(droppedCardKeys.length > 0 ? { droppedCardKeys } : {}),
       updatedCards,
     }
   }
