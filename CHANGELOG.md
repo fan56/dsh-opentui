@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.33.0] - 2026-12-08
+
+### Changed
+
+- Redesign `AskPanel` (`ask-panel.tsx`) as a rounded OpenTUI card with layered theme surfaces (`resolveCardPalette`), solid `ASK` / `提问` pill badge, step indicator, optional eyebrow, multi-select tag, right-aligned tab progress strip (`1 ✓ · [2] · 3`), aligned option descriptions, recessed custom input row, and honest `✓` / `○` completion icons on the review page.
+- Enforce sequential question progression (`TurnOverlayController`, `ask-options.ts`, `ask-keys.ts`): selecting/confirming an answer advances to the next question rather than requiring `←`/`→` tab switches (`←` returns to edit previous questions; `→` advances from the last question to review), and `(Recommended)` / `（推荐）` options pre-position the cursor without pre-filling picks.
+- Require a final confirmation & review step before submitting answers to the LLM on every ask batch (`askNeedsReview`), with `⏎ Submit answers` / `⏎ 确认并发送` focused by default and `editingFromReview` returning straight to review after editing an individual question.
+
+### Fixed
+
+- Fix the custom free-text input trap where navigating into the inline `✎` row with `↓` or `Enter` could not exit via `↑`/`↓` or empty `Enter` (`leaveInput(-1 | 1)` exits cleanly to the last list row on `↑` and wraps to option 1 on `↓`; `commitCustom()` exits to the options list even when `customDraft` is `null` and the buffer is empty).
+- Guard controlled `<input>` `onInput` echoes (`phase !== "input"` in `ask-panel.tsx` and `text === this.inlineText` in `turn-overlay-controller.ts`) so switching questions or backing out to options never hijacks focus back into the custom input.
+- Update and expand unit and FT test coverage (`turn-overlays.test.ts`, `ask-keys-ft.test.tsx`, `ask-panel.test.tsx`, `questions-panel-ft.test.tsx`, `bridge-questions-panel.test.ts`).
+
 ## [0.32.9] - 2026-12-07
 
 ### Fixed
