@@ -111,4 +111,69 @@ describe("bridge orchestrator-events projection (E1)", () => {
 		expect(emitted).toHaveLength(1)
 		expect(emitted[0]?.type).toBe("orchestrator.event")
 	})
+
+	test("forwards finite journal seq on session.modelSelection and omits non-finite seq", () => {
+		const emitted: Array<{ type: string; payload: Record<string, unknown> }> = []
+		const binding = initOrchestratorTracking({
+			sessionId: "sess-seq",
+			handle: {
+				agent: {
+					model: { current: () => ({ provider: "zai", model: "glm-5.4" }) },
+				},
+			},
+		})
+
+		forwardOrchestratorEvent(
+			binding,
+			"sess-seq",
+			{
+				seq: 11,
+				type: "model/selection",
+				data: { provider: "dsh-orchestrator", model: "orchestrator" },
+			},
+			(type, payload) => emitted.push({ type, payload }),
+		)
+		forwardOrchestratorEvent(
+			binding,
+			"sess-seq",
+			{
+				seq: Number.NaN,
+				type: "model/selection",
+				data: { provider: "oc-go", model: "glm-5.3", reasoningEffort: "high" },
+			},
+			(type, payload) => emitted.push({ type, payload }),
+		)
+		forwardOrchestratorEvent(
+			binding,
+			"sess-seq",
+			{
+				type: "model/selection",
+				data: { provider: "deepseek", model: "deepseek-chat" },
+			},
+			(type, payload) => emitted.push({ type, payload }),
+		)
+
+		expect(emitted[0]).toEqual({
+			type: "session.modelSelection",
+			payload: {
+				sessionId: "sess-seq",
+				selection: { provider: "dsh-orchestrator", model: "orchestrator" },
+				seq: 11,
+			},
+		})
+		expect(emitted[1]).toEqual({
+			type: "session.modelSelection",
+			payload: {
+				sessionId: "sess-seq",
+				selection: { provider: "oc-go", model: "glm-5.3", reasoningEffort: "high" },
+			},
+		})
+		expect(emitted[2]).toEqual({
+			type: "session.modelSelection",
+			payload: {
+				sessionId: "sess-seq",
+				selection: { provider: "deepseek", model: "deepseek-chat" },
+			},
+		})
+	})
 })
