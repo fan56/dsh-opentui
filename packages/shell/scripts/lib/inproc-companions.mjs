@@ -78,7 +78,7 @@ export const COMPANIONS = Object.freeze([
   Object.freeze({
     name: '@aiwayds/dsh-llm-stats',
     short: 'llm-stats',
-    declaredRange: '^0.9.0',
+    declaredRange: '^0.10.0',
     defaultOn: true,
     reason: 'retained by the D2 user decision for token and cost accounting behind /usage.',
   }),
@@ -120,7 +120,7 @@ export const COMPANIONS = Object.freeze([
   Object.freeze({
     name: '@aiwayds/dsh-orchestrator',
     short: 'orchestrator',
-    declaredRange: '^0.7.0',
+    declaredRange: '^0.8.0',
     defaultOn: true,
     reason: 'added as default companion for Planner/Executor multi-agent loop orchestration surfaced in /orchestrator and /model.',
   }),
@@ -141,7 +141,7 @@ export const COMPANIONS = Object.freeze([
   Object.freeze({
     name: '@aiwayds/dsh-feishu',
     short: 'feishu',
-    declaredRange: '^0.18.1',
+    declaredRange: '^0.19.0',
     defaultOn: true,
     reason: 'added as default companion for Feishu/Lark bot onboarding, card interactions and background push.',
   }),

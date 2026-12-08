@@ -47,7 +47,7 @@ import {
 	askNeedsReview,
 	inlineRowIndex,
 	questionRowCount,
-	recommendedPicks,
+	recommendedCursorIndex,
 } from "./ask-options"
 
 export type PendingApproval = {
@@ -129,6 +129,8 @@ export type PendingAsk = {
 	cursors: number[]
 	listCursors: number[]
 	reviewCursor: number
+	/** True when the user jumped to a question from the review page to edit it. */
+	editingFromReview?: boolean
 }
 
 type ApprovalEntry = {
@@ -138,8 +140,9 @@ type ApprovalEntry = {
 /** The stored batch keeps one live inline buffer PER QUESTION. The public
  * snapshot above derives `customDraft` for the focused question only, so a
  * draft typed on question N can never leak onto M (D4). */
-type AskEntry = Omit<PendingAsk, "customDraft"> & {
+type AskEntry = Omit<PendingAsk, "customDraft" | "editingFromReview"> & {
 	customDrafts: (string | null)[]
+	editingFromReview: boolean
 	resolve: (picks: SeamAskPick[]) => void
 }
 
@@ -497,6 +500,7 @@ export class TurnOverlayController {
 				cursors: [...head.cursors],
 				listCursors: [...head.listCursors],
 				reviewCursor: head.reviewCursor,
+				editingFromReview: head.editingFromReview,
 			}
 		}
 
@@ -525,39 +529,64 @@ export class TurnOverlayController {
 		return available.length === 1 ? available[0] : undefined
 	}
 
-	/** The seam ask provider body — one batch picker (tui-pi parity). */
+	/** The seam ask provider body — one batch picker. */
 	answer(questions: SeamAskQuestion[]): Promise<SeamAskPick[]> {
 		if (questions.length === 0) return Promise.resolve([])
 		const ask = this.#matchAsk(questions)
+		const initialCursors = questions.map((question) =>
+			question.options.length === 0 ? 0 : recommendedCursorIndex(question),
+		)
 		return new Promise((resolve) => {
 			this.#asks.push({
 				id: ++this.#seq,
 				...(ask !== undefined ? { eventId: ask.eventId } : {}),
 				questions,
 				index: 0,
-				// Recommended options are pre-selected in the draft (spec §4);
-				// pre-selection never submits — the batch still needs a commit.
-				picks: questions.map((question) => recommendedPicks(question)),
+				// Do not pre-fill picks: questions start unanswered so sequential
+				// flow never skips Q2/Q3; cursor starts on the recommended option.
+				picks: questions.map(() => []),
 				// A zero-option question has no list-focus state (spec §2): the
 				// dock opens with the resident inline row focused.
 				phase: questions[0]?.options.length === 0 ? "input" : "questions",
 				customs: questions.map(() => undefined),
 				customDrafts: questions.map(() => null),
-				cursors: questions.map(() => 0),
-				listCursors: questions.map(() => 0),
-				reviewCursor: 0,
+				cursors: [...initialCursors],
+				listCursors: [...initialCursors],
+				reviewCursor: questions.length,
+				editingFromReview: false,
 				resolve,
 			})
 			this.#changed()
 		})
 	}
 
+	/** Advance sequentially after a question is answered/confirmed, or return
+	 * straight to the review page when editing a single question from review. */
+	#advanceAfterAnswer(head: AskEntry): void {
+		if (head.editingFromReview) {
+			head.editingFromReview = false
+			head.phase = "review"
+			head.reviewCursor = head.questions.length
+			return
+		}
+		if (head.index + 1 < head.questions.length) {
+			head.index += 1
+			const next = head.questions[head.index]
+			head.phase = next?.options.length === 0 ? "input" : "questions"
+			if (head.phase === "input" && next !== undefined) {
+				head.cursors[head.index] = inlineRowIndex(next, askNeedsReview(head.questions))
+			}
+			return
+		}
+		head.phase = "review"
+		head.reviewCursor = head.questions.length
+	}
+
 	/**
 	 * Space (or Enter on a single-select option): single-select REPLACES the
-	 * pick and auto-advances — to the next unanswered tab, or onto the review
-	 * phase once everything is answered (a lone single-select batch settles
-	 * immediately, the pre-F5 fast path). multiSelect TOGGLES membership and
-	 * stays put. No-op on the review phase.
+	 * pick and advances sequentially to the next question, or onto the review
+	 * page after the last question (every batch confirms on review). multiSelect
+	 * TOGGLES membership and stays put. No-op on the review phase.
 	 */
 	toggle(option: string): void {
 		const head = this.#asks[0]
@@ -583,34 +612,12 @@ export class TurnOverlayController {
 			return
 		}
 		head.picks[head.index] = [option]
-		// Lone single-select: the pick IS the answer (legacy auto-submit).
-		if (head.questions.length === 1) {
-			this.#asks.shift()
-			head.resolve(this.#envelope(head))
-			this.#changed()
-			return
+		const pickedIndex = question.options.findIndex((item) => item.label === option)
+		if (pickedIndex >= 0) {
+			head.cursors[head.index] = pickedIndex
+			head.listCursors[head.index] = pickedIndex
 		}
-		if (this.#allAnswered(head)) {
-			head.phase = "review"
-			head.reviewCursor = 0
-		} else {
-			// Auto-advance to the nearest later unanswered tab (clamped: the
-			// last unanswered question keeps the focus). A committed free-text
-			// answer counts as answered, exactly as in `confirmQuestion`,
-			// `commitCustom` and `#allAnswered`.
-			const next = head.questions.findIndex(
-				(_, qi) => qi > head.index && (head.picks[qi]?.length ?? 0) === 0 && !head.customs[qi],
-			)
-			if (next >= 0) head.index = next
-			// A zero-option question has no list-focus state (spec §2).
-			head.phase = head.questions[head.index]?.options.length === 0 ? "input" : "questions"
-			if (head.phase === "input") {
-				const question = head.questions[head.index]
-				if (question !== undefined) {
-					head.cursors[head.index] = inlineRowIndex(question, askNeedsReview(head.questions))
-				}
-			}
-		}
+		this.#advanceAfterAnswer(head)
 		this.#changed()
 	}
 
@@ -623,6 +630,7 @@ export class TurnOverlayController {
 		const head = this.#asks[0]
 		if (!head || head.phase === "review" || head.questions.length < 2) return
 		if (head.phase === "input" && (head.questions[head.index]?.options.length ?? 0) > 0) return
+		head.editingFromReview = false
 		const next = Math.max(0, Math.min(head.questions.length - 1, head.index + direction))
 		if (next === head.index) return
 		head.index = next
@@ -637,32 +645,16 @@ export class TurnOverlayController {
 	}
 
 	/**
-	 * Enter on a multi-select question (spec §6): confirm the draft as it
-	 * stands and advance — the next unanswered question, else the review page.
-	 * The picks are NOT touched here; Space is the toggle. Batches that have no
-	 * review page (a lone single-select question) settle through `toggle()`
-	 * instead, so this refuses them.
+	 * Enter on a multi-select question (or trailing action row): confirm the
+	 * draft as it stands and advance sequentially to the next question, or to
+	 * the review page. The picks are NOT touched here; Space/digits toggle.
 	 */
 	confirmQuestion(): boolean {
 		const head = this.#asks[0]
 		if (!head || head.phase === "review" || head.phase === "input") return false
 		const question = head.questions[head.index]
 		if (question === undefined || !askNeedsReview(head.questions)) return false
-		const next = head.questions.findIndex(
-			(_, qi) => qi > head.index && (head.picks[qi]?.length ?? 0) === 0 && !head.customs[qi],
-		)
-		if (next >= 0) {
-			head.index = next
-			const target = head.questions[next]
-			head.phase = target?.options.length === 0 ? "input" : "questions"
-			if (head.phase === "input" && target !== undefined) {
-				head.cursors[next] = inlineRowIndex(target, askNeedsReview(head.questions))
-			}
-		} else {
-			// No later question left: the confirm advances onto the review page.
-			head.phase = "review"
-			head.reviewCursor = 0
-		}
+		this.#advanceAfterAnswer(head)
 		this.#changed()
 		return true
 	}
@@ -699,21 +691,19 @@ export class TurnOverlayController {
 	/**
 	 * Enter in the sentinel editor: commit a non-empty trimmed buffer as the
 	 * question's custom answer (clearing its picked options — mutual
-	 * exclusion), or discard an empty one and return to the picker. A
-	 * committed answer then advances exactly like a picked option: a lone
-	 * single-select batch settles immediately, otherwise auto-advance to
-	 * the next unanswered tab / the review phase (tui-pi parity: the
-	 * filled sentinel commits, the empty one just closes the editor).
+	 * exclusion), or discard an empty one and return to the options list. A
+	 * committed answer advances sequentially to the next question or onto the
+	 * review page.
 	 */
 	commitCustom(): void {
 		const head = this.#asks[0]
 		const question = head?.questions[head.index]
 		if (!head || !question) return
-		const draft = head.customDrafts[head.index] ?? null
-		if (draft === null) return
-		const text = draft.trim()
+		const raw = head.customDrafts[head.index] ?? head.customs[head.index] ?? ""
 		head.customDrafts[head.index] = null
+		const text = raw.trim()
 		if (text === "") {
+			head.customs[head.index] = undefined
 			// An empty commit discards the buffer and hands focus back to the
 			// list (a zero-option question has no list: it stays on the input).
 			this.#backToList(head)
@@ -722,21 +712,7 @@ export class TurnOverlayController {
 		}
 		head.customs[head.index] = text
 		head.picks[head.index] = []
-		if (question.multiSelect !== true && head.questions.length === 1) {
-			// Lone single-select: the committed custom IS the answer.
-			this.#asks.shift()
-			head.resolve(this.#envelope(head))
-			this.#changed()
-			return
-		}
-		if (this.#allAnswered(head)) {
-			head.phase = "review"
-			head.reviewCursor = 0
-		} else {
-			const next = head.questions.findIndex((_, qi) => qi > head.index && (head.picks[qi]?.length ?? 0) === 0 && !head.customs[qi])
-			if (next >= 0) head.index = next
-			head.phase = head.questions[head.index]?.options.length === 0 ? "input" : "questions"
-		}
+		this.#advanceAfterAnswer(head)
 		this.#changed()
 	}
 
@@ -772,6 +748,9 @@ export class TurnOverlayController {
 		const head = this.#asks[0]
 		const question = head?.questions[head.index]
 		if (!head || !question || head.phase === "review") return
+		// Ignore identical programmatic value syncs so controlled <input> echo
+		// never hijacks phase back to "input".
+		if (text === this.inlineText) return
 		// A controlled `InputRenderable` emits `input` when its `value` prop
 		// changes programmatically, so clearing the rendered row (a pick or a
 		// commit set the buffer back to null) arrives here as "". With no
@@ -782,6 +761,22 @@ export class TurnOverlayController {
 		head.phase = "input"
 		head.cursors[head.index] = inlineRowIndex(question, askNeedsReview(head.questions))
 		this.#changed()
+	}
+
+	/** Leave the inline input via ↑/↓ navigation without discarding the draft.
+	 * ↑ moves to the row right above the input; ↓ wraps to option 0. */
+	leaveInput(direction: -1 | 1): boolean {
+		const head = this.#asks[0]
+		const question = head?.questions[head.index]
+		if (!head || !question || head.phase !== "input") return false
+		if (question.options.length === 0) return false
+		const inline = inlineRowIndex(question, askNeedsReview(head.questions))
+		const target = direction === -1 ? Math.max(0, inline - 1) : 0
+		head.phase = "questions"
+		head.cursors[head.index] = target
+		head.listCursors[head.index] = target
+		this.#changed()
+		return true
 	}
 
 	/** Park the cursor on the inline row and give it the phase (spec §5). */
@@ -872,33 +867,39 @@ export class TurnOverlayController {
 	}
 
 	/**
-	 * Enter on the trailing review row / multiSelect confirm: flip to the
-	 * review page. Available for every batch that NEEDS one (≥ 2 questions or
-	 * any multiSelect — spec §8: the row makes the page reachable before every
-	 * question is answered, and the review rows carry their unanswered state).
-	 * A lone single-select batch has no review page (it settles on its pick),
-	 * so this returns false there. The Submit row still resolves whatever is
-	 * answered.
+	 * Flip to the review page (Submit row focused by default). Available for
+	 * every non-empty batch.
 	 */
 	enterReview(): boolean {
 		const head = this.#asks[0]
 		if (!head || head.phase === "review") return false
 		if (!askNeedsReview(head.questions)) return false
+		head.editingFromReview = false
 		head.phase = "review"
-		head.reviewCursor = 0
+		head.reviewCursor = head.questions.length
 		this.#changed()
 		return true
 	}
 
 	/** Review → questions (← on the review page, or picking a row to edit). */
-	backToQuestions(focus?: number): void {
+	backToQuestions(focus?: number, options?: { fromReview?: boolean }): void {
 		const head = this.#asks[0]
 		if (!head || head.phase !== "review") return
+		head.editingFromReview = options?.fromReview === true
 		head.phase = "questions"
 		if (focus !== undefined && focus >= 0 && focus < head.questions.length) head.index = focus
 		const question = head.questions[head.index]
-		// Editing a zero-option question lands on its resident inline row.
-		if (question !== undefined && question.options.length === 0) head.phase = "input"
+		if (question !== undefined) {
+			if (question.options.length === 0) {
+				head.phase = "input"
+				head.cursors[head.index] = 0
+			} else {
+				const inline = inlineRowIndex(question, askNeedsReview(head.questions))
+				if ((head.cursors[head.index] ?? 0) >= inline) {
+					head.cursors[head.index] = Math.max(0, Math.min(inline - 1, head.listCursors[head.index] ?? 0))
+				}
+			}
+		}
 		this.#changed()
 	}
 
@@ -909,12 +910,6 @@ export class TurnOverlayController {
 		this.#asks.shift()
 		head.resolve(this.#envelope(head))
 		this.#changed()
-	}
-
-	#allAnswered(head: AskEntry): boolean {
-		return head.questions.every(
-			(_, qi) => (head.picks[qi]?.length ?? 0) > 0 || (head.customs[qi] !== undefined && head.customs[qi] !== ""),
-		)
 	}
 
 	#envelope(head: AskEntry): SeamAskPick[] {

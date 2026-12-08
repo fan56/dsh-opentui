@@ -67,6 +67,8 @@ describe("questions panel — provider answer / picks (ADR-0011 T5b)", () => {
 		expect(controller.pendingAskCount).toBe(1)
 
 		controller.toggle("postgres")
+		expect(controller.pendingAsk?.phase).toBe("review")
+		controller.submit()
 		expect(await picks).toEqual([{ questionId: "q1", selected: "postgres" }])
 		expect(controller.pendingAsk).toBeUndefined()
 	})
@@ -111,6 +113,8 @@ describe("questions panel — provider answer / picks (ADR-0011 T5b)", () => {
 		expect(controller.beginCustom()).toBe(true)
 		controller.patchCustom("  my own answer  ")
 		controller.commitCustom()
+		expect(controller.pendingAsk?.phase).toBe("review")
+		controller.submit()
 		expect(await picks).toEqual([{ questionId: "q1", selected: "", custom: "my own answer" }])
 	})
 
@@ -191,10 +195,13 @@ describe("questions panel — cancellation / sync / stacking (ADR-0011 T5b)", ()
 		expect(controller.pendingAsk?.eventId).toBeUndefined() // plain seam, no correlation
 
 		controller.toggle("a")
+		controller.submit()
 		expect(await first).toEqual([{ questionId: "q1", selected: "a" }])
 		controller.toggle("b")
+		controller.submit()
 		expect(await second).toEqual([{ questionId: "q2", selected: "b" }])
 		controller.toggle("c")
+		controller.submit()
 		expect(await third).toEqual([{ questionId: "q3", selected: "c" }])
 		expect(controller.pendingAskCount).toBe(0)
 	})
@@ -215,6 +222,7 @@ describe("questions panel — cancellation / sync / stacking (ADR-0011 T5b)", ()
 		expect(controller.pendingAsk?.eventId).toBe("t1:ask-2")
 
 		controller.toggle("b")
+		controller.submit()
 		expect(await live).toEqual([{ questionId: "q2", selected: "b" }])
 	})
 

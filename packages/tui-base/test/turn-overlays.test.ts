@@ -8,6 +8,7 @@ import {
 	hasReviewRow,
 	inlineRowIndex,
 	questionRowCount,
+	recommendedCursorIndex,
 	recommendedPicks,
 	reviewRowIntent,
 	splitRecommended,
@@ -55,33 +56,45 @@ describe("TurnOverlayController approval", () => {
 })
 
 describe("TurnOverlayController ask", () => {
-	test("lone single-select question settles on the pick (legacy fast path)", async () => {
+	test("lone single-select question enters review (Submit focused) and settles on submit", async () => {
 		const c = new TurnOverlayController()
 		const pending = c.answer([{ id: "q1", prompt: "first?", options: [{ label: "a" }, { label: "b" }] }])
 		expect(c.currentQuestion?.id).toBe("q1")
 		c.toggle("a")
+		expect(c.pendingAsk?.phase).toBe("review")
+		expect(c.pendingAsk?.reviewCursor).toBe(1)
+		expect(c.pendingAsk?.picks[0]).toEqual(["a"])
+		c.submit()
 		expect(await pending).toEqual([{ questionId: "q1", selected: "a" }])
 		expect(c.pendingAsk).toBeUndefined()
 	})
 
-	test("multi-question batch: single-select replaces and auto-advances to review", async () => {
+	test("multi-question batch: single-select advances sequentially Q1 -> Q2 -> Q3 -> review", async () => {
 		const c = new TurnOverlayController()
 		const pending = c.answer([
-			{ id: "q1", prompt: "first?", options: [{ label: "a" }, { label: "b" }] },
-			{ id: "q2", prompt: "second?", options: [{ label: "x" }, { label: "y" }] },
+			{ id: "q1", prompt: "first?", options: [{ label: "a (Recommended)" }, { label: "b" }] },
+			{ id: "q2", prompt: "second?", options: [{ label: "x (Recommended)" }, { label: "y" }] },
+			{ id: "q3", prompt: "third?", options: [{ label: "m (Recommended)" }, { label: "n" }] },
 		])
+		// Recommended never pre-fills picks (never skips Q2/Q3); cursor starts on recommended row.
+		expect(c.pendingAsk?.picks).toEqual([[], [], []])
+		expect(c.pendingAsk?.cursors).toEqual([0, 0, 0])
 		expect(c.pendingAsk?.phase).toBe("questions")
-		c.toggle("a")
-		// Auto-advanced to the unanswered second tab, still in questions phase.
+		c.toggle("a (Recommended)")
 		expect(c.currentQuestion?.id).toBe("q2")
 		expect(c.pendingAsk?.phase).toBe("questions")
 		c.toggle("y")
-		// All answered: the review gate opens.
+		expect(c.currentQuestion?.id).toBe("q3")
+		expect(c.pendingAsk?.phase).toBe("questions")
+		c.toggle("m (Recommended)")
+		// All answered: the review gate opens with Submit focused by default.
 		expect(c.pendingAsk?.phase).toBe("review")
+		expect(c.pendingAsk?.reviewCursor).toBe(3)
 		c.submit()
 		expect(await pending).toEqual([
-			{ questionId: "q1", selected: "a" },
+			{ questionId: "q1", selected: "a (Recommended)" },
 			{ questionId: "q2", selected: "y" },
+			{ questionId: "q3", selected: "m (Recommended)" },
 		])
 		expect(c.pendingAsk).toBeUndefined()
 	})
@@ -98,6 +111,7 @@ describe("TurnOverlayController ask", () => {
 		c.toggle("a") // untoggle
 		expect(c.pendingAsk?.picks[0]).toEqual(["b"])
 		expect(c.enterReview()).toBe(true)
+		expect(c.pendingAsk?.reviewCursor).toBe(1)
 		c.submit()
 		expect(await pending).toEqual([{ questionId: "q1", selected: "b" }])
 	})
@@ -116,8 +130,8 @@ describe("TurnOverlayController ask", () => {
 		])
 		// The sentinel slot exists on every question from the start (C7).
 		expect(c.pendingAsk?.customs).toEqual([undefined, undefined, undefined])
-		c.toggle("staging") // auto-advances
-		c.toggle("chatty") // auto-advances to the multiSelect tab
+		c.toggle("staging") // advances to q2
+		c.toggle("chatty") // advances to the multiSelect tab
 		expect(c.currentQuestion?.id).toBe("extras")
 		c.toggle("lint")
 		expect(c.pendingAsk?.picks[2]).toEqual(["lint"])
@@ -154,46 +168,57 @@ describe("TurnOverlayController ask", () => {
 		expect(solo.currentQuestion?.id).toBe("solo")
 	})
 
-	test("enterReview opens a reviewing batch early (spec §8); a lone single-select batch has no page", () => {
+	test("enterReview opens review on every non-empty batch with Submit pre-focused", () => {
 		const c = new TurnOverlayController()
 		c.answer([
 			{ id: "q1", prompt: "one", options: [{ label: "a" }, { label: "b" }] },
 			{ id: "q2", prompt: "two", options: [{ label: "x" }, { label: "y" }], multiSelect: true },
 		])
-		// The trailing review row makes the page reachable before every
-		// question is answered; unanswered rows render their own state.
 		c.toggle("a")
 		expect(c.enterReview()).toBe(true)
 		expect(c.pendingAsk?.phase).toBe("review")
+		expect(c.pendingAsk?.reviewCursor).toBe(2)
 		c.backToQuestions(1)
 		expect(c.pendingAsk?.phase).toBe("questions")
 		expect(c.currentQuestion?.id).toBe("q2")
-		// A lone single-select batch settles on its pick: no review page.
+		// Single-question batches also support review.
 		const solo = new TurnOverlayController()
 		solo.answer([{ id: "solo", prompt: "p", options: [{ label: "o" }] }])
-		expect(solo.enterReview()).toBe(false)
+		expect(solo.enterReview()).toBe(true)
+		expect(solo.pendingAsk?.reviewCursor).toBe(1)
 	})
 
-	test("review page: ← back keeps picks, re-answer replaces, submit resolves the batch", async () => {
+	test("review page: backToQuestions with fromReview returns straight to review on re-answer", async () => {
 		const c = new TurnOverlayController()
 		const pending = c.answer([
 			{ id: "q1", prompt: "one", options: [{ label: "a" }, { label: "b" }] },
 			{ id: "q2", prompt: "two", options: [{ label: "x" }, { label: "y" }] },
+			{ id: "q3", prompt: "three", options: [{ label: "m" }, { label: "n" }] },
 		])
 		c.toggle("a")
 		c.toggle("y")
+		c.toggle("m")
 		expect(c.pendingAsk?.phase).toBe("review")
-		c.backToQuestions(0)
+		c.backToQuestions(0, { fromReview: true })
 		expect(c.pendingAsk?.phase).toBe("questions")
+		expect(c.pendingAsk?.editingFromReview).toBe(true)
 		// Picks survive the round trip; the focused tab kept its answer.
-		expect(c.pendingAsk?.picks).toEqual([["a"], ["y"]])
+		expect(c.pendingAsk?.picks).toEqual([["a"], ["y"], ["m"]])
 		expect(c.currentQuestion?.id).toBe("q1")
-		c.toggle("b") // re-answer q1 (focused)
+		c.toggle("b") // re-answer q1 (focused) → straight back to review, skipping q2/q3
 		expect(c.pendingAsk?.phase).toBe("review")
+		expect(c.pendingAsk?.reviewCursor).toBe(3)
+		expect(c.pendingAsk?.editingFromReview).toBe(false)
+		// Manual tab switch clears editingFromReview.
+		c.backToQuestions(0, { fromReview: true })
+		c.switchFocus(1)
+		expect(c.pendingAsk?.editingFromReview).toBe(false)
+		c.enterReview()
 		c.submit()
 		expect(await pending).toEqual([
 			{ questionId: "q1", selected: "b" },
 			{ questionId: "q2", selected: "y" },
+			{ questionId: "q3", selected: "m" },
 		])
 	})
 
@@ -233,7 +258,7 @@ describe("TurnOverlayController ask", () => {
 })
 
 describe("TurnOverlayController ask custom (C7 free text)", () => {
-	test("lone single-select: committed custom settles immediately, envelope rides Answer.custom", async () => {
+	test("lone single-select: committed custom enters review and resolves on submit", async () => {
 		const c = new TurnOverlayController()
 		const pending = c.answer([{ id: "q1", prompt: "why?", options: [{ label: "a" }, { label: "b" }] }])
 		expect(c.beginCustom()).toBe(true)
@@ -241,6 +266,9 @@ describe("TurnOverlayController ask custom (C7 free text)", () => {
 		c.patchCustom("because reasons")
 		expect(c.pendingAsk?.customDraft).toBe("because reasons")
 		c.commitCustom()
+		expect(c.pendingAsk?.phase).toBe("review")
+		expect(c.pendingAsk?.customs[0]).toBe("because reasons")
+		c.submit()
 		expect(await pending).toEqual([{ questionId: "q1", selected: "", custom: "because reasons" }])
 		expect(c.pendingAsk).toBeUndefined()
 	})
@@ -336,9 +364,10 @@ describe("TurnOverlayController ask custom (C7 free text)", () => {
 		expect(c.pendingAsk?.picks[0]).toEqual([])
 		expect(c.pendingAsk?.customDraft).not.toBeNull()
 		c.cancelCustomEdit()
-		// Editor closed: the lone single-select fast path is live again — the
-		// toggle settles the batch with the picked option.
+		// Editor closed: toggle picks the option and advances to review.
 		c.toggle("a")
+		expect(c.pendingAsk?.phase).toBe("review")
+		c.submit()
 		expect(await pending).toEqual([{ questionId: "q1", selected: "a" }])
 		// Review phase has no sentinel: beginCustom refuses there.
 		const multi = new TurnOverlayController()
@@ -351,6 +380,47 @@ describe("TurnOverlayController ask custom (C7 free text)", () => {
 		expect(multi.pendingAsk?.phase).toBe("review")
 		expect(multi.beginCustom()).toBe(false)
 		expect(multi.pendingAsk?.customDraft).toBeNull()
+	})
+
+	test("leaveInput exits input cleanly (↑ to last list row, ↓ wraps to row 0) and empty commitCustom exits", () => {
+		const c = new TurnOverlayController()
+		c.answer([{ id: "q1", prompt: "one", options: [{ label: "a" }, { label: "b" }] }])
+		// Navigating onto empty custom input sets phase="input" while draft stays null.
+		c.setCursor(2)
+		expect(c.pendingAsk?.phase).toBe("input")
+		expect(c.pendingAsk?.customDraft).toBeNull()
+		// Pressing Enter on empty input must exit cleanly back to options list.
+		c.commitCustom()
+		expect(c.pendingAsk?.phase).toBe("questions")
+		expect(c.pendingAsk?.cursors[0]).toBe(0)
+
+		// ↑ from input moves to the last option row; draft survives.
+		c.setInlineText("keep-me")
+		expect(c.pendingAsk?.phase).toBe("input")
+		expect(c.leaveInput(-1)).toBe(true)
+		expect(c.pendingAsk?.phase).toBe("questions")
+		expect(c.pendingAsk?.cursors[0]).toBe(1)
+		expect(c.pendingAsk?.customDraft).toBe("keep-me")
+
+		// ↓ from input wraps to option 0.
+		c.focusInput()
+		expect(c.leaveInput(1)).toBe(true)
+		expect(c.pendingAsk?.phase).toBe("questions")
+		expect(c.pendingAsk?.cursors[0]).toBe(0)
+	})
+
+	test("setInlineText ignores identical programmatic echo without stealing input focus", () => {
+		const c = new TurnOverlayController()
+		c.answer([
+			{ id: "q1", prompt: "one", options: [{ label: "a" }] },
+			{ id: "q2", prompt: "two", options: [{ label: "x" }] },
+		])
+		c.setInlineText("draft-one")
+		c.focusOptions()
+		expect(c.pendingAsk?.phase).toBe("questions")
+		// Identical echo from controlled <input> value prop must not re-enter input phase.
+		c.setInlineText("draft-one")
+		expect(c.pendingAsk?.phase).toBe("questions")
 	})
 
 	test("P1-2: a typed draft + Esc leaves the list live; a pick clears the draft", () => {
@@ -381,6 +451,7 @@ describe("TurnOverlayController ask custom (C7 free text)", () => {
 		c.answer([
 			{ id: "q1", prompt: "one", options: [{ label: "a" }, { label: "b" }] },
 			{ id: "q2", prompt: "two", options: [{ label: "x" }, { label: "y" }] },
+			{ id: "q3", prompt: "three", options: [{ label: "m" }, { label: "n" }] },
 		])
 		c.setInlineText("ab")
 		c.focusOptions()
@@ -393,15 +464,17 @@ describe("TurnOverlayController ask custom (C7 free text)", () => {
 		expect(c.pendingAsk?.customDraft).toBeNull()
 		c.setInlineText("cd")
 		c.commitCustom()
-		// q2 committed its own text; q1's draft is still pending.
+		// q2 committed its own text and advanced to q3; q1's draft is still pending.
 		expect(c.pendingAsk?.customs[1]).toBe("cd")
 		expect(c.pendingAsk?.customs[0]).toBeUndefined()
+		expect(c.pendingAsk?.index).toBe(2)
+		c.switchFocus(-1)
 		c.switchFocus(-1)
 		expect(c.inlineText).toBe("ab")
 		expect(c.pendingAsk?.customDraft).toBe("ab")
 	})
 
-	test("P2-8: auto-advance skips a later question answered by free text", () => {
+	test("sequential progression never skips a subsequent question answered earlier", () => {
 		const c = new TurnOverlayController()
 		c.answer([
 			{ id: "q1", prompt: "one", options: [{ label: "a" }, { label: "b" }] },
@@ -417,10 +490,9 @@ describe("TurnOverlayController ask custom (C7 free text)", () => {
 		c.switchFocus(-1)
 		c.switchFocus(-1)
 		expect(c.pendingAsk?.index).toBe(0)
-		// q1 re-pick: the next unanswered tab is q3 — q2's picks are empty but
-		// its committed custom answer covers it.
+		// q1 re-pick advances sequentially to q2 (next question), not jumping over q2.
 		c.toggle("b")
-		expect(c.pendingAsk?.index).toBe(2)
+		expect(c.pendingAsk?.index).toBe(1)
 		expect(c.pendingAsk?.phase).toBe("questions")
 	})
 })
@@ -439,16 +511,19 @@ describe("ask surface pure helpers (spec §3, §4, §8)", () => {
 		expect(splitRecommended("（推荐）")).toEqual({ label: "（推荐）", recommended: false })
 	})
 
-	test("recommendedPicks pre-selects the draft and never submits (spec §4)", async () => {
+	test("recommendedCursorIndex highlights recommended option without pre-filling picks", async () => {
 		const c = new TurnOverlayController()
 		const pending = c.answer([
-			{ id: "q1", prompt: "one", options: [{ label: "a (Recommended)" }, { label: "b" }] },
+			{ id: "q1", prompt: "one", options: [{ label: "b" }, { label: "a (Recommended)" }] },
 			{ id: "q2", prompt: "two", options: [{ label: "x" }, { label: "y（推荐）" }] },
 		])
-		expect(c.pendingAsk?.picks).toEqual([["a (Recommended)"], ["y（推荐）"]])
+		expect(c.pendingAsk?.picks).toEqual([[], []])
+		expect(c.pendingAsk?.cursors).toEqual([1, 1])
 		expect(c.pendingAsk?.phase).toBe("questions")
+		expect(recommendedCursorIndex({ id: "q", prompt: "p", options: [{ label: "x" }, { label: "y (Recommended)" }] })).toBe(1)
+		expect(recommendedCursorIndex({ id: "q", prompt: "p", options: [{ label: "x" }, { label: "y" }] })).toBe(0)
 		expect(recommendedPicks({ id: "q", prompt: "p", options: [{ label: "x" }, { label: "y (Recommended)" }, { label: "z（推荐）" }] })).toEqual(["y (Recommended)"])
-		// multiSelect pre-selects every recommended option.
+		// multiSelect pre-selects every recommended option in the pure helper.
 		expect(
 			recommendedPicks({
 				id: "q",
@@ -475,20 +550,23 @@ describe("ask surface pure helpers (spec §3, §4, §8)", () => {
 	})
 
 	test("askNeedsReview + the row cursor space", () => {
-		const one = { id: "1", prompt: "a", options: [{ label: "x" }] }
+		const single = { id: "1", prompt: "a", options: [{ label: "x" }] }
+		const multi = { id: "1", prompt: "a", options: [{ label: "x" }], multiSelect: true }
 		const zero = { id: "2", prompt: "b", options: [] }
-		expect(askNeedsReview([one])).toBe(false)
-		expect(askNeedsReview([{ ...one, multiSelect: true }])).toBe(true)
-		expect(askNeedsReview([one, zero])).toBe(true)
-		// A zero-option question paints only the resident inline row (spec §2).
+		expect(askNeedsReview([])).toBe(false)
+		expect(askNeedsReview([single])).toBe(true)
+		expect(askNeedsReview([multi])).toBe(true)
+		expect(askNeedsReview([single, zero])).toBe(true)
+		// Only multi-select option-bearing questions paint the trailing action row.
 		expect(hasReviewRow(zero, true)).toBe(false)
 		expect(questionRowCount(zero, true)).toBe(1)
 		expect(inlineRowIndex(zero, true)).toBe(0)
-		// Option row(s), the review row, then the inline row.
-		expect(hasReviewRow(one, true)).toBe(true)
-		expect(questionRowCount(one, true)).toBe(3)
-		expect(inlineRowIndex(one, true)).toBe(2)
-		expect(questionRowCount(one, false)).toBe(2)
+		expect(hasReviewRow(single, true)).toBe(false)
+		expect(questionRowCount(single, true)).toBe(2)
+		expect(inlineRowIndex(single, true)).toBe(1)
+		expect(hasReviewRow(multi, true)).toBe(true)
+		expect(questionRowCount(multi, true)).toBe(3)
+		expect(inlineRowIndex(multi, true)).toBe(2)
 	})
 
 	test("reviewRowIntent: question rows edit, the last row submits (spec §8)", () => {
@@ -507,6 +585,8 @@ describe("overlay wiring through the seam", () => {
 		const pending = seam.ask([{ id: "q9", prompt: "pick one", options: [{ label: "one" }, { label: "two" }] }])
 		expect(c.currentQuestion?.id).toBe("q9")
 		c.toggle("two")
+		expect(c.pendingAsk?.phase).toBe("review")
+		c.submit()
 		expect(await pending).toEqual([{ questionId: "q9", selected: "two" }])
 	})
 
@@ -520,6 +600,7 @@ describe("overlay wiring through the seam", () => {
 		c.confirmApproval()
 		expect(idles).toBe(0)
 		c.toggle("o")
+		c.submit()
 		await approval
 		await ask
 		// Draining to empty again (second sequence) fires it once more.

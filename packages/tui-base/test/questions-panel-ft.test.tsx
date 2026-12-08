@@ -162,15 +162,13 @@ describe("questions panel render (ADR-0011 T5b)", () => {
 			expect(controller.pendingAsk?.picks[0]).toEqual(["a"])
 			expect(controller.pendingAsk?.index).toBe(1) // auto-advanced
 
-			setup.mockInput.pressKey("2") // q2 → "y"
+			setup.mockInput.pressKey("2") // q2 → "y" → review (Submit pre-focused)
 			await settle(setup)
 			expect(controller.pendingAsk?.picks[1]).toEqual(["y"])
 			expect(controller.pendingAsk?.phase).toBe("review")
+			expect(controller.pendingAsk?.reviewCursor).toBe(2)
 
-			setup.mockInput.pressArrow("down") // review row → q2
-			setup.mockInput.pressArrow("down") // review row → Submit
-			await settle(setup)
-			setup.mockInput.pressEnter()
+			setup.mockInput.pressEnter() // Submit directly
 			await settle(setup)
 			expect(await picks).toEqual([
 				{ questionId: "q1", selected: "a" },
@@ -232,12 +230,12 @@ describe("questions panel keys vs turn abort (ADR-0011 T5b)", () => {
 			expect(controller.pendingAsk?.picks[0]).toEqual(["lint", "smoke"])
 			expect(frame(setup)).toContain("■") // filled multi-select state glyph
 
-			setup.mockInput.pressEnter() // confirm → review
+			setup.mockInput.pressEnter() // confirm → review (Submit pre-focused)
 			await settle(setup)
 			expect(controller.pendingAsk?.phase).toBe("review")
+			expect(controller.pendingAsk?.reviewCursor).toBe(1)
 			expect(frame(setup)).toContain("Review answers")
 
-			setup.mockInput.pressArrow("down") // 1 question: cursor → Submit
 			setup.mockInput.pressEnter()
 			await settle(setup)
 			expect(await picks).toEqual([
@@ -260,6 +258,9 @@ describe("questions panel keys vs turn abort (ADR-0011 T5b)", () => {
 			expect(controller.pendingAsk?.phase).toBe("input")
 			expect(controller.inlineText).toBe("xy")
 
+			setup.mockInput.pressEnter() // commit → review (Submit pre-focused)
+			await settle(setup)
+			expect(controller.pendingAsk?.phase).toBe("review")
 			setup.mockInput.pressEnter()
 			await settle(setup)
 			expect(await picks).toEqual([{ questionId: "q1", selected: "", custom: "xy" }])
@@ -307,12 +308,18 @@ describe("questions panel lifecycle (ADR-0011 T5b)", () => {
 			expect(frame(setup)).not.toContain("second batch")
 			expect(frame(setup)).toContain("1 more waiting")
 
-			setup.mockInput.pressEnter() // lone single-select auto-settles
+			setup.mockInput.pressEnter() // single-select → review
+			await settle(setup)
+			expect(controller.pendingAsk?.phase).toBe("review")
+			setup.mockInput.pressEnter() // submit → next batch
 			await settle(setup)
 			expect(await firstPicks).toEqual([{ questionId: "q1", selected: "a" }])
 			expect(frame(setup)).toContain("second batch")
 			expect(frame(setup)).not.toContain("first batch")
 
+			setup.mockInput.pressEnter()
+			await settle(setup)
+			expect(controller.pendingAsk?.phase).toBe("review")
 			setup.mockInput.pressEnter()
 			await settle(setup)
 			expect(await secondPicks).toEqual([{ questionId: "q2", selected: "b" }])

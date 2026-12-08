@@ -320,13 +320,18 @@ describe("Esc / Ctrl+C ladder (spec §6)", () => {
 })
 
 describe("digit gating (spec §5 constraint 3)", () => {
-	test("digits quick-pick the nth option while the list is focused", async () => {
+	test("digits quick-pick the nth option and enter review, then Enter submits", async () => {
 		const { setup, controller } = await mount()
 		try {
 			const pending = controller.answer([{ id: "q1", prompt: "pick", options: [{ label: "a" }, { label: "b" }] }])
 			await settle(setup)
 
 			setup.mockInput.pressKey("2")
+			await settle(setup)
+			expect(controller.pendingAsk?.phase).toBe("review")
+			expect(controller.pendingAsk?.reviewCursor).toBe(1)
+
+			setup.mockInput.pressEnter()
 			await settle(setup)
 			expect(await pending).toEqual([{ questionId: "q1", selected: "b" }])
 		} finally {
@@ -367,6 +372,9 @@ describe("digit gating (spec §5 constraint 3)", () => {
 			expect(controller.pendingAsk?.phase).toBe("questions")
 
 			setup.mockInput.pressKey("2")
+			await settle(setup)
+			expect(controller.pendingAsk?.phase).toBe("review")
+			setup.mockInput.pressEnter()
 			await settle(setup)
 			expect(await pending).toEqual([{ questionId: "q1", selected: "b" }])
 		} finally {
@@ -475,7 +483,7 @@ describe("space vs enter (spec §6)", () => {
 		}
 	})
 
-	test("single-select: Space does nothing, Enter picks and settles a lone batch", async () => {
+	test("single-select: Space does nothing, Enter picks and enters review before submit", async () => {
 		const { setup, controller } = await mount()
 		try {
 			const pending = controller.answer([{ id: "q1", prompt: "pick", options: [{ label: "a" }, { label: "b" }] }])
@@ -488,7 +496,233 @@ describe("space vs enter (spec §6)", () => {
 
 			setup.mockInput.pressEnter()
 			await settle(setup)
+			expect(controller.pendingAsk?.phase).toBe("review")
+			expect(controller.pendingAsk?.reviewCursor).toBe(1)
+
+			setup.mockInput.pressEnter()
+			await settle(setup)
 			expect(await pending).toEqual([{ questionId: "q1", selected: "a" }])
+		} finally {
+			await setup.dispose()
+		}
+	})
+})
+
+describe("custom input escape / navigation bug fixes & sequential flow", () => {
+	test("arrow down into custom input: up exits back to options and digits work again", async () => {
+		const { setup, controller } = await mount()
+		try {
+			const pending = controller.answer([
+				{ id: "q1", prompt: "pick", options: [{ label: "a" }, { label: "b" }] },
+			])
+			await settle(setup)
+
+			setup.mockInput.pressArrow("down") // -> option 2
+			setup.mockInput.pressArrow("down") // -> inline custom input
+			await settle(setup)
+			expect(controller.pendingAsk?.phase).toBe("input")
+
+			setup.mockInput.pressArrow("up") // exits back to option 2
+			await settle(setup)
+			expect(controller.pendingAsk?.phase).toBe("questions")
+			expect(controller.pendingAsk?.cursors[0]).toBe(1)
+
+			// Digits quick-pick again and enter review.
+			setup.mockInput.pressKey("1")
+			await settle(setup)
+			expect(controller.pendingAsk?.phase).toBe("review")
+			setup.mockInput.pressEnter()
+			await settle(setup)
+			expect(await pending).toEqual([{ questionId: "q1", selected: "a" }])
+		} finally {
+			await setup.dispose()
+		}
+	})
+
+	test("arrow down from custom input wraps cleanly to option 1", async () => {
+		const { setup, controller } = await mount()
+		try {
+			controller.answer([{ id: "q1", prompt: "pick", options: [{ label: "a" }, { label: "b" }] }])
+			await settle(setup)
+
+			setup.mockInput.pressArrow("down") // option 2
+			setup.mockInput.pressArrow("down") // custom input
+			await settle(setup)
+			expect(controller.pendingAsk?.phase).toBe("input")
+
+			setup.mockInput.pressArrow("down") // wraps to option 1
+			await settle(setup)
+			expect(controller.pendingAsk?.phase).toBe("questions")
+			expect(controller.pendingAsk?.cursors[0]).toBe(0)
+			controller.decline()
+			await settle(setup)
+		} finally {
+			await setup.dispose()
+		}
+	})
+
+	test("arrow down onto empty custom input + Enter exits cleanly back to options list", async () => {
+		const { setup, controller } = await mount()
+		try {
+			controller.answer([{ id: "q1", prompt: "pick", options: [{ label: "a" }, { label: "b" }] }])
+			await settle(setup)
+
+			setup.mockInput.pressArrow("down")
+			setup.mockInput.pressArrow("down")
+			await settle(setup)
+			expect(controller.pendingAsk?.phase).toBe("input")
+			expect(controller.pendingAsk?.customDraft).toBeNull()
+
+			setup.mockInput.pressEnter()
+			await settle(setup)
+			expect(controller.pendingAsk?.phase).toBe("questions")
+			expect(controller.pendingAsk?.cursors[0]).toBe(1)
+			controller.decline()
+			await settle(setup)
+		} finally {
+			await setup.dispose()
+		}
+	})
+
+	test("typing custom draft + Esc + tab switch never hijacks focus back to input", async () => {
+		const { setup, controller } = await mount()
+		try {
+			controller.answer(TWO_SINGLE)
+			await settle(setup)
+
+			setup.mockInput.pressKey("a")
+			setup.mockInput.pressKey("b")
+			setup.mockInput.pressKey("c")
+			await settle(setup)
+			expect(controller.pendingAsk?.phase).toBe("input")
+			expect(controller.inlineText).toBe("abc")
+
+			setup.mockInput.pressEscape()
+			await settle(setup)
+			expect(controller.pendingAsk?.phase).toBe("questions")
+
+			setup.mockInput.pressArrow("right")
+			await settle(setup)
+			expect(controller.pendingAsk?.index).toBe(1)
+			expect(controller.pendingAsk?.phase).toBe("questions")
+
+			setup.mockInput.pressArrow("left")
+			await settle(setup)
+			expect(controller.pendingAsk?.index).toBe(0)
+			expect(controller.pendingAsk?.phase).toBe("questions")
+			expect(controller.inlineText).toBe("abc")
+			controller.decline()
+			await settle(setup)
+		} finally {
+			await setup.dispose()
+		}
+	})
+
+	test("3-question batch with (Recommended) on every question runs Q1 -> Q2 -> Q3 -> Review -> Submit", async () => {
+		const { setup, controller } = await mount()
+		try {
+			const pending = controller.answer([
+				{ id: "q1", prompt: "Q1", options: [{ label: "a1 (Recommended)" }, { label: "a2" }] },
+				{ id: "q2", prompt: "Q2", options: [{ label: "b1" }, { label: "b2 (Recommended)" }] },
+				{ id: "q3", prompt: "Q3", options: [{ label: "c1 (Recommended)" }, { label: "c2" }] },
+			])
+			await settle(setup)
+			expect(controller.pendingAsk?.index).toBe(0)
+			expect(controller.pendingAsk?.cursors[0]).toBe(0)
+
+			// Enter picks recommended option on Q1 -> advances to Q2
+			setup.mockInput.pressEnter()
+			await settle(setup)
+			expect(controller.pendingAsk?.index).toBe(1)
+			expect(controller.pendingAsk?.cursors[1]).toBe(1)
+
+			// Enter picks recommended option on Q2 -> advances to Q3
+			setup.mockInput.pressEnter()
+			await settle(setup)
+			expect(controller.pendingAsk?.index).toBe(2)
+
+			// Enter picks recommended option on Q3 -> enters Review with Submit focused
+			setup.mockInput.pressEnter()
+			await settle(setup)
+			expect(controller.pendingAsk?.phase).toBe("review")
+			expect(controller.pendingAsk?.reviewCursor).toBe(3)
+
+			setup.mockInput.pressEnter()
+			await settle(setup)
+			expect(await pending).toEqual([
+				{ questionId: "q1", selected: "a1 (Recommended)" },
+				{ questionId: "q2", selected: "b2 (Recommended)" },
+				{ questionId: "q3", selected: "c1 (Recommended)" },
+			])
+		} finally {
+			await setup.dispose()
+		}
+	})
+
+	test("left arrow goes back to change an answer; review edit jumps straight back to review and Esc returns safely", async () => {
+		const { setup, controller } = await mount()
+		try {
+			const pending = controller.answer([
+				{ id: "q1", prompt: "Q1", options: [{ label: "a" }, { label: "b" }] },
+				{ id: "q2", prompt: "Q2", options: [{ label: "x" }, { label: "y" }] },
+				{ id: "q3", prompt: "Q3", options: [{ label: "m" }, { label: "n" }] },
+			])
+			await settle(setup)
+
+			setup.mockInput.pressKey("1") // Q1 -> a, advance to Q2
+			await settle(setup)
+			expect(controller.pendingAsk?.index).toBe(1)
+
+			// Go back with left arrow to change Q1
+			setup.mockInput.pressArrow("left")
+			await settle(setup)
+			expect(controller.pendingAsk?.index).toBe(0)
+			setup.mockInput.pressKey("2") // Q1 -> b, advance to Q2
+			await settle(setup)
+			expect(controller.pendingAsk?.index).toBe(1)
+
+			setup.mockInput.pressKey("1") // Q2 -> x, advance to Q3
+			setup.mockInput.pressKey("2") // Q3 -> n, enter review (cursor=3 Submit)
+			await settle(setup)
+			expect(controller.pendingAsk?.phase).toBe("review")
+
+			// Move up from Submit (3) -> Q3 (2) -> Q2 (1) -> Q1 (0)
+			setup.mockInput.pressArrow("up")
+			setup.mockInput.pressArrow("up")
+			setup.mockInput.pressArrow("up")
+			await settle(setup)
+			expect(controller.pendingAsk?.reviewCursor).toBe(0)
+
+			// Edit Q1 from review; Esc returns to review without declining
+			setup.mockInput.pressEnter()
+			await settle(setup)
+			expect(controller.pendingAsk?.phase).toBe("questions")
+			expect(controller.pendingAsk?.index).toBe(0)
+			expect(controller.pendingAsk?.editingFromReview).toBe(true)
+
+			setup.mockInput.pressEscape()
+			await settle(setup)
+			expect(controller.pendingAsk?.phase).toBe("review")
+
+			// Edit Q1 again and pick option 1 -> returns straight to review with Submit focused
+			setup.mockInput.pressArrow("up")
+			setup.mockInput.pressArrow("up")
+			setup.mockInput.pressArrow("up")
+			await settle(setup)
+			setup.mockInput.pressEnter()
+			await settle(setup)
+			setup.mockInput.pressKey("1")
+			await settle(setup)
+			expect(controller.pendingAsk?.phase).toBe("review")
+			expect(controller.pendingAsk?.reviewCursor).toBe(3)
+
+			setup.mockInput.pressEnter()
+			await settle(setup)
+			expect(await pending).toEqual([
+				{ questionId: "q1", selected: "a" },
+				{ questionId: "q2", selected: "x" },
+				{ questionId: "q3", selected: "n" },
+			])
 		} finally {
 			await setup.dispose()
 		}
@@ -536,7 +770,10 @@ describe("admission and ownership (spec §7, ADR-0008)", () => {
 			expect(frame(setup)).not.toContain("second batch")
 			expect(frame(setup)).toContain("1 more waiting")
 
-			// Settle the first: the next head opens automatically, id order kept.
+			// Settle the first: enter review, then submit so the next head opens automatically.
+			setup.mockInput.pressEnter()
+			await settle(setup)
+			expect(controller.pendingAsk?.phase).toBe("review")
 			setup.mockInput.pressEnter()
 			await settle(setup)
 			await first
@@ -627,10 +864,11 @@ describe("controller transitions behind the ladder", () => {
 		expect(controller.confirmQuestion()).toBe(true)
 		expect(controller.currentQuestion?.id).toBe("q2")
 		expect(controller.pendingAsk?.picks[0]).toEqual(["a"])
-		// A lone single-select batch has no review page: it refuses.
+		// A lone batch also advances into review on confirmQuestion.
 		const solo = new TurnOverlayController()
 		solo.answer([{ id: "solo", prompt: "p", options: [{ label: "o" }] }])
-		expect(solo.confirmQuestion()).toBe(false)
+		expect(solo.confirmQuestion()).toBe(true)
+		expect(solo.pendingAsk?.phase).toBe("review")
 	})
 
 	test("switchFocus leaves a zero-option question (the ladder's stage 2)", () => {
@@ -706,7 +944,10 @@ describe("combined settlement path (P2-6)", () => {
 			expect(api.isOpen()).toBe(true)
 			expect(composerFoci).toEqual([])
 
-			controller.toggle("a") // lone single-select: the pick settles
+			controller.toggle("a") // enters review
+			await settle(setup)
+			expect(controller.pendingAsk?.phase).toBe("review")
+			controller.submit() // submits batch
 			await settle(setup)
 			expect(await pending).toEqual([{ questionId: "q1", selected: "a" }])
 			expect(api.isOpen()).toBe(false)
