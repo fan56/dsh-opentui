@@ -51,6 +51,14 @@ export function splitRecommended(raw: string): NormalizedAskLabel {
 	return { label, recommended: true }
 }
 
+/** The index of the first option carrying a trailing `(Recommended)` /
+ * `（推荐）` token, or `0` when none matches. Used to pre-position the
+ * cursor without pre-selecting any answer. */
+export function recommendedCursorIndex(question: SeamAskQuestion): number {
+	const found = question.options.findIndex((option) => splitRecommended(option.label).recommended)
+	return found >= 0 ? found : 0
+}
+
 /** The raw labels a question pre-selects in the draft (spec §4): every
  * recommended option on a multi-select, the first one on a single-select.
  * Pre-selection never submits — the batch still needs an explicit commit. */
@@ -62,10 +70,11 @@ export function recommendedPicks(question: SeamAskQuestion): string[] {
 	return question.multiSelect === true ? recommended : [recommended[0]!]
 }
 
-/** Whether the surface needs the explicit review page (spec §8): at least two
- * questions or any multi-select question. */
+/** Whether the surface needs the explicit review page: every non-empty ask
+ * batch goes through the final confirmation/review step before sending to the
+ * LLM. */
 export function askNeedsReview(questions: readonly SeamAskQuestion[]): boolean {
-	return questions.length >= 2 || questions.some((question) => question.multiSelect === true)
+	return questions.length > 0
 }
 
 /**
@@ -88,11 +97,13 @@ export function askTabStrip(
 		.join(" · ")
 }
 
-/** Whether the questions phase paints the trailing review row for a question:
- * the batch needs review and the question has at least one option row (a
- * zero-option question paints only the resident inline row, spec §2). */
+/** Whether the questions phase paints the trailing action row (`⏎ Next question`
+ * or `⏎ Review answers`) for a question: only multi-select questions with at
+ * least one option need an explicit advance row between options and the custom
+ * input. Single-select picks advance immediately, and zero-option questions
+ * render only the inline input row. */
 export function hasReviewRow(question: SeamAskQuestion, needsReview: boolean): boolean {
-	return needsReview && question.options.length > 0
+	return needsReview && question.multiSelect === true && question.options.length > 0
 }
 
 /** Cursor space of the questions phase: option rows, then the review row
@@ -123,15 +134,13 @@ export function estimateAskRows(ask: {
 }): number {
 	const question = ask.questions[ask.index]
 	if (question === undefined) return 1
-	let rows = 1 // top rule (the surface's separation from the widgets dock)
-	rows += 1 // title
-	if (question.header !== undefined) rows += 1
+	let rows = 2 // top + bottom rounded card borders
+	rows += 1 // header bar (ASK badge, step, eyebrow, multi tag, tab strip)
+	rows += 1 // prompt
 	if (question.detail !== undefined) rows += 1
-	if (ask.questions.length >= 2) rows += 1 // tab strip
 	for (const option of question.options) rows += option.description === undefined ? 1 : 2
 	if (hasReviewRow(question, askNeedsReview(ask.questions))) rows += 1
-	rows += 1 // inline row
-	rows += 1 // footer hint
-	rows += 1 // bottom rule (mirrors the top rule)
+	rows += 1 // inline custom input row
+	rows += 1 // footer divider/bar
 	return rows
 }

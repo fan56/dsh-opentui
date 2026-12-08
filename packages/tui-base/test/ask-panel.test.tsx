@@ -127,10 +127,8 @@ function sameColor(
 }
 
 describe("ask panel body (spec §2-§5, §8)", () => {
-	/** D1: the surface opens with one full-width single rule, the divider
-	 * grammar `/settings` uses (panel-kit `resolvePanelChrome().divider`).
-	 * Without it the panel merged into the widgets dock's `┗━━┛` box. */
-	test("D1: a full-width top rule opens the panel", async () => {
+	/** Rounded card container opens with top border + ASK pill header. */
+	test("D1: rounded card frame opens with ASK pill header", async () => {
 		const { setup, api } = await mount({ width: 80, height: 24 })
 		try {
 			const controller = new TurnOverlayController()
@@ -139,11 +137,9 @@ describe("ask panel body (spec §2-§5, §8)", () => {
 			await settle(setup)
 
 			const lines = frame(setup).split("\n")
-			const rule = lines[0] ?? ""
-			expect(rule).toBe("─".repeat(80))
-			// Content inset: the transcript's feed starts at column 3, so the
-			// panel keeps a two-column gutter under the full-width rule.
-			expect(lines[1]?.startsWith("  pick one")).toBe(true)
+			expect(lines[0]).toBe(`╭${"─".repeat(78)}╮`)
+			expect(lines[1]).toContain("ASK")
+			expect(lines[2]?.startsWith("│ pick one")).toBe(true)
 			handle.close()
 		} finally {
 			await setup.dispose()
@@ -170,10 +166,12 @@ describe("ask panel body (spec §2-§5, §8)", () => {
 			await settle(setup)
 
 			const painted = frame(setup)
+			expect(painted).toContain("ASK")
 			expect(painted).toContain("Storage")
 			expect(painted).toContain("Which database should the migration target")
 			expect(painted).toContain("Pick the engine the ops team already runs.")
-			expect(painted).toContain("› ● 1. postgres")
+			// Recommended option starts highlighted by cursor, not pre-selected (hollow ○).
+			expect(painted).toContain("› ○ 1. postgres")
 			expect(painted).toContain("[Recommended]")
 			expect(painted).not.toContain("(Recommended)")
 			// D2: the badge is a label attribute with a fixed 2-cell gap — not
@@ -286,7 +284,7 @@ describe("ask panel body (spec §2-§5, §8)", () => {
 		}
 	})
 
-	test("multi-select rows use the hollow/filled box vocabulary; footer says space toggle", async () => {
+	test("multi-select rows use the hollow/filled box vocabulary and show Multi-select tag", async () => {
 		const { setup, api } = await mount({ width: 80, height: 24 })
 		try {
 			const controller = new TurnOverlayController()
@@ -295,12 +293,11 @@ describe("ask panel body (spec §2-§5, §8)", () => {
 			])
 			const handle = openAsk(api, controller)
 			await settle(setup)
-			// Unchecked = hollow box, checked = filled box. `✔`/`✘` are the
-			// confirm/fail family and must not mean "unchecked" here.
+			expect(frame(setup)).toContain("[Multi-select]")
 			expect(frame(setup)).toContain("□ 1. lint")
 			expect(frame(setup)).toContain("□ 2. smoke")
 			expect(frame(setup)).not.toContain("✘")
-			expect(frame(setup)).toContain("space toggle")
+			expect(frame(setup)).toContain("space/1-9 toggle")
 
 			controller.toggle("lint")
 			await settle(setup)
@@ -313,7 +310,7 @@ describe("ask panel body (spec §2-§5, §8)", () => {
 		}
 	})
 
-	test("review page renders a row per question, answers, unanswered state and Submit", async () => {
+	test("review page renders honest ✓ / ○ status, answers, unanswered state and pre-focused Submit", async () => {
 		const { setup, api } = await mount({ width: 80, height: 30 })
 		try {
 			const controller = new TurnOverlayController()
@@ -330,11 +327,13 @@ describe("ask panel body (spec §2-§5, §8)", () => {
 
 			const painted = frame(setup)
 			expect(painted).toContain("Review answers")
-			expect(painted).toContain("✓ first question")
+			expect(painted).toContain("1/2 answered")
+			expect(painted).toContain("✓ 1. first question")
 			expect(painted).toContain("→ a")
-			expect(painted).toContain("✓ second question")
+			expect(painted).toContain("○ 2. second question")
 			expect(painted).toContain("→ not answered")
-			expect(painted).toContain("⏎ Submit answers")
+			expect(painted).toContain("› ⏎ Submit answers")
+			expect(painted).toContain("⏎ send")
 			expect(painted).toContain("esc: back to question")
 			handle.close()
 		} finally {
@@ -503,10 +502,12 @@ describe("ask panel body (spec §2-§5, §8)", () => {
 			const handle = openAsk(api, controller)
 			await settle(setup)
 
-			// Cursor and selection coincide on row 1 → both markers on the band.
-			expect(frame(setup)).toContain("› ● 1. alpha")
+			// Cursor starts on recommended option (row 0), hollow dot until picked.
+			expect(frame(setup)).toContain("› ○ 1. alpha")
 
-			// Move the cursor away: row 1 stays selected through the filled dot.
+			// Pick option 1 then go back from review to inspect selected idle row.
+			controller.toggle("alpha (Recommended)")
+			controller.backToQuestions(0)
 			controller.setCursor(2)
 			await settle(setup)
 			const painted = frame(setup)
@@ -530,6 +531,9 @@ describe("ask panel body (spec §2-§5, §8)", () => {
 			controller.answer([{ id: "q1", prompt: "pick one", options: [{ label: "alpha (Recommended)" }, { label: "bravo" }] }])
 			const handle = openAsk(api, controller)
 			await settle(setup)
+			controller.toggle("alpha (Recommended)")
+			controller.backToQuestions(0)
+			await settle(setup)
 			expect(frame(setup)).toContain("› ● 1. alpha")
 			// Back from row 2: the cursor row is still the selected one.
 			controller.setCursor(1)
@@ -543,11 +547,8 @@ describe("ask panel body (spec §2-§5, §8)", () => {
 		}
 	})
 
-	/** Inset: the panel's content starts at column 3 like the transcript feed,
-	 * continuation lines line up with the label column, and the bottom rule
-	 * mirrors the full-width top rule so the panel closes against the surface
-	 * below it (both share `background.base`). */
-	test("content inset and bottom closure match the transcript grammar", async () => {
+	/** Rounded card border + aligned continuation lines + bottom closure. */
+	test("content inset and bottom closure match the rounded card grammar", async () => {
 		const { setup, api } = await mount({ width: 80, height: 24 })
 		try {
 			const controller = new TurnOverlayController()
@@ -562,21 +563,21 @@ describe("ask panel body (spec §2-§5, §8)", () => {
 			await settle(setup)
 
 			const lines = frame(setup).split("\n")
-			// Full-width top rule, two-column content inset.
-			expect(lines[0]).toBe("─".repeat(80))
-			expect(lines[1]?.startsWith("  pick one")).toBe(true)
-			// Gutter(2) + cursor(2) + state(2) + number(3) -> label at column 10.
+			expect(lines[0]).toBe(`╭${"─".repeat(78)}╮`)
+			expect(lines[1]).toContain("ASK")
+			expect(lines[2]?.startsWith("│ pick one")).toBe(true)
+			// Border(1) + pad(1) + cursor(2) + state(2) + number(3) -> label at column 10.
 			const optionLine = lineWith(setup, "1. alpha")
 			expect(optionLine).toBeDefined()
-			expect(optionLine!.startsWith("  › ○ 1. alpha")).toBe(true)
-			// Continuation lines indent at the label column (9 cells).
+			expect(optionLine!.startsWith("│ › ○ 1. alpha")).toBe(true)
+			// Continuation lines indent at the label column (border + 8 spaces).
 			const descriptionLine = lineWith(setup, "desc text")
 			expect(descriptionLine).toBeDefined()
-			expect(descriptionLine!.startsWith(" ".repeat(9) + "desc text")).toBe(true)
-			// The bottom rule closes the panel right under the footer hint.
+			expect(descriptionLine!.startsWith("│" + " ".repeat(8) + "desc text")).toBe(true)
+			// The bottom border closes the panel right under the footer hint.
 			const footerIndex = lines.findIndex((line) => line.includes("esc: decline"))
 			expect(footerIndex).toBeGreaterThan(0)
-			expect(lines[footerIndex + 1]).toBe("─".repeat(80))
+			expect(lines[footerIndex + 1]).toBe(`╰${"─".repeat(78)}╯`)
 			handle.close()
 		} finally {
 			await setup.dispose()
@@ -611,12 +612,12 @@ describe("ask panel body (spec §2-§5, §8)", () => {
 			expect(painted).toContain("cut off at the")
 			expect(painted).toContain("edge")
 			// Number column aligned across rows: both labels start at column 10.
-			expect(lineWith(setup, "1. a long option")?.startsWith("  › ● 1. a long option")).toBe(true)
-			expect(lineWith(setup, "2. second option")?.startsWith("    ○ 2. second option")).toBe(true)
+			expect(lineWith(setup, "1. a long option")?.startsWith("│ › ○ 1. a long option")).toBe(true)
+			expect(lineWith(setup, "2. second option")?.startsWith("│   ○ 2. second option")).toBe(true)
 			// Badge drops to its own line at the label column.
 			const badgeLine = lineWith(setup, "[Recommended]")
 			expect(badgeLine).toBeDefined()
-			expect(badgeLine!.startsWith(" ".repeat(9) + "[Recommended]")).toBe(true)
+			expect(badgeLine!.startsWith("│" + " ".repeat(8) + "[Recommended]")).toBe(true)
 			// Description wraps on its own continuation line.
 			expect(lineWith(setup, "a description that also")).toBeDefined()
 			handle.close()
@@ -698,6 +699,7 @@ describe("ask panel body (spec §2-§5, §8)", () => {
 			])
 			const handle = openAsk(api, controller)
 			await settle(setup)
+			controller.toggle("SQLite (Recommended)")
 			expect(controller.enterReview()).toBe(true)
 			await settle(setup)
 			const painted = frame(setup)
@@ -707,6 +709,61 @@ describe("ask panel body (spec §2-§5, §8)", () => {
 		} finally {
 			await setup.dispose()
 		}
+	})
+
+	test("bilingual card rendering (en + zh-CN) across question, input, and review phases", async () => {
+		for (const lang of ["en", "zh-CN"] as const) {
+			setLanguage(lang)
+			const { setup, api } = await mount({ width: 80, height: 30, themed: true })
+			try {
+				const controller = new TurnOverlayController()
+				controller.answer([
+					{
+						id: "q1",
+						header: lang === "en" ? "Database" : "数据库",
+						prompt: lang === "en" ? "Which database?" : "选择数据库？",
+						options: [
+							{ label: lang === "en" ? "PostgreSQL (Recommended)" : "PostgreSQL（推荐）" },
+							{ label: "SQLite" },
+						],
+					},
+					{
+						id: "q2",
+						prompt: lang === "en" ? "Select features" : "选择功能",
+						multiSelect: true,
+						options: [{ label: "Auth" }, { label: "Cache" }],
+					},
+				])
+				const handle = openAsk(api, controller)
+				await settle(setup)
+				const q1Frame = frame(setup)
+				expect(q1Frame).toContain(lang === "en" ? "ASK" : "提问")
+				expect(q1Frame).toContain("1/2")
+
+				controller.focusInput()
+				await settle(setup)
+				const inputFrame = frame(setup)
+				expect(inputFrame).toContain("› ✎")
+
+				controller.focusOptions()
+				controller.toggle(lang === "en" ? "PostgreSQL (Recommended)" : "PostgreSQL（推荐）")
+				await settle(setup)
+				const q2Frame = frame(setup)
+				expect(q2Frame).toContain(lang === "en" ? "[Multi-select]" : "[多选]")
+				expect(q2Frame).toContain(lang === "en" ? "⏎ Review answers" : "⏎ 确认回答")
+
+				controller.toggle("Auth")
+				controller.confirmQuestion()
+				await settle(setup)
+				const reviewFrame = frame(setup)
+				expect(reviewFrame).toContain(lang === "en" ? "Review answers" : "确认回答")
+				expect(reviewFrame).toContain(lang === "en" ? "› ⏎ Submit answers" : "› ⏎ 确认并发送")
+				handle.close()
+			} finally {
+				await setup.dispose()
+			}
+		}
+		setLanguage("en")
 	})
 
 	test("composer seat is hidden while the ask panel takes the dock", async () => {

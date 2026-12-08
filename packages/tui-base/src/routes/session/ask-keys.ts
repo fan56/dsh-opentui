@@ -127,7 +127,9 @@ export function useAskKeys(options: AskKeysOptions): void {
 		}),
 	)
 
-	/** Move the list cursor; false releases the key to the focused input. */
+	/** Move the list cursor; while the inline input owns focus, ↑/↓ cleanly
+	 * exit back into the options list for option-bearing questions (still
+	 * consumed for zero-option questions so arrows never leak). */
 	function move(delta: number): boolean {
 		const batch = ask()
 		if (batch === undefined) return false
@@ -135,7 +137,10 @@ export function useAskKeys(options: AskKeysOptions): void {
 			options.controller.moveReviewCursor(delta)
 			return true
 		}
-		if (batch.phase === "input") return false
+		if (batch.phase === "input") {
+			options.controller.leaveInput(delta < 0 ? -1 : 1)
+			return true
+		}
 		options.controller.moveCursor(delta)
 		return true
 	}
@@ -160,7 +165,8 @@ export function useAskKeys(options: AskKeysOptions): void {
 		return true
 	}
 
-	/** ←/→ switch questions; in review, ← goes back to the last question. */
+	/** ←/→ switch questions; on the last question → advances to review;
+	 * in review, ← returns to the last question. */
 	function switchQuestion(direction: 1 | -1): boolean {
 		const batch = ask()
 		if (batch === undefined) return false
@@ -172,31 +178,39 @@ export function useAskKeys(options: AskKeysOptions): void {
 			}
 			return false
 		}
+		if (direction === 1 && batch.index === batch.questions.length - 1) {
+			return options.controller.enterReview()
+		}
 		if (batch.questions.length < 2) return false
 		options.controller.switchFocus(direction)
 		return true
 	}
 
 	/** Enter: options pick/confirm/advance, review edit/submit. In the input
-	 * phase the key is released — the input's own `onSubmit` commits. */
+	 * phase, release to the focused InputRenderable's own `onSubmit` when
+	 * focused, or commit directly if focus has not landed on the input yet. */
 	function enter(): boolean {
 		const batch = ask()
 		if (batch === undefined) return false
-		if (batch.phase === "input") return false
+		if (batch.phase === "input") {
+			if (inputFocused()) return false
+			options.controller.commitCustom()
+			return true
+		}
 		if (batch.phase === "review") {
 			const intent = reviewRowIntent(batch.reviewCursor, batch.questions.length)
 			if (intent.kind === "submit") {
 				options.controller.submit()
 				return true
 			}
-			options.controller.backToQuestions(intent.question)
+			options.controller.backToQuestions(intent.question, { fromReview: true })
 			return true
 		}
 		const current = question()
 		if (current === undefined) return false
 		const row = currentRow()
 		if (hasReviewRow(current, needsReview()) && row === current.options.length) {
-			return options.controller.enterReview()
+			return options.controller.confirmQuestion()
 		}
 		const option = current.options[row]
 		if (option === undefined) return false
@@ -233,7 +247,7 @@ export function useAskKeys(options: AskKeysOptions): void {
 
 	/** The outermost ladder level: declining is the ONLY exit path. */
 	function atOutermost(batch: PendingAsk): boolean {
-		if (batch.phase === "review" || batch.index > 0) return false
+		if (batch.phase === "review" || batch.editingFromReview === true || batch.index > 0) return false
 		// A zero-option question has no list stage to go back to.
 		if (batch.phase === "input") return (batch.questions[batch.index]?.options.length ?? 0) === 0
 		return true
@@ -253,7 +267,11 @@ export function useAskKeys(options: AskKeysOptions): void {
 				options.controller.focusOptions()
 				return true
 			}
-			// Zero-option question: fall through to the previous/decline stage.
+			// Zero-option question: fall through to the review/previous/decline stage.
+		}
+		if (batch.editingFromReview === true) {
+			options.controller.enterReview()
+			return true
 		}
 		if (batch.index > 0) {
 			options.controller.switchFocus(-1)
