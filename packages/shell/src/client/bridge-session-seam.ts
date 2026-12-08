@@ -622,7 +622,12 @@ export interface ModelRouteFold {
  *    while the establishment replay was in flight are admitted by seq once it
  *    lands (P1-2).
  */
-type ModelRouteCache = ModelRouteFold & { sessionId: string; complete: boolean; lastSeq: number }
+type ModelRouteCache = ModelRouteFold & {
+	sessionId: string
+	complete: boolean
+	lastSeq: number
+	livePending?: { route: ModelRouteSelection; seq?: number }
+}
 
 function routeFromSelection(value: unknown): ModelRouteSelection | undefined {
 	const row = asRecord(value)
@@ -747,6 +752,24 @@ function foldModelRouteCache(cache: ModelRouteCache, rows: readonly BridgeReplay
 	const fresh = [...bySeq.values()].sort((a, b) => a.seq - b.seq)
 	foldBridgeModelRoute(cache, fresh)
 	cache.lastSeq = maxSeq
+}
+
+/** Reconcile a live selection against journal rows drained so far. */
+function reconcileLivePending(cache: ModelRouteCache, completingInitialFold: boolean): void {
+	const live = cache.livePending
+	if (live === undefined) return
+	if (live.seq !== undefined) {
+		if (cache.lastSeq >= live.seq) {
+			cache.livePending = undefined
+		} else {
+			cache.pending = live.route
+		}
+		return
+	}
+	if (completingInitialFold) {
+		cache.pending = live.route
+		cache.livePending = undefined
+	}
 }
 
 /** The route in force: a staged selection wins until a request consumes it. */
@@ -5752,7 +5775,9 @@ export class BridgeSessionSeam implements SessionSeam {
 		// Only a COMPLETE fold may short-circuit. An incremental drain or a
 		// reply-only cache has not read the whole journal; complete it here.
 		if (existing !== undefined && existing.sessionId === sessionId && existing.complete) return existing
-		const cache: ModelRouteCache = { sessionId, complete: false, lastSeq: 0 }
+		const cache: ModelRouteCache = existing !== undefined && existing.sessionId === sessionId
+			? existing
+			: { sessionId, complete: false, lastSeq: 0 }
 		this.#modelRoute = cache
 		const run = (async (): Promise<ModelRouteCache> => {
 			try {
@@ -5766,14 +5791,27 @@ export class BridgeSessionSeam implements SessionSeam {
 					// make the replay skip the baseline selection.
 					const deferred = this.#modelRouteDeferredRows
 					const own = deferred !== undefined && deferred.sessionId === cache.sessionId ? deferred : undefined
+					const completingInitialFold = !cache.complete
 					foldModelRouteCache(cache, own !== undefined ? [...own.rows, ...drained.rows] : drained.rows)
 					if (own !== undefined && this.#modelRouteDeferredRows === own) this.#modelRouteDeferredRows = undefined
+					reconcileLivePending(cache, completingInitialFold)
 					cache.complete = true
 				}
 			} catch (err) {
 				// A first-attempt timeout must NOT pin an empty fold for the whole
-				// session: drop it if it is still ours so a later read retries.
-				if (this.#modelRoute === cache) this.#modelRoute = undefined
+				// session: drop it if it is still ours so a later read retries,
+				// while preserving any live selection recorded before replay settled.
+				if (this.#modelRoute === cache) {
+					this.#modelRoute = cache.livePending !== undefined
+						? {
+							sessionId,
+							complete: false,
+							lastSeq: 0,
+							pending: cache.livePending.route,
+							livePending: cache.livePending,
+						}
+						: undefined
+				}
 				// P2-2: a retry re-reads from=1, so buffered rows can be dropped —
 				// otherwise a permanently failing host grows this slot without bound.
 				const deferred = this.#modelRouteDeferredRows
@@ -5849,6 +5887,7 @@ export class BridgeSessionSeam implements SessionSeam {
 			// Only a COMPLETE fold owns the watermark: skipping rows at/below it is
 			// safe only after every earlier row was actually folded.
 			foldModelRouteCache(existing, rows)
+			reconcileLivePending(existing, false)
 			if (full) existing.complete = true
 			return
 		}
@@ -5879,7 +5918,26 @@ export class BridgeSessionSeam implements SessionSeam {
 		this.#modelRoute = cache
 		foldModelRouteCache(cache, rows)
 		this.#flushDeferredRouteRows(cache)
+		reconcileLivePending(cache, !cache.complete)
 		cache.complete = true
+	}
+
+	/** Record a live selection (from `session.modelSelection` or `selectModel`)
+	 *  without advancing `lastSeq`, so an un-flushed journal cannot erase it. */
+	#recordLiveModelSelection(sessionId: string, route: ModelRouteSelection, seq?: number): void {
+		let cache = this.#modelRoute
+		if (cache === undefined || cache.sessionId !== sessionId) {
+			cache = { sessionId, complete: false, lastSeq: 0 }
+			this.#modelRoute = cache
+		}
+		if (seq !== undefined) {
+			if (seq <= cache.lastSeq) return
+			if (cache.livePending?.seq !== undefined && seq < cache.livePending.seq) return
+		}
+		cache.pending = route
+		if (!cache.complete || seq !== undefined) {
+			cache.livePending = { route, ...(seq !== undefined ? { seq } : {}) }
+		}
 	}
 
 	/** A host-accepted `selectModel` reply is the freshest route fact: write it
@@ -5892,12 +5950,7 @@ export class BridgeSessionSeam implements SessionSeam {
 		if (route === undefined) return
 		const sessionId = this.#currentSessionId ?? this.stagedSessionId()
 		if (sessionId === undefined || sessionId === "" || sessionId !== expectedSessionId) return
-		let cache = this.#modelRoute
-		if (cache === undefined || cache.sessionId !== sessionId) {
-			cache = { sessionId, complete: false, lastSeq: 0 }
-			this.#modelRoute = cache
-		}
-		cache.pending = route
+		this.#recordLiveModelSelection(sessionId, route)
 	}
 
 	/**
@@ -6839,17 +6892,13 @@ export class BridgeSessionSeam implements SessionSeam {
 			const payload = asRecord(frame.payload)
 			const route = routeFromSelectionEvent(payload)
 			if (route !== undefined) {
+				const seq = typeof payload.seq === "number" && Number.isFinite(payload.seq) ? payload.seq : undefined
 				const targetSessionId = typeof payload.sessionId === "string" && payload.sessionId !== ""
 					? payload.sessionId
 					: this.#currentSessionId
 				const activeId = this.#currentSessionId ?? this.stagedSessionId()
 				if (targetSessionId !== undefined && activeId !== undefined && targetSessionId === activeId) {
-					let cache = this.#modelRoute
-					if (cache === undefined || cache.sessionId !== activeId) {
-						cache = { sessionId: activeId, complete: false, lastSeq: 0 }
-						this.#modelRoute = cache
-					}
-					cache.pending = route
+					this.#recordLiveModelSelection(activeId, route, seq)
 				}
 				this.#emitSessionEvent({
 					type: "model.selection",
@@ -6857,7 +6906,7 @@ export class BridgeSessionSeam implements SessionSeam {
 						sessionID: targetSessionId,
 						providerID: route.providerID,
 						modelID: route.modelID,
-						...(typeof payload.reasoningEffort === "string" ? { reasoningEffort: payload.reasoningEffort } : {}),
+						...(route.reasoningEffort !== undefined ? { reasoningEffort: route.reasoningEffort } : {}),
 					},
 				})
 			}

@@ -235,7 +235,12 @@ export function forwardOrchestratorEvent(
     const selection = projectModelSelectionFrame(data)
     if (selection !== undefined) {
       if (selection.provider === 'dsh-orchestrator') trackedBindings.add(binding)
-      emitEvent('session.modelSelection', { sessionId: binding.sessionId, selection })
+      const seq = typeof e.seq === 'number' && Number.isFinite(e.seq) ? e.seq : undefined
+      emitEvent('session.modelSelection', {
+        sessionId: binding.sessionId,
+        selection,
+        ...(seq !== undefined ? { seq } : {}),
+      })
     }
   }
   if (isOrchestratorActivationRow(type, data)) trackedBindings.add(binding)

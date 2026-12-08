@@ -347,7 +347,6 @@ function V2SessionPageBody(props: {
 		seam.onSessionEvent?.((event: { type: string; details: unknown }) => {
 			turnTracker.onEvent(event)
 			if (event?.type === "model.selection") {
-				void seam.currentModelSelection().then(setModel)
 				refreshFooterData()
 			}
 			if (!recoveryEvents.has(event?.type)) return

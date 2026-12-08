@@ -282,4 +282,208 @@ describe("BridgeSessionSeam orchestrator integration (E2)", () => {
 			rmSync(home, { recursive: true, force: true })
 		}
 	})
+
+	test("preserves live dsh-orchestrator session.modelSelection when journal.replay lags behind persistence flush", async () => {
+		const replayRows: BridgeReplayRow[] = [
+			{ seq: 1, type: "permission/preset", payload: {} },
+			{ seq: 8, type: "command/done", payload: {} },
+		]
+		let onEvent: ((frame: BridgeEventFrame) => void) | undefined
+		const transport: BridgeTransport = {
+			async request(method: string, params?: Record<string, unknown>) {
+				if (method === "session.open") return { sessionId: "sess-orch-live" }
+				if (method === "commands.execute") return { text: "Orchestrator on (orchestrator)" }
+				if (method === "journal.replay") {
+					const from = typeof params?.from === "number" ? params.from : 1
+					const rows = replayRows.filter((row) => row.seq >= from)
+					const maxSeq = replayRows.reduce((max, row) => Math.max(max, row.seq), 0)
+					return { rows, cursor: maxSeq + 1 }
+				}
+				if (method === "model.currentSelection") {
+					return { selected: { provider: "zai-coding-cn", model: "glm-5.3-flash", reasoningEffort: "max" } }
+				}
+				return {}
+			},
+			onEvent(cb) {
+				onEvent = cb
+				return () => {
+					onEvent = undefined
+				}
+			},
+		}
+		const home = mkdtempSync(join(tmpdir(), "dsh-orch-live-"))
+		const seam = new BridgeSessionSeam({
+			transport,
+			ctx: { logger: { info() {}, warn() {}, error() {} } },
+			dshHome: home,
+		})
+		try {
+			await seam.hostCommands.execute("/orchestrator on")
+			onEvent?.({
+				type: "session.modelSelection",
+				payload: {
+					sessionId: "sess-orch-live",
+					seq: 11,
+					selection: { provider: "dsh-orchestrator", model: "orchestrator" },
+				},
+			})
+
+			expect(await seam.currentModelSelection()).toEqual({
+				providerID: "dsh-orchestrator",
+				modelID: "orchestrator",
+			})
+			expect(await seam.thinking.currentEffort()).toBe("auto")
+			expect((await seam.sessionInfo())?.model).toBe("dsh-orchestrator/orchestrator")
+		} finally {
+			await seam.dispose()
+			rmSync(home, { recursive: true, force: true })
+		}
+	})
+
+	test("keeps seq-ordered live selection ahead of older journal rows until incremental drain catches up", async () => {
+		const replayRows: BridgeReplayRow[] = [
+			{ seq: 2, type: "model/selection", payload: { provider: "zai-coding-cn", model: "glm-5.3-flash" } },
+			{ seq: 8, type: "command/done", payload: {} },
+		]
+		let onEvent: ((frame: BridgeEventFrame) => void) | undefined
+		let releaseReplay: (() => void) | undefined
+		let gateFirstReplay = true
+		const transport: BridgeTransport = {
+			async request(method: string, params?: Record<string, unknown>) {
+				if (method === "session.open") return { sessionId: "sess-orch-race" }
+				if (method === "commands.execute") return { text: "Orchestrator is off." }
+				if (method === "journal.replay") {
+					const from = typeof params?.from === "number" ? params.from : 1
+					if (from === 1 && gateFirstReplay) {
+						gateFirstReplay = false
+						await new Promise<void>((resolve) => {
+							releaseReplay = resolve
+						})
+					}
+					const rows = replayRows.filter((row) => row.seq >= from)
+					const maxSeq = replayRows.reduce((max, row) => Math.max(max, row.seq), 0)
+					return { rows, cursor: maxSeq + 1 }
+				}
+				if (method === "model.currentSelection") {
+					return { selected: { provider: "zai-coding-cn", model: "glm-5.3-flash" } }
+				}
+				return {}
+			},
+			onEvent(cb) {
+				onEvent = cb
+				return () => {
+					onEvent = undefined
+				}
+			},
+		}
+		const home = mkdtempSync(join(tmpdir(), "dsh-orch-race-"))
+		const seam = new BridgeSessionSeam({
+			transport,
+			ctx: { logger: { info() {}, warn() {}, error() {} } },
+			dshHome: home,
+		})
+		try {
+			await seam.hostCommands.execute("/orchestrator status")
+			const initialSelection = seam.currentModelSelection()
+			await Bun.sleep(0)
+			// Live event arrives while the first full replay (containing only seq 2..8) is in flight.
+			onEvent?.({
+				type: "session.modelSelection",
+				payload: {
+					sessionId: "sess-orch-race",
+					seq: 11,
+					selection: { provider: "dsh-orchestrator", model: "orchestrator" },
+				},
+			})
+			releaseReplay?.()
+			expect(await initialSelection).toEqual({
+				providerID: "dsh-orchestrator",
+				modelID: "orchestrator",
+			})
+
+			// Journal flush catches up with seq 11 + seq 28 request/header.
+			replayRows.push(
+				{ seq: 11, type: "model/selection", payload: { provider: "dsh-orchestrator", model: "orchestrator" } },
+				{ seq: 28, type: "request/header", payload: { header: { config: { provider: "dsh-orchestrator", model: "orchestrator", reasoningEffort: "auto" } } } },
+			)
+			expect((await seam.sessionInfo())?.model).toBe("dsh-orchestrator/orchestrator")
+
+			// A subsequent journal switch away (seq > 11) cleanly takes over.
+			replayRows.push({ seq: 30, type: "model/selection", payload: { provider: "oc-go", model: "glm-5.3", reasoningEffort: "high" } })
+			expect((await seam.sessionInfo())?.model).toBe("oc-go/glm-5.3")
+			expect(await seam.currentModelSelection()).toEqual({ providerID: "oc-go", modelID: "glm-5.3" })
+			expect(await seam.thinking.currentEffort()).toBe("high")
+		} finally {
+			await seam.dispose()
+			rmSync(home, { recursive: true, force: true })
+		}
+	})
+
+	test("preserves unsequenced live selection and selectModel reply across initial replay, and forwards selection.reasoningEffort", async () => {
+		const replayRows: BridgeReplayRow[] = [
+			{ seq: 2, type: "model/selection", payload: { provider: "zai-coding-cn", model: "glm-5.3-flash" } },
+		]
+		let onEvent: ((frame: BridgeEventFrame) => void) | undefined
+		const transport: BridgeTransport = {
+			async request(method: string, params?: Record<string, unknown>) {
+				if (method === "journal.replay") {
+					const from = typeof params?.from === "number" ? params.from : 1
+					return { rows: replayRows.filter((row) => row.seq >= from), cursor: 3 }
+				}
+				if (method === "selectModel") {
+					return { selected: { provider: "oc-go", model: "glm-5.3", reasoningEffort: "high" } }
+				}
+				if (method === "model.currentSelection") {
+					return { selected: { provider: "zai-coding-cn", model: "glm-5.3-flash" } }
+				}
+				return {}
+			},
+			onEvent(cb) {
+				onEvent = cb
+				return () => {
+					onEvent = undefined
+				}
+			},
+		}
+		const home = mkdtempSync(join(tmpdir(), "dsh-orch-unseq-"))
+		const seam = new BridgeSessionSeam({
+			transport,
+			ctx: { logger: { info() {}, warn() {}, error() {} } },
+			dshHome: home,
+		})
+		const events: SeamSessionEvent[] = []
+		seam.onSessionEvent((e) => events.push(e))
+		try {
+			seam.resumeSession("sess-orch-unseq")
+			onEvent?.({
+				type: "session.modelSelection",
+				payload: {
+					sessionId: "sess-orch-unseq",
+					selection: { provider: "dsh-orchestrator", model: "orchestrator", reasoningEffort: "auto" },
+				},
+			})
+			expect(events.find((e) => e.type === "model.selection")?.details).toEqual({
+				sessionID: "sess-orch-unseq",
+				providerID: "dsh-orchestrator",
+				modelID: "orchestrator",
+				reasoningEffort: "auto",
+			})
+			expect(await seam.currentModelSelection()).toEqual({
+				providerID: "dsh-orchestrator",
+				modelID: "orchestrator",
+			})
+
+			// selectModel reply on a fresh incomplete session also survives the initial replay.
+			seam.resumeSession("sess-orch-select-reply")
+			await seam.selectModel("oc-go", "glm-5.3")
+			expect(await seam.currentModelSelection()).toEqual({
+				providerID: "oc-go",
+				modelID: "glm-5.3",
+			})
+			expect(await seam.thinking.currentEffort()).toBe("high")
+		} finally {
+			await seam.dispose()
+			rmSync(home, { recursive: true, force: true })
+		}
+	})
 })
