@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Redesign `AskPanel` (`ask-panel.tsx`) as a rounded OpenTUI card with layered theme surfaces (`resolveCardPalette`), solid `ASK` / `提问` pill badge, step indicator, optional eyebrow, multi-select tag, right-aligned tab progress strip (`1 ✓ · [2] · 3`), aligned option descriptions, recessed custom input row, and honest `✓` / `○` completion icons on the review page.
 - Enforce sequential question progression (`TurnOverlayController`, `ask-options.ts`, `ask-keys.ts`): selecting/confirming an answer advances to the next question rather than requiring `←`/`→` tab switches (`←` returns to edit previous questions; `→` advances from the last question to review), and `(Recommended)` / `（推荐）` options pre-position the cursor without pre-filling picks.
 - Require a final confirmation & review step before submitting answers to the LLM on every ask batch (`askNeedsReview`), with `⏎ Submit answers` / `⏎ 确认并发送` focused by default and `editingFromReview` returning straight to review after editing an individual question.
+- Admit `@aiwayds/dsh-llm-stats` `^0.10.0`, `@aiwayds/dsh-orchestrator` `^0.8.0`, and `@aiwayds/dsh-feishu` `^0.19.0` in `inproc-companions.mjs`.
 
 ### Fixed
 
