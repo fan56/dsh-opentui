@@ -321,7 +321,7 @@ export function formatUsage() {
 		'  DSH_OPENTUI_BOOT_TIMEOUT_MS      host cold-start budget in ms (CLI flag wins)',
 		'  DSH_OPENTUI_MUX_TIMEOUT_MS       mux readiness budget in ms (CLI flag wins)',
 		'  DSH_OPENTUI_CONNECT_TIMEOUT_MS   first-connect budget in ms (CLI flag wins)',
-		'  DSH_UPGRADE_REGISTRY             --registry <url> for both npm view and npm i -g in upgrade',
+		'  DSH_UPGRADE_REGISTRY             override registry tried FIRST in upgrade; then @aiwayds:registry / npm registry / official registry until one resolves',
 		'  Precedence: CLI flag > environment variable > default.',
 		'',
 		'Client options (passed through; put them after -- to skip validation):',

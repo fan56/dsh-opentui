@@ -34,6 +34,9 @@ export const PACKAGE_NAME = '@aiwayds/dsh-opentui'
 export const DEFAULT_TAG = 'latest'
 export const REGISTRY_ENV = 'DSH_UPGRADE_REGISTRY'
 const VIEW_TIMEOUT_MS = 15_000
+// `npm i -g` of a ~2.4 MB package is normally fast; the bound exists so a
+// hung mirror cannot starve the automatic official-registry retry.
+const INSTALL_TIMEOUT_MS = 180_000
 const PREFIX_TIMEOUT_MS = 10_000
 
 /**
@@ -41,7 +44,7 @@ const PREFIX_TIMEOUT_MS = 10_000
  * embed a credential-bearing URL. Removes the userinfo segment only.
  */
 function redactSecrets(text) {
-	return String(text).replace(/\b(https?:\/\/)[^/@\s]+@/gi, (_match, scheme) => scheme)
+	return String(text).replace(/\b(https?:\/\/)[^/\s'"<>]+@/gi, (_match, scheme) => scheme)
 }
 
 /**
@@ -135,7 +138,7 @@ export function formatUpgradeUsage() {
 	'  -h, --help         print this help and exit',
 	'',
 	`Requires an npm global install (--dry-run is exempt); otherwise use npm i -g ${PACKAGE_NAME}.`,
-	`Registry: DSH_UPGRADE_REGISTRY → npm's own configured registry → official registry.npmjs.org, first source that resolves wins (install pinned to it; failed installs retry once against the official registry).`,
+	`Registry: DSH_UPGRADE_REGISTRY → @aiwayds:registry → npm's configured registry → official registry.npmjs.org; the first source that resolves wins (install pinned to it; failed installs retry once against the official registry).`,
 	`Set ${REGISTRY_ENV} to pass --registry <url> to both npm view and npm i -g.`,
 	'The tag is only a key into npm view\'s dist-tags JSON; it never enters npm argv.',
 	].join('\n')
@@ -181,7 +184,7 @@ export function normalizeDistTagsJson(parsed, tag) {
 	)
 	// Prefer the last object entry that actually carries the tag (defensive for
 	// multi-entry arrays), else the last object entry.
-	return (entries.filter((entry) => tag === undefined || entry[tag] !== undefined)).at(-1) ?? entries.at(-1) ?? {}
+	return (entries.filter((entry) => tag === undefined || (Object.hasOwn(entry, tag) && entry[tag] !== undefined))).at(-1) ?? entries.at(-1) ?? {}
 }
 
 /** Display-only rendering of an argv command: scrub --registry credentials. */
@@ -192,6 +195,12 @@ function formatCommand(command) {
 }
 
 const stripV = (value) => String(value).trim().replace(/^v/, '')
+
+function formatExitDetail(result) {
+	if (typeof result?.status === 'number') return `退出 ${result.status}`
+	if (result?.signal) return `信号 ${result.signal}`
+	return '未知状态'
+}
 
 /**
  * Resolve a dist-tag through npm. Injected `exec` keeps this testable; a failed
@@ -208,17 +217,17 @@ export function resolveTargetVersion({ tag = DEFAULT_TAG, registry, exec = defau
 		result = exec('npm', args, { encoding: 'utf8', timeout: VIEW_TIMEOUT_MS })
 	} catch (error) {
 		throw new Error(
-			`无法从 npm registry 读取 ${PACKAGE_NAME} 的 dist-tag '${tag}'；registry: ${registryFailureDetail(registry)}（${error?.message ?? error}）`,
+			`无法从 npm registry 读取 ${PACKAGE_NAME} 的 dist-tag '${tag}'；registry: ${registryFailureDetail(registry)}（${redactSecrets(error?.message ?? error)}）`,
 		)
 	}
-	if (result?.error !== undefined) {
+	if (result?.error != null) {
 		throw new Error(
-			`无法从 npm registry 读取 ${PACKAGE_NAME} 的 dist-tag '${tag}'；registry: ${registryFailureDetail(registry)}（${result.error.message ?? result.error}）`,
+			`无法从 npm registry 读取 ${PACKAGE_NAME} 的 dist-tag '${tag}'；registry: ${registryFailureDetail(registry)}（${redactSecrets(result.error.message ?? result.error)}）`,
 		)
 	}
 	if (result?.status !== 0) {
 		throw new Error(
-			`无法从 npm registry 读取 ${PACKAGE_NAME} 的 dist-tag '${tag}'（npm view 退出 ${result?.status}）；registry: ${registryFailureDetail(registry)}`,
+			`无法从 npm registry 读取 ${PACKAGE_NAME} 的 dist-tag '${tag}'（npm view ${formatExitDetail(result)}）；registry: ${registryFailureDetail(registry)}`,
 		)
 	}
 	let tags
@@ -229,7 +238,7 @@ export function resolveTargetVersion({ tag = DEFAULT_TAG, registry, exec = defau
 			`npm view 返回的 dist-tags 不是合法 JSON；registry: ${registryFailureDetail(registry)}`,
 		)
 	}
-	const raw = tags?.[tag]
+	const raw = tags && Object.hasOwn(tags, tag) ? tags[tag] : undefined
 	if (typeof raw !== 'string' || raw.trim() === '') {
 		throw new Error(
 			`${PACKAGE_NAME} 没有 '${tag}' dist-tag；registry: ${registryFailureDetail(registry)}`,
@@ -246,15 +255,43 @@ export function resolveTargetVersion({ tag = DEFAULT_TAG, registry, exec = defau
 export const OFFICIAL_REGISTRY = 'https://registry.npmjs.org'
 
 /**
+ * Internal canonical key for deduplicating and comparing registry URLs.
+ * Normalizes scheme/host case, default ports (:80/:443), and trailing slashes
+ * while preserving credentials and pathname case. Never printed to users.
+ */
+function canonicalRegistryKey(url) {
+	const trimmed = String(url).trim()
+	try {
+		const parsed = new URL(trimmed)
+		if ((parsed.protocol === 'http:' || parsed.protocol === 'https:') && parsed.host) {
+			const auth = parsed.username || parsed.password
+				? `${parsed.username}:${parsed.password}@`
+				: ''
+			const path = parsed.pathname.replace(/\/+$/, '')
+			return `${parsed.protocol}//${auth}${parsed.host}${path}${parsed.search}`
+		}
+	} catch {
+		/* fall back to raw trimming below */
+	}
+	return trimmed.replace(/\/+$/, '')
+}
+
+/**
  * `npm config get registry` (lenient): the effective registry npm itself is
  * configured with. `undefined` on any failure — the candidate chain treats a
  * missing link as "skip straight to the official registry".
  */
-export function captureNpmRegistry(exec = defaultExec) {
+export function captureNpmRegistry(exec = defaultExec, key = 'registry') {
 	try {
-		const result = exec('npm', ['config', 'get', 'registry'], { encoding: 'utf8', timeout: VIEW_TIMEOUT_MS })
+		// `npm config get` reads local configuration only — tighten to the
+		// prefix-level budget instead of the network one.
+		const result = exec('npm', ['config', 'get', key], { encoding: 'utf8', timeout: PREFIX_TIMEOUT_MS })
+		if (result?.error != null || result?.status !== 0) return undefined
 		const value = String(result?.stdout ?? '').trim()
-		return /^https?:\/\//i.test(value) ? value : undefined
+		if (value === '' || /\s/.test(value) || displayRegistry(value) === '<invalid registry>') {
+			return undefined
+		}
+		return value
 	} catch {
 		return undefined
 	}
@@ -262,26 +299,32 @@ export function captureNpmRegistry(exec = defaultExec) {
 
 /**
  * Candidate chain for "the upgrade always succeeds": an explicit override
- * first (exactly what the user asked for), then npm's own configured registry
- * (mirrors keep working), then the official registry as the unconditional
- * last resort. Order-preserving dedup; every candidate is a concrete URL so
+ * first (exactly what the user asked for), then a per-scope override
+ * (`@aiwayds:registry`), then npm's own configured registry (mirrors keep
+ * working), then the official registry as the unconditional last resort. Order-preserving dedup; every candidate is a concrete URL so
  * the install step can pin the source that resolved.
  */
-export function buildRegistryCandidates({ registry, npmRegistry } = {}) {
-	// Canonical form: strip trailing slashes so `https://registry.npmjs.org/`
-	// (what `npm config get registry` usually prints) and the official constant
-	// dedup to one candidate instead of the same registry twice.
+export function buildRegistryCandidates({ registry, npmScopeRegistry, npmRegistry } = {}) {
+	// Canonical form: strip trailing slashes and normalize scheme/host case so
+	// `https://registry.npmjs.org/` (what `npm config get registry` usually
+	// prints) and the official constant dedup to one candidate instead of the
+	// same registry twice.
 	const candidates = []
 	const seen = new Set()
-	for (const candidate of [registry, npmRegistry, OFFICIAL_REGISTRY]) {
-		if (typeof candidate !== 'string' || candidate === '') continue
-		// Dedup key ignores a trailing slash (npm prints 'https://…/' but they
-		// are the same registry); the ORIGINAL string is preserved — an explicit
-		// override must be used byte-for-byte (display/redaction asserts it).
-		const key = candidate.replace(/\/+$/, '')
+	// A per-scope override (`@aiwayds:registry=…`) must outrank the global
+	// default: pinning the global source via --registry would otherwise BYPASS
+	// npm's native scoped resolution for this very package.
+	for (const candidate of [registry, npmScopeRegistry, npmRegistry, OFFICIAL_REGISTRY]) {
+		if (typeof candidate !== 'string') continue
+		const trimmed = candidate.trim()
+		if (trimmed === '') continue
+		// Dedup key ignores trailing slashes and scheme/host case; the ORIGINAL
+		// string is preserved — an explicit override must be used byte-for-byte
+		// (display/redaction asserts it).
+		const key = canonicalRegistryKey(trimmed)
 		if (seen.has(key)) continue
 		seen.add(key)
-		candidates.push(candidate)
+		candidates.push(trimmed)
 	}
 	return candidates
 }
@@ -294,14 +337,14 @@ export function buildRegistryCandidates({ registry, npmRegistry } = {}) {
  * error case, and the message lists each candidate with its reason so the
  * user never has to guess which registry was the problem.
  */
-export function resolveTargetVersionWithFallback({ tag = DEFAULT_TAG, registry, npmRegistry, exec = defaultExec } = {}) {
-	const candidates = buildRegistryCandidates({ registry, npmRegistry })
+export function resolveTargetVersionWithFallback({ tag = DEFAULT_TAG, registry, npmScopeRegistry, npmRegistry, exec = defaultExec } = {}) {
+	const candidates = buildRegistryCandidates({ registry, npmScopeRegistry, npmRegistry })
 	const failures = []
 	for (const candidate of candidates) {
 		try {
 			return { version: resolveTargetVersion({ tag, registry: candidate, exec }), registry: candidate }
 		} catch (error) {
-			failures.push(`· ${displayRegistry(candidate)} → ${error?.message ?? error}`)
+			failures.push(`· ${displayRegistry(candidate)} → ${redactSecrets(error?.message ?? error)}`)
 		}
 	}
 	throw new Error(
@@ -325,12 +368,12 @@ export function captureGlobalPrefix(exec = defaultExec, { strict = false } = {})
 		if (strict) throw new Error(`无法确定 npm 全局前缀（npm prefix -g 调用失败：${error?.message ?? error}）`)
 		return undefined
 	}
-	if (result?.error !== undefined) {
+	if (result?.error != null) {
 		if (strict) throw new Error(`无法确定 npm 全局前缀（npm prefix -g 失败：${result.error.message ?? result.error}）`)
 		return undefined
 	}
 	if (result?.status !== 0) {
-		if (strict) throw new Error(`无法确定 npm 全局前缀（npm prefix -g 退出 ${result?.status}）`)
+		if (strict) throw new Error(`无法确定 npm 全局前缀（npm prefix -g ${formatExitDetail(result)}）`)
 		return undefined
 	}
 	const prefix = String(result?.stdout ?? '').trim()
@@ -483,6 +526,7 @@ export async function runUpgrade(argv = [], ctx = {}) {
 		const resolved = resolveTargetVersionWithFallback({
 			tag: parsed.tag,
 			registry,
+			npmScopeRegistry: captureNpmRegistry(exec, '@aiwayds:registry'),
 			npmRegistry: captureNpmRegistry(exec),
 			exec,
 		})
@@ -561,10 +605,16 @@ export async function runUpgrade(argv = [], ctx = {}) {
 	// Capture npm output instead of inheriting its file descriptors: every line
 	// must pass through this process's redactor before reaching the terminal.
 	const runInstall = (command) => {
-		const result = exec('npm', command.slice(1), {
-			stdio: ['ignore', 'pipe', 'pipe'],
-			encoding: 'utf8',
-		})
+		let result
+		try {
+			result = exec('npm', command.slice(1), {
+				stdio: ['ignore', 'pipe', 'pipe'],
+				encoding: 'utf8',
+				timeout: INSTALL_TIMEOUT_MS,
+			})
+		} catch (error) {
+			return { status: null, error }
+		}
 		if (result?.stdout) out(String(result.stdout))
 		if (result?.stderr) err(String(result.stderr))
 		return result
@@ -574,15 +624,22 @@ export async function runUpgrade(argv = [], ctx = {}) {
 	// tarball, or throttle mid-download. Retry the SAME resolved version against
 	// the official registry once (skipped when the official registry already
 	// was the source — no pointless duplicate).
-	if (install?.error !== undefined || install?.status !== 0) {
-		if (registry !== OFFICIAL_REGISTRY) {
+	if (install?.error != null || install?.status !== 0) {
+		if (canonicalRegistryKey(registry) !== canonicalRegistryKey(OFFICIAL_REGISTRY)) {
 			err(`dsh-opentui upgrade: 首选源 ${displayRegistry(registry)} 安装失败，自动改用官方源 ${OFFICIAL_REGISTRY} 重试同版本…`)
 			const retryCommand = npmInstallCommand({ targetVersion, registry: OFFICIAL_REGISTRY })
 			install = runInstall(retryCommand)
 		}
 	}
-	if (install?.error !== undefined || install?.status !== 0) {
-		err(`dsh-opentui upgrade: npm 安装失败${install?.status !== undefined ? `（退出 ${install.status}）` : ''}，已中止。`)
+	if (install?.error != null || install?.status !== 0) {
+		const detail = install?.error != null
+			? `（${install.error.message ?? install.error}）`
+			: typeof install?.status === 'number'
+				? `（退出 ${install.status}）`
+				: install?.signal
+					? `（信号 ${install.signal}）`
+					: ''
+		err(`dsh-opentui upgrade: npm 安装失败${detail}，已中止。`)
 		return 1
 	}
 	const verified = verifyInstalledVersion({ targetVersion, exec, readVersion })
