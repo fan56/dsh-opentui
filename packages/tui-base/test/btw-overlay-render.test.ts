@@ -78,10 +78,39 @@ describe("BtwPanel empty-answer placeholder (render gap adjudication)", () => {
 			expect(frameText(setup.captureSpans())).toContain("Thinking…")
 			fake.resolve("E2E-BTW-ANSWER-TWO — rollback is one command away.")
 			await tick()
-			await setup.renderOnce()
+			for (let i = 0; i < 8; i += 1) {
+				await new Promise((r) => setTimeout(r, 10))
+				await setup.renderOnce()
+			}
 			const text = frameText(setup.captureSpans())
 			expect(text).toContain("E2E-BTW-ANSWER-TWO — rollback is one command away.")
 			expect(text).not.toContain("(empty answer)")
+		} finally {
+			await setup.dispose()
+		}
+	})
+
+	test("a settled markdown answer consumes markers (markdown face, not raw text)", async () => {
+		const fake = deferredAsk()
+		const btw = new BtwController({ ask: fake.ask, snapshot: async () => [] })
+		btw.submit("q1")
+		await tick()
+		const setup = await renderPanel(btw)
+		try {
+			fake.resolve("## Plan\n\n**bold step** with `code`")
+			await tick()
+			// Markdown layout paints asynchronously — settle like the inspector/
+			// cards render tests do; assertions below are timing-insensitive.
+			for (let i = 0; i < 8; i += 1) {
+				await new Promise((r) => setTimeout(r, 10))
+				await setup.renderOnce()
+			}
+			const text = frameText(setup.captureSpans())
+			expect(text).toContain("Plan")
+			expect(text).toContain("bold step")
+			expect(text).not.toContain("## Plan")
+			expect(text).not.toContain("**bold step**")
+			expect(text).not.toContain("`code`")
 		} finally {
 			await setup.dispose()
 		}

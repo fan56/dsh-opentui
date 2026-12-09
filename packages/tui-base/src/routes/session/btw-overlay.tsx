@@ -15,7 +15,9 @@
  */
 import { Show, createSignal } from "solid-js"
 import type { JSX } from "solid-js"
-import { useThemeOptional } from "../../context/theme"
+import { useRenderer } from "@opentui/solid"
+import { SyntaxStyle } from "@opentui/core"
+import { createSyntaxStyleMemo, useThemeOptional, useThemesOptional } from "../../context/theme"
 import { DialogPrompt } from "../../ui/dialog-prompt"
 import { t } from "../../i18n"
 
@@ -163,9 +165,17 @@ export class BtwController {
 /** The framed exchange panel: question + streaming/settled answer + hint. */
 export function BtwPanel(props: { controller: BtwController }) {
 	const theme = useThemeOptional()
+	const themes = useThemesOptional()
+	const renderer = useRenderer()
 	const muted = () => theme?.text.muted ?? "#565f89"
 	const accent = () => theme?.border.base ?? "#7aa2f7"
 	const shown = () => props.controller.run() ?? props.controller.last()
+	// Transcript's syntax-style fallback chain, memoized so the no-theme-host
+	// fallback isn't recreated (and leaked) across reactive reads.
+	const fallbackSyntax = themes
+		? undefined
+		: createSyntaxStyleMemo(() => SyntaxStyle.fromStyles({}, renderer.nativeScene))
+	const syntaxStyle = () => themes?.currentSyntax() ?? fallbackSyntax!()
 	return (
 		<box flexDirection="column" gap={1} paddingBottom={1}>
 			<text fg={accent()}>{t("overlay.btw.heading")}</text>
@@ -180,7 +190,24 @@ export function BtwPanel(props: { controller: BtwController }) {
 							still paints just the badge below, unchanged. */}
 						<Show
 							when={run().status === "streaming" && run().answer === ""}
-							fallback={<text>{run().answer === "" ? "(empty answer)" : run().answer}</text>}
+							fallback={
+								run().answer === "" ? (
+									<text>(empty answer)</text>
+								) : (
+									<box width="100%" flexDirection="column" flexShrink={0}>
+										<markdown
+											// The answer is agent-authored markdown — same face as
+											// the transcript; streams while the answer grows.
+											content={run().answer}
+											streaming={run().status === "streaming"}
+											internalBlockMode="top-level"
+											tableOptions={{ style: "grid", cellPaddingX: 1 }}
+											syntaxStyle={syntaxStyle()}
+											fg={theme?.text.base ?? "#e6e6e6"}
+										/>
+									</box>
+								)
+							}
 						>
 							<text fg={muted()}>{t("overlay.btw.thinking")}</text>
 						</Show>
