@@ -266,6 +266,22 @@ export function decideCompanionInstall({
 }
 
 /**
+ * Parse `npm view <pkg> dist-tags --json` stdout down to the `latest` version,
+ * or null. npm 12+ wraps the output in an array while npm 11 returns the bare
+ * object — accept both. Same entry pick as `normalizeDistTagsJson` in
+ * scripts/upgrade.mjs (keep in sync): prefer the last object entry that
+ * actually carries `latest`, else the last object entry.
+ */
+function latestOfViewJson(stdout) {
+  const parsed = JSON.parse(stdout)
+  const entries = (Array.isArray(parsed) ? parsed : [parsed]).filter(
+    (entry) => entry !== null && typeof entry === 'object' && !Array.isArray(entry),
+  )
+  const tags = (entries.filter((entry) => entry.latest !== undefined)).at(-1) ?? entries.at(-1)
+  return typeof tags?.latest === 'string' ? normalizeVersion(tags.latest) : null
+}
+
+/**
  * Query the `latest` dist-tag. Injectable `exec` keeps this pure in tests.
  * Returns null on any failure (offline / no npm / malformed JSON) — the caller
  * then uses the `@latest` fallback decision above.
@@ -279,8 +295,7 @@ export function queryDistTagLatest(name, { cwd, env, exec } = {}) {
       encoding: 'utf8',
       timeout: COMPANION_QUERY_TIMEOUT_MS,
     })
-    const tags = JSON.parse(typeof out === 'string' ? out : String(out?.stdout ?? ''))
-    return typeof tags?.latest === 'string' ? normalizeVersion(tags.latest) : null
+    return latestOfViewJson(typeof out === 'string' ? out : String(out?.stdout ?? ''))
   } catch {
     return null
   }
@@ -298,9 +313,7 @@ export async function queryDistTagLatestAsync(name, { cwd, env, exec } = {}) {
       encoding: 'utf8',
       timeout: COMPANION_QUERY_TIMEOUT_MS,
     })
-    const stdout = typeof out === 'string' ? out : String(out?.stdout ?? '')
-    const tags = JSON.parse(stdout)
-    return typeof tags?.latest === 'string' ? normalizeVersion(tags.latest) : null
+    return latestOfViewJson(typeof out === 'string' ? out : String(out?.stdout ?? ''))
   } catch {
     return null
   }

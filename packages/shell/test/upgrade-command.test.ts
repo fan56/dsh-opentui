@@ -256,6 +256,15 @@ describe('pure upgrade helpers', () => {
     expect(resolveTargetVersion({ tag: 'beta', exec: execWith(JSON.stringify({ beta: `v${BETA}` })) })).toBe(BETA)
   })
 
+  test('resolveTargetVersion accepts npm 12 array-shaped dist-tags output', () => {
+    const execWith = (stdout: string) => () => ({ status: 0, stdout })
+    // npm 11 answers with the bare object; npm 12 wraps it in an array. A
+    // multi-match array has one entry per matching version — take the last.
+    expect(resolveTargetVersion({ exec: execWith(JSON.stringify([{ latest: `v${TARGET}` }])) })).toBe(TARGET)
+    expect(resolveTargetVersion({ tag: 'beta', exec: execWith(JSON.stringify([{ beta: BETA }])) })).toBe(BETA)
+    expect(resolveTargetVersion({ exec: execWith(JSON.stringify([{ latest: '0.9.0' }, { latest: TARGET }])) })).toBe(TARGET)
+  })
+
   test('verifyInstalledVersion reads package.json under the global prefix, not pkgRoot', () => {
     const seen: string[] = []
     const exec = () => ({ status: 0, stdout: `${PREFIX}\n` })
