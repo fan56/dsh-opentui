@@ -98,7 +98,7 @@ function Harness(props: { state: () => OrchestratorState }) {
 async function frameUntil(
 	setup: Awaited<ReturnType<typeof testRender>>,
 	text: string,
-	tries = 40,
+	tries = 100,
 ): Promise<string> {
 	let frame = setup.captureCharFrame()
 	for (let i = 0; i < tries && !frame.includes(text); i += 1) {
@@ -129,7 +129,10 @@ describe("Orchestrator inspector markdown rendering", () => {
 				}
 			}
 			await settle(8)
-			const frame = await frameUntil(setup, "Step A")
+			// Poll target must be unique to the markdown BODY: "Step A" also
+			// matches the plain-text todo row ("☐ 1. Step A"), which paints
+			// synchronously and would return before markdown finishes.
+			const frame = await frameUntil(setup, "Bold")
 			// Panel is up and the plan content is visible…
 			expect(frame).toContain("Steps")
 			expect(frame).toContain("Step A")
