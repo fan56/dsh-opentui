@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.2] - 2026-12-09
+
+### Fixed
+
+- Fix in-process companion resolution silently degrading to the unpinned `@latest` fallback on npm 12 hosts: `npm view --json` answers array-wrapped there and the bare-object reader found no `latest` (the same container change #55 fixed for `dsh-opentui upgrade`). Companion queries now accept both shapes and pick the entry like `normalizeDistTagsJson`, restoring the guard-range, cross-major-skip and idempotence decisions.
+
 ## [1.0.1] - 2026-12-09
 
 ### Changed
