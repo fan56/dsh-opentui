@@ -13,9 +13,11 @@
  * rest of the overlay family uses) — closing never stops the run; the
  * settled answer lands in the Last-btw slot, reviewable via bare `/btw`.
  */
-import { Show, createSignal } from "solid-js"
+import { Match, Show, Switch, createSignal } from "solid-js"
 import type { JSX } from "solid-js"
-import { useThemeOptional } from "../../context/theme"
+import { useRenderer } from "@opentui/solid"
+import { SyntaxStyle } from "@opentui/core"
+import { createSyntaxStyleMemo, useThemeOptional, useThemesOptional } from "../../context/theme"
 import { DialogPrompt } from "../../ui/dialog-prompt"
 import { t } from "../../i18n"
 
@@ -163,9 +165,17 @@ export class BtwController {
 /** The framed exchange panel: question + streaming/settled answer + hint. */
 export function BtwPanel(props: { controller: BtwController }) {
 	const theme = useThemeOptional()
+	const themes = useThemesOptional()
+	const renderer = useRenderer()
 	const muted = () => theme?.text.muted ?? "#565f89"
 	const accent = () => theme?.border.base ?? "#7aa2f7"
 	const shown = () => props.controller.run() ?? props.controller.last()
+	// Transcript's syntax-style fallback chain, memoized so the no-theme-host
+	// fallback isn't recreated (and leaked) across reactive reads.
+	const fallbackSyntax = themes
+		? undefined
+		: createSyntaxStyleMemo(() => SyntaxStyle.fromStyles({}, renderer.nativeScene))
+	const syntaxStyle = () => themes?.currentSyntax() ?? fallbackSyntax!()
 	return (
 		<box flexDirection="column" gap={1} paddingBottom={1}>
 			<text fg={accent()}>{t("overlay.btw.heading")}</text>
@@ -177,13 +187,36 @@ export function BtwPanel(props: { controller: BtwController }) {
 							is "" paints the explicit placeholder so "badge but no body"
 							is identifiable on screen (H-B signature). This node only
 							exists when a run/last state is present — shown()===undefined
-							still paints just the badge below, unchanged. */}
-						<Show
-							when={run().status === "streaming" && run().answer === ""}
-							fallback={<text>{run().answer === "" ? "(empty answer)" : run().answer}</text>}
-						>
-							<text fg={muted()}>{t("overlay.btw.thinking")}</text>
-						</Show>
+							still paints just the badge below, unchanged.
+							Explicit <Switch> (not a Show fallback ternary): the four
+							states stay individually readable, and the error body —
+							system diagnostics, not agent-authored markdown — renders
+							plain so its `**` / backticks / `>` never get consumed. */}
+						<Switch>
+							<Match when={run().status === "streaming" && run().answer === ""}>
+								<text fg={muted()}>{t("overlay.btw.thinking")}</text>
+							</Match>
+							<Match when={run().answer === ""}>
+								<text>(empty answer)</text>
+							</Match>
+							<Match when={run().status === "error"}>
+								<text>{run().answer}</text>
+							</Match>
+							<Match when={true}>
+								<box width="100%" flexDirection="column" flexShrink={0}>
+									<markdown
+										// The answer is agent-authored markdown — same face as
+										// the transcript; streams while the answer grows.
+										content={run().answer}
+										streaming={run().status === "streaming"}
+										internalBlockMode="top-level"
+										tableOptions={{ style: "grid", cellPaddingX: 1 }}
+										syntaxStyle={syntaxStyle()}
+										fg={theme?.text.base ?? "#e6e6e6"}
+									/>
+								</box>
+							</Match>
+						</Switch>
 					</>
 				)}
 			</Show>

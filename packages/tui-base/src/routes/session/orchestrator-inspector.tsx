@@ -7,9 +7,9 @@
  * - 2: `Phase Replies` (chronological phase cards, metrics, replies & summaries)
  * - 3: `Activity & Timeline` (Planner vs Executor tool totals + full role switch log)
  */
-import { For, createEffect, createMemo, createSignal, onCleanup, onMount, type JSX } from "solid-js"
-import { useTerminalDimensions } from "@opentui/solid"
-import type { ScrollBoxRenderable } from "@opentui/core"
+import { For, Index, Show, createEffect, createMemo, createSignal, onCleanup, onMount, type JSX } from "solid-js"
+import { useRenderer, useTerminalDimensions } from "@opentui/solid"
+import { SyntaxStyle, type ScrollBoxRenderable } from "@opentui/core"
 import {
 	PanelActions,
 	PanelBody,
@@ -24,7 +24,7 @@ import { selectionModelLabel, sortedToolPairs } from "./orchestrator-state"
 import { formatOrchestratorDuration, reasonLocaleKey } from "./orchestrator-cards"
 import { Keymap } from "../../context/keymap"
 import { t } from "../../i18n"
-import { useThemeOptional } from "../../context/theme"
+import { createSyntaxStyleMemo, useThemeOptional, useThemesOptional } from "../../context/theme"
 
 export type InspectorTabId = "plan" | "replies" | "activity"
 
@@ -79,13 +79,35 @@ function activityDetailLines(label: string, act: RoleActivity): string[] {
 	return out
 }
 
-/** Pure line projection per tab — directly testable without a live TUI renderer. */
-export function buildInspectorTabLines(tab: InspectorTabId, state: OrchestratorState): string[] {
+/**
+ * One projected block of an inspector tab. `md` blocks carry agent-authored
+ * markdown (plan / notes / replies / summaries) and render through the same
+ * `<markdown>` face the transcript cards use; `line` blocks are UI chrome
+ * (role header, section titles, todos, asks, activity) and stay plain text.
+ * Pure — directly testable without a live TUI renderer.
+ */
+export interface InspectorSegment {
+	kind: "md" | "line"
+	text: string
+	/** Accent color for chrome lines (section titles, ◆/● card heads). */
+	accent?: boolean
+	/** Left padding for md blocks (reply/summary bodies keep the 2-col indent). */
+	padLeft?: number
+}
+
+const mdSegment = (text: string, padLeft?: number): InspectorSegment =>
+	padLeft === undefined ? { kind: "md", text } : { kind: "md", text, padLeft }
+
+const lineSegment = (text: string, accent = false): InspectorSegment =>
+	accent ? { kind: "line", text, accent: true } : { kind: "line", text }
+
+/** Pure segment projection per tab — directly testable without a live TUI renderer. */
+export function buildInspectorTabSegments(tab: InspectorTabId, state: OrchestratorState): InspectorSegment[] {
 	if (!hasAnyInspectorData(state)) {
-		return [t("orchestrator.view.empty")]
+		return [lineSegment(t("orchestrator.view.empty"))]
 	}
 
-	const lines: string[] = []
+	const segments: InspectorSegment[] = []
 	if (tab === "plan") {
 		const roleText =
 			state.role === "planner"
@@ -97,49 +119,49 @@ export function buildInspectorTabLines(tab: InspectorTabId, state: OrchestratorS
 		const headerParts = [roleText, t(reasonLocaleKey(state.reason))]
 		if (state.reviewRound > 0) headerParts.push(`R${state.reviewRound}`)
 		if (model !== "") headerParts.push(model)
-		lines.push(headerParts.join(" · "))
-		lines.push("")
+		segments.push(lineSegment(headerParts.join(" · ")))
+		segments.push(lineSegment(""))
 
-		lines.push(`# ${t("orchestrator.view.section.plan")}${state.planTruncated ? ` (${t("orchestrator.view.truncated")})` : ""}`)
+		segments.push(lineSegment(`# ${t("orchestrator.view.section.plan")}${state.planTruncated ? ` (${t("orchestrator.view.truncated")})` : ""}`, true))
 		if (state.plan !== null && state.plan !== "") {
-			lines.push(...state.plan.split("\n"))
+			segments.push(mdSegment(state.plan))
 		} else {
-			lines.push(t("orchestrator.view.noPlan"))
+			segments.push(lineSegment(t("orchestrator.view.noPlan")))
 		}
 
 		if (state.notes !== null && state.notes !== "") {
-			lines.push("")
-			lines.push(`# ${t("orchestrator.view.section.notes")}`)
-			lines.push(...state.notes.split("\n"))
+			segments.push(lineSegment(""))
+			segments.push(lineSegment(`# ${t("orchestrator.view.section.notes")}`, true))
+			segments.push(mdSegment(state.notes))
 		}
 
 		if (state.sessionTodos.length > 0) {
-			lines.push("")
-			lines.push(`# ${t("orchestrator.view.section.todos")}`)
+			segments.push(lineSegment(""))
+			segments.push(lineSegment(`# ${t("orchestrator.view.section.todos")}`, true))
 			for (const todo of state.sessionTodos) {
 				const icon = todo.status === "completed" ? "☑" : todo.status === "in_progress" ? "◐" : "☐"
-				lines.push(`${icon} ${todo.no}. ${todo.text}`)
+				segments.push(lineSegment(`${icon} ${todo.no}. ${todo.text}`))
 			}
 		}
 
 		const askBatches = state.cards.flatMap((c) => (c.kind === "phase" ? c.asks : []))
 		if (askBatches.length > 0) {
-			lines.push("")
-			lines.push(`# ${t("orchestrator.view.section.asks")}`)
+			segments.push(lineSegment(""))
+			segments.push(lineSegment(`# ${t("orchestrator.view.section.asks")}`, true))
 			for (const batch of askBatches) {
 				for (const item of batch.items) {
 					const icon = item.status === "answered" ? "✓" : item.status === "pending" ? "?" : "✗"
-					lines.push(`${icon} ${item.question}`)
-					lines.push(`  → ${item.answer ?? t("orchestrator.card.askPending")}`)
+					segments.push(lineSegment(`${icon} ${item.question}`))
+					segments.push(lineSegment(`  → ${item.answer ?? t("orchestrator.card.askPending")}`))
 				}
 			}
 		}
-		return lines
+		return segments
 	}
 
 	if (tab === "replies") {
 		if (state.cards.length === 0) {
-			return [t("orchestrator.view.emptyReplies")]
+			return [lineSegment(t("orchestrator.view.emptyReplies"))]
 		}
 		for (const card of state.cards) {
 			if (card.kind === "phase") {
@@ -150,45 +172,47 @@ export function buildInspectorTabLines(tab: InspectorTabId, state: OrchestratorS
 				const head = [role, model, t(reasonLocaleKey(card.closeReason ?? "new-turn")), dur]
 					.filter(Boolean)
 					.join(" · ")
-				lines.push(`◆ ${head}`)
-				lines.push(
-					`  ${t("orchestrator.card.metrics", {
-						tools: card.activity.toolCalls,
-						fails: card.activity.toolFailures,
-						reasoning: card.activity.reasoningBlocks,
-						steps: card.phaseSteps,
-					})}`,
+				segments.push(lineSegment(`◆ ${head}`, true))
+				segments.push(
+					lineSegment(
+						`  ${t("orchestrator.card.metrics", {
+							tools: card.activity.toolCalls,
+							fails: card.activity.toolFailures,
+							reasoning: card.activity.reasoningBlocks,
+							steps: card.phaseSteps,
+						})}`,
+					),
 				)
 				for (const reply of card.replies) {
-					lines.push(...reply.text.split("\n").map((l) => `  ${l}`))
+					if (reply.text !== "") segments.push(mdSegment(reply.text, 2))
 				}
-				lines.push("")
+				segments.push(lineSegment(""))
 			} else {
 				const titleKey = card.directAnswer
 					? "orchestrator.card.final.direct"
 					: "orchestrator.card.final.done"
-				lines.push(`● ${t(titleKey)} · ${formatOrchestratorDuration(card.elapsedMs)}`)
+				segments.push(lineSegment(`● ${t(titleKey)} · ${formatOrchestratorDuration(card.elapsedMs)}`, true))
 				if (card.summary !== "") {
-					lines.push(...card.summary.split("\n").map((l) => `  ${l}`))
+					segments.push(mdSegment(card.summary, 2))
 				}
-				lines.push("")
+				segments.push(lineSegment(""))
 			}
 		}
-		return lines
+		return segments
 	}
 
 	// activity & timeline tab
-	lines.push(`# ${t("orchestrator.view.section.activity")}`)
-	lines.push(...activityDetailLines(t("orchestrator.role.planner"), state.sessionActivity.planner))
-	lines.push(...activityDetailLines(t("orchestrator.role.executor"), state.sessionActivity.executor))
-	lines.push(t("orchestrator.view.switches", { count: state.switches }))
+	segments.push(lineSegment(`# ${t("orchestrator.view.section.activity")}`, true))
+	segments.push(...activityDetailLines(t("orchestrator.role.planner"), state.sessionActivity.planner).map((l) => lineSegment(l)))
+	segments.push(...activityDetailLines(t("orchestrator.role.executor"), state.sessionActivity.executor).map((l) => lineSegment(l)))
+	segments.push(lineSegment(t("orchestrator.view.switches", { count: state.switches })))
 	if (state.lastError !== null && state.lastError !== "") {
-		lines.push(t("orchestrator.view.lastError", { error: state.lastError }))
+		segments.push(lineSegment(t("orchestrator.view.lastError", { error: state.lastError })))
 	}
-	lines.push("")
-	lines.push(`# ${t("orchestrator.view.section.timeline")}`)
+	segments.push(lineSegment(""))
+	segments.push(lineSegment(`# ${t("orchestrator.view.section.timeline")}`, true))
 	if (state.timeline.length === 0) {
-		lines.push(t("orchestrator.view.emptyTimeline"))
+		segments.push(lineSegment(t("orchestrator.view.emptyTimeline")))
 	} else {
 		for (const item of state.timeline) {
 			const clock = formatClock(item.time)
@@ -199,10 +223,27 @@ export function buildInspectorTabLines(tab: InspectorTabId, state: OrchestratorS
 						? t("orchestrator.role.executor")
 						: t("orchestrator.view.inactive")
 			const model = selectionModelLabel(item.selection)
-			lines.push(`${clock}  #${item.seq}  ${role}  ${t(reasonLocaleKey(item.reason))}${item.reviewRound > 0 ? `  R${item.reviewRound}` : ""}${model !== "" ? `  ${model}` : ""}`)
+			segments.push(lineSegment(`${clock}  #${item.seq}  ${role}  ${t(reasonLocaleKey(item.reason))}${item.reviewRound > 0 ? `  R${item.reviewRound}` : ""}${model !== "" ? `  ${model}` : ""}`))
 		}
 	}
-	return lines
+	return segments
+}
+
+/**
+ * Plain-text view of a tab (pre-markdown projection shape, kept byte-identical:
+ * existing assertions and any future export face read this). Markdown bodies
+ * flatten back to indented lines exactly as the old projection pushed them.
+ */
+export function buildInspectorTabLines(tab: InspectorTabId, state: OrchestratorState): string[] {
+	return buildInspectorTabSegments(tab, state).flatMap((seg) => {
+		if (seg.kind !== "md") return [seg.text]
+		const lines = seg.text.split("\n")
+		if (seg.padLeft !== undefined) {
+			const pad = " ".repeat(seg.padLeft)
+			return lines.map((l) => `${pad}${l}`)
+		}
+		return lines
+	})
 }
 
 function OrchestratorInspectorBody(props: {
@@ -212,12 +253,22 @@ function OrchestratorInspectorBody(props: {
 }): JSX.Element {
 	const kitTheme = usePanelTheme()
 	const theme = useThemeOptional()
+	const themes = useThemesOptional()
+	const renderer = useRenderer()
 	const dimensions = useTerminalDimensions()
 
 	const [tab, setTab] = createSignal<InspectorTabId>("plan")
 	let scrollBox: ScrollBoxRenderable | undefined
 
-	const lines = createMemo(() => buildInspectorTabLines(tab(), props.state()))
+	const segments = createMemo(() => buildInspectorTabSegments(tab(), props.state()))
+	// Same fallback chain as the transcript: host themes win, else a bare
+	// native-scene style keeps markdown syntax highlights working in hosts
+	// without the theme provider (memoized so native SyntaxStyle handles aren't
+	// recreated & leaked across reactive reads).
+	const fallbackSyntax = themes
+		? undefined
+		: createSyntaxStyleMemo(() => SyntaxStyle.fromStyles({}, renderer.nativeScene))
+	const syntaxStyle = () => themes?.currentSyntax() ?? fallbackSyntax!()
 
 	function switchTab(next: InspectorTabId): void {
 		if (next === tab()) return
@@ -310,16 +361,31 @@ function OrchestratorInspectorBody(props: {
 					height={bodyRows()}
 					width={bodyWidth()}
 				>
-					<For each={lines()}>
-						{(line) => (
-							<text
-								fg={line.startsWith("# ") || line.startsWith("◆ ") || line.startsWith("● ") ? accent() : base()}
-								wrapMode="word"
+					<Index each={segments()}>
+						{(seg) => (
+							<Show
+								when={seg().kind === "md"}
+								fallback={
+									<text fg={seg().accent === true ? accent() : base()} wrapMode="word">
+										{seg().text === "" ? " " : seg().text}
+									</text>
+								}
 							>
-								{line === "" ? " " : line}
-							</text>
+								<box paddingLeft={seg().padLeft ?? 0} flexDirection="column" flexShrink={0}>
+									<markdown
+										// Agent-authored plan / notes / replies / summaries —
+										// the same markdown face the orchestrator cards use.
+										content={seg().text}
+										streaming={false}
+										internalBlockMode="top-level"
+										tableOptions={{ style: "grid", cellPaddingX: 1 }}
+										syntaxStyle={syntaxStyle()}
+										fg={base()}
+									/>
+								</box>
+							</Show>
 						)}
-					</For>
+					</Index>
 				</scrollbox>
 			</PanelBody>
 			<PanelActions hint={t("orchestrator.view.footer")} />

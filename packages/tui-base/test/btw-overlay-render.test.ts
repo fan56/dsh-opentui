@@ -43,6 +43,23 @@ async function renderPanel(controller: BtwController) {
 	return setup
 }
 
+/** Markdown bodies paint asynchronously (async text measure) — poll the frame
+ * for the expected text instead of a fixed settle; assertions keep their exact
+ * strings, only the wait is bounded (40 x 10ms). */
+async function frameTextUntil(
+	setup: Awaited<ReturnType<typeof renderPanel>>,
+	text: string,
+	tries = 40,
+): Promise<string> {
+	let out = frameText(setup.captureSpans())
+	for (let i = 0; i < tries && !out.includes(text); i += 1) {
+		await new Promise((r) => setTimeout(r, 10))
+		await setup.renderOnce()
+		out = frameText(setup.captureSpans())
+	}
+	return out
+}
+
 describe("BtwPanel empty-answer placeholder (render gap adjudication)", () => {
 	test("a settled slot with an empty answer paints the (empty answer) placeholder", async () => {
 		const fake = deferredAsk()
@@ -78,10 +95,49 @@ describe("BtwPanel empty-answer placeholder (render gap adjudication)", () => {
 			expect(frameText(setup.captureSpans())).toContain("Thinking…")
 			fake.resolve("E2E-BTW-ANSWER-TWO — rollback is one command away.")
 			await tick()
-			await setup.renderOnce()
-			const text = frameText(setup.captureSpans())
+			const text = await frameTextUntil(setup, "E2E-BTW-ANSWER-TWO — rollback is one command away.")
 			expect(text).toContain("E2E-BTW-ANSWER-TWO — rollback is one command away.")
 			expect(text).not.toContain("(empty answer)")
+		} finally {
+			await setup.dispose()
+		}
+	})
+
+	test("a settled markdown answer consumes markers (markdown face, not raw text)", async () => {
+		const fake = deferredAsk()
+		const btw = new BtwController({ ask: fake.ask, snapshot: async () => [] })
+		btw.submit("q1")
+		await tick()
+		const setup = await renderPanel(btw)
+		try {
+			fake.resolve("## Plan\n\n**bold step** with `code`")
+			await tick()
+			// Markdown layout paints asynchronously — poll for the body.
+			const text = await frameTextUntil(setup, "bold step")
+			expect(text).toContain("Plan")
+			expect(text).toContain("bold step")
+			expect(text).toContain("code")
+			expect(text).not.toContain("## Plan")
+			expect(text).not.toContain("**bold step**")
+			expect(text).not.toContain("`code`")
+		} finally {
+			await setup.dispose()
+		}
+	})
+
+	test("an error body renders plain — system text keeps its markers literal", async () => {
+		const fake = deferredAsk()
+		const btw = new BtwController({ ask: fake.ask, snapshot: async () => [] })
+		btw.submit("q1")
+		await tick()
+		const setup = await renderPanel(btw)
+		try {
+			// The controller marks any `error:`-prefixed settle as status error;
+			// that body is system diagnostics, not agent markdown.
+			fake.resolve("error: **boom** at `token` > quota")
+			await tick()
+			const text = await frameTextUntil(setup, "error: **boom** at `token` > quota")
+			expect(text).toContain("error: **boom** at `token` > quota")
 		} finally {
 			await setup.dispose()
 		}

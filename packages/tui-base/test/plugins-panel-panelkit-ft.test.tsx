@@ -95,6 +95,22 @@ async function settle(setup: Setup, rounds = 6): Promise<void> {
 	}
 }
 
+/**
+ * Markdown detail bodies paint asynchronously (async text measure) — poll the
+ * frame for the expected body text instead of trusting a single capture, the
+ * same bounded-wait pattern the orchestrator cards render tests use. Every
+ * assertion keeps its exact expected string; only the wait changed.
+ */
+async function captureUntil(setup: Setup, text: string, tries = 30): Promise<string> {
+	let frame = setup.captureCharFrame()
+	for (let i = 0; i < tries && !frame.includes(text); i += 1) {
+		await new Promise((resolveTick) => setTimeout(resolveTick, 10))
+		await setup.renderOnce()
+		frame = setup.captureCharFrame()
+	}
+	return frame
+}
+
 describe("plugins-panel pure scroll & detail helpers", () => {
 	test("clampPluginCursor and computePluginScrollWindow bound cleanly", () => {
 		expect(clampPluginCursor(-5, 20)).toBe(0)
@@ -144,7 +160,7 @@ describe("PluginsPanel redesigned panel-kit split modal (ft)", () => {
 			await settle(setup, 8)
 			expect(pluginsPanelOpen()).toBe(true)
 
-			const initial = setup.captureCharFrame()
+			const initial = await captureUntil(setup, "README body for plugin-01.")
 			expect(initial).toContain("Plugins")
 			expect(initial).toContain("13/25 enabled")
 			expect(initial).toContain("25 shown")
@@ -159,7 +175,7 @@ describe("PluginsPanel redesigned panel-kit split modal (ft)", () => {
 				setup.mockInput.pressArrow("down")
 			}
 			await settle(setup, 6)
-			const mid = setup.captureCharFrame()
+			const mid = await captureUntil(setup, "README body for plugin-15.")
 			expect(mid).toContain("15/25")
 			expect(mid).toContain("› plugin-15@1.0.0")
 			expect(mid).toContain("README body for plugin-15.")
@@ -167,7 +183,7 @@ describe("PluginsPanel redesigned panel-kit split modal (ft)", () => {
 			// Jump to end -> plugin-25 visible + selected
 			setup.mockInput.pressKey("\u001b[F")
 			await settle(setup, 6)
-			const bottom = setup.captureCharFrame()
+			const bottom = await captureUntil(setup, "README body for plugin-25.")
 			expect(bottom).toContain("25/25")
 			expect(bottom).toContain("› plugin-25@1.0.0")
 			expect(bottom).toContain("README body for plugin-25.")
@@ -184,7 +200,7 @@ describe("PluginsPanel redesigned panel-kit split modal (ft)", () => {
 			await settle(setup, 3)
 			setup.mockInput.pressEnter()
 			await settle(setup, 6)
-			const filtered = setup.captureCharFrame()
+			const filtered = await captureUntil(setup, "README body for plugin-22.")
 			expect(filtered).toContain("1 shown")
 			expect(filtered).toContain("1/1")
 			expect(filtered).toContain("› plugin-22@1.0.0")
@@ -236,7 +252,8 @@ describe("PluginsPanel redesigned panel-kit split modal (ft)", () => {
 
 			setup.mockInput.pressKey("\u001b[F") // End
 			await settle(setup, 6)
-			const frame = setup.captureCharFrame()
+			// Same async markdown paint as the split test — poll for the body.
+			const frame = await captureUntil(setup, "README body for plugin-20.")
 			expect(frame).toContain("20/20")
 			expect(frame).toContain("› plugin-20@1.0.0")
 			expect(frame).toContain("README body for plugin-20.")
