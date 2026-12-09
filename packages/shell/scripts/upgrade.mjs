@@ -11,10 +11,15 @@
  * exit codes) are injected through `runUpgrade`'s context so tests never
  * install anything.
  *
- * Registry contract (deliberately does NOT parse .npmrc): npm is trusted with
- * its own configuration. `DSH_UPGRADE_REGISTRY` is the one explicit override —
- * when set it is appended as `--registry <value>` to BOTH `npm view` and
- * `npm i -g`, so resolution and installation cannot drift apart.
+ * Registry contract (deliberately does NOT parse .npmrc): the upgrade tries a
+ * candidate chain until ONE source answers — an explicit `DSH_UPGRADE_REGISTRY`
+ * first, then npm's own configured registry (mirrors keep working), then the
+ * official registry.npmjs.org unconditionally. The FIRST source that resolves
+ * the dist-tag also serves the install (pinned via `--registry`), and a failed
+ * install is retried once against the official registry — a user should never
+ * have to debug registry configuration to upgrade. npm verifies tarball
+ * integrity against the metadata, so switching sources cannot yield a corrupt
+ * install. `DSH_UPGRADE_REGISTRY` remains the manual escape hatch.
  */
 import { spawnSync } from 'node:child_process'
 import { lstatSync, realpathSync } from 'node:fs'
@@ -130,6 +135,7 @@ export function formatUpgradeUsage() {
 	'  -h, --help         print this help and exit',
 	'',
 	`Requires an npm global install (--dry-run is exempt); otherwise use npm i -g ${PACKAGE_NAME}.`,
+	`Registry: DSH_UPGRADE_REGISTRY → npm's own configured registry → official registry.npmjs.org, first source that resolves wins (install pinned to it; failed installs retry once against the official registry).`,
 	`Set ${REGISTRY_ENV} to pass --registry <url> to both npm view and npm i -g.`,
 	'The tag is only a key into npm view\'s dist-tags JSON; it never enters npm argv.',
 	].join('\n')
@@ -159,6 +165,23 @@ function registryFailureDetail(registry) {
 	// Do not name a hardcoded public URL here: with no override npm uses its own
 	// configured registry, which may be a private mirror.
 	return `npm 自身配置的 registry（可用 ${REGISTRY_ENV} 指定）`
+}
+
+/**
+ * Normalize the JSON `npm view <pkg> dist-tags` prints. Current npm emits a
+ * bare `{ latest, ... }` object, but some npm builds / registry combos wrap
+ * the record in an array (user-reproduced: `[{ latest, next }]`) — without
+ * normalization the perfectly-good metadata reads as "no dist-tag" and the
+ * upgrade dies before it ever tries another source. Array input: the LAST
+ * object entry wins (npm's convention for multi-match output).
+ */
+export function normalizeDistTagsJson(parsed, tag) {
+	const entries = (Array.isArray(parsed) ? parsed : [parsed]).filter(
+		(entry) => entry !== null && typeof entry === 'object' && !Array.isArray(entry),
+	)
+	// Prefer the last object entry that actually carries the tag (defensive for
+	// multi-entry arrays), else the last object entry.
+	return (entries.filter((entry) => tag === undefined || entry[tag] !== undefined)).at(-1) ?? entries.at(-1) ?? {}
 }
 
 /** Display-only rendering of an argv command: scrub --registry credentials. */
@@ -200,7 +223,7 @@ export function resolveTargetVersion({ tag = DEFAULT_TAG, registry, exec = defau
 	}
 	let tags
 	try {
-		tags = JSON.parse(String(result?.stdout ?? ''))
+		tags = normalizeDistTagsJson(JSON.parse(String(result?.stdout ?? '')), tag)
 	} catch {
 		throw new Error(
 			`npm view 返回的 dist-tags 不是合法 JSON；registry: ${registryFailureDetail(registry)}`,
@@ -217,6 +240,74 @@ export function resolveTargetVersion({ tag = DEFAULT_TAG, registry, exec = defau
 		throw new Error(`dist-tag '${tag}' 的版本 ${JSON.stringify(raw)} 不是精确 semver；registry: ${registryFailureDetail(registry)}`)
 	}
 	return version
+}
+
+/** Last-resort registry: authoritative for this package, always tried. */
+export const OFFICIAL_REGISTRY = 'https://registry.npmjs.org'
+
+/**
+ * `npm config get registry` (lenient): the effective registry npm itself is
+ * configured with. `undefined` on any failure — the candidate chain treats a
+ * missing link as "skip straight to the official registry".
+ */
+export function captureNpmRegistry(exec = defaultExec) {
+	try {
+		const result = exec('npm', ['config', 'get', 'registry'], { encoding: 'utf8', timeout: VIEW_TIMEOUT_MS })
+		const value = String(result?.stdout ?? '').trim()
+		return /^https?:\/\//i.test(value) ? value : undefined
+	} catch {
+		return undefined
+	}
+}
+
+/**
+ * Candidate chain for "the upgrade always succeeds": an explicit override
+ * first (exactly what the user asked for), then npm's own configured registry
+ * (mirrors keep working), then the official registry as the unconditional
+ * last resort. Order-preserving dedup; every candidate is a concrete URL so
+ * the install step can pin the source that resolved.
+ */
+export function buildRegistryCandidates({ registry, npmRegistry } = {}) {
+	// Canonical form: strip trailing slashes so `https://registry.npmjs.org/`
+	// (what `npm config get registry` usually prints) and the official constant
+	// dedup to one candidate instead of the same registry twice.
+	const candidates = []
+	const seen = new Set()
+	for (const candidate of [registry, npmRegistry, OFFICIAL_REGISTRY]) {
+		if (typeof candidate !== 'string' || candidate === '') continue
+		// Dedup key ignores a trailing slash (npm prints 'https://…/' but they
+		// are the same registry); the ORIGINAL string is preserved — an explicit
+		// override must be used byte-for-byte (display/redaction asserts it).
+		const key = candidate.replace(/\/+$/, '')
+		if (seen.has(key)) continue
+		seen.add(key)
+		candidates.push(candidate)
+	}
+	return candidates
+}
+
+/**
+ * Resolve the dist-tag across the candidate chain — the FIRST registry whose
+ * dist-tags answer wins, and the winner's URL comes back so the install pins
+ * the same source (a mirror that resolves the metadata may lag the tarball;
+ * npm verifies integrity either way). Every candidate failing is the only
+ * error case, and the message lists each candidate with its reason so the
+ * user never has to guess which registry was the problem.
+ */
+export function resolveTargetVersionWithFallback({ tag = DEFAULT_TAG, registry, npmRegistry, exec = defaultExec } = {}) {
+	const candidates = buildRegistryCandidates({ registry, npmRegistry })
+	const failures = []
+	for (const candidate of candidates) {
+		try {
+			return { version: resolveTargetVersion({ tag, registry: candidate, exec }), registry: candidate }
+		} catch (error) {
+			failures.push(`· ${displayRegistry(candidate)} → ${error?.message ?? error}`)
+		}
+	}
+	throw new Error(
+		`按顺序试过 ${candidates.length} 个 registry 都拿不到 dist-tag '${tag}'：\n${failures.join('\n')}\n` +
+			`可设置 ${REGISTRY_ENV}=<registry-url> 强制指定源后重试。`,
+	)
 }
 
 /**
@@ -386,12 +477,23 @@ export async function runUpgrade(argv = [], ctx = {}) {
 	}
 
 	let targetVersion
+	// The registry whose dist-tags answered — the install pins the same source.
+	let resolvedRegistry
 	try {
-		targetVersion = resolveTargetVersion({ tag: parsed.tag, registry, exec })
+		const resolved = resolveTargetVersionWithFallback({
+			tag: parsed.tag,
+			registry,
+			npmRegistry: captureNpmRegistry(exec),
+			exec,
+		})
+		targetVersion = resolved.version
+		resolvedRegistry = resolved.registry
 	} catch (error) {
 		err(`dsh-opentui upgrade: ${error?.message ?? error}`)
 		return 1
 	}
+	// Concrete winning source drives the install command from here on.
+	registry = resolvedRegistry ?? registry
 
 	const currentVersion = readVersion(pkgRoot)
 	if (!currentVersion) {
@@ -458,12 +560,27 @@ export async function runUpgrade(argv = [], ctx = {}) {
 	out(`dsh-opentui upgrade: ${formatCommand(plan.command)}`)
 	// Capture npm output instead of inheriting its file descriptors: every line
 	// must pass through this process's redactor before reaching the terminal.
-	const install = exec('npm', plan.command.slice(1), {
-		stdio: ['ignore', 'pipe', 'pipe'],
-		encoding: 'utf8',
-	})
-	if (install?.stdout) out(String(install.stdout))
-	if (install?.stderr) err(String(install.stderr))
+	const runInstall = (command) => {
+		const result = exec('npm', command.slice(1), {
+			stdio: ['ignore', 'pipe', 'pipe'],
+			encoding: 'utf8',
+		})
+		if (result?.stdout) out(String(result.stdout))
+		if (result?.stderr) err(String(result.stderr))
+		return result
+	}
+	let install = runInstall(plan.command)
+	// First failure is not the end: a mirror can serve the metadata but lag the
+	// tarball, or throttle mid-download. Retry the SAME resolved version against
+	// the official registry once (skipped when the official registry already
+	// was the source — no pointless duplicate).
+	if (install?.error !== undefined || install?.status !== 0) {
+		if (registry !== OFFICIAL_REGISTRY) {
+			err(`dsh-opentui upgrade: 首选源 ${displayRegistry(registry)} 安装失败，自动改用官方源 ${OFFICIAL_REGISTRY} 重试同版本…`)
+			const retryCommand = npmInstallCommand({ targetVersion, registry: OFFICIAL_REGISTRY })
+			install = runInstall(retryCommand)
+		}
+	}
 	if (install?.error !== undefined || install?.status !== 0) {
 		err(`dsh-opentui upgrade: npm 安装失败${install?.status !== undefined ? `（退出 ${install.status}）` : ''}，已中止。`)
 		return 1
