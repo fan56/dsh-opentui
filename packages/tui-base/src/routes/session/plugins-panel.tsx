@@ -1128,7 +1128,11 @@ function PluginsPanelBody(props: {
 						internalBlockMode="top-level"
 						tableOptions={{ style: "grid", cellPaddingX: 1 }}
 						syntaxStyle={detailSyntaxStyle()}
-						fg={mutedFg()}
+						// base, not muted: every other <markdown> face (transcript,
+						// cards, inspector, btw) paints body text at the base tier and
+						// generateSyntax's default token is text.base — muted would
+						// split the foreground between body tokens and tables.
+						fg={baseFg()}
 					/>
 				)}
 			</Show>

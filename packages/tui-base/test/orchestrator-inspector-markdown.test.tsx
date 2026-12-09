@@ -150,6 +150,8 @@ describe("Orchestrator inspector markdown rendering", () => {
 			await settle(8)
 			const frame = setup.captureCharFrame()
 			expect(frame).toContain("Reply with")
+			expect(frame).toContain("bold")
+			expect(frame).toContain("code")
 			expect(frame).not.toContain("**bold**")
 			expect(frame).not.toContain("`code`")
 		} finally {

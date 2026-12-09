@@ -13,7 +13,7 @@
  * rest of the overlay family uses) — closing never stops the run; the
  * settled answer lands in the Last-btw slot, reviewable via bare `/btw`.
  */
-import { Show, createSignal } from "solid-js"
+import { Match, Show, Switch, createSignal } from "solid-js"
 import type { JSX } from "solid-js"
 import { useRenderer } from "@opentui/solid"
 import { SyntaxStyle } from "@opentui/core"
@@ -187,30 +187,36 @@ export function BtwPanel(props: { controller: BtwController }) {
 							is "" paints the explicit placeholder so "badge but no body"
 							is identifiable on screen (H-B signature). This node only
 							exists when a run/last state is present — shown()===undefined
-							still paints just the badge below, unchanged. */}
-						<Show
-							when={run().status === "streaming" && run().answer === ""}
-							fallback={
-								run().answer === "" ? (
-									<text>(empty answer)</text>
-								) : (
-									<box width="100%" flexDirection="column" flexShrink={0}>
-										<markdown
-											// The answer is agent-authored markdown — same face as
-											// the transcript; streams while the answer grows.
-											content={run().answer}
-											streaming={run().status === "streaming"}
-											internalBlockMode="top-level"
-											tableOptions={{ style: "grid", cellPaddingX: 1 }}
-											syntaxStyle={syntaxStyle()}
-											fg={theme?.text.base ?? "#e6e6e6"}
-										/>
-									</box>
-								)
-							}
-						>
-							<text fg={muted()}>{t("overlay.btw.thinking")}</text>
-						</Show>
+							still paints just the badge below, unchanged.
+							Explicit <Switch> (not a Show fallback ternary): the four
+							states stay individually readable, and the error body —
+							system diagnostics, not agent-authored markdown — renders
+							plain so its `**` / backticks / `>` never get consumed. */}
+						<Switch>
+							<Match when={run().status === "streaming" && run().answer === ""}>
+								<text fg={muted()}>{t("overlay.btw.thinking")}</text>
+							</Match>
+							<Match when={run().answer === ""}>
+								<text>(empty answer)</text>
+							</Match>
+							<Match when={run().status === "error"}>
+								<text>{run().answer}</text>
+							</Match>
+							<Match when={true}>
+								<box width="100%" flexDirection="column" flexShrink={0}>
+									<markdown
+										// The answer is agent-authored markdown — same face as
+										// the transcript; streams while the answer grows.
+										content={run().answer}
+										streaming={run().status === "streaming"}
+										internalBlockMode="top-level"
+										tableOptions={{ style: "grid", cellPaddingX: 1 }}
+										syntaxStyle={syntaxStyle()}
+										fg={theme?.text.base ?? "#e6e6e6"}
+									/>
+								</box>
+							</Match>
+						</Switch>
 					</>
 				)}
 			</Show>

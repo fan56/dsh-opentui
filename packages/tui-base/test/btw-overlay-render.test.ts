@@ -108,9 +108,32 @@ describe("BtwPanel empty-answer placeholder (render gap adjudication)", () => {
 			const text = frameText(setup.captureSpans())
 			expect(text).toContain("Plan")
 			expect(text).toContain("bold step")
+			expect(text).toContain("code")
 			expect(text).not.toContain("## Plan")
 			expect(text).not.toContain("**bold step**")
 			expect(text).not.toContain("`code`")
+		} finally {
+			await setup.dispose()
+		}
+	})
+
+	test("an error body renders plain — system text keeps its markers literal", async () => {
+		const fake = deferredAsk()
+		const btw = new BtwController({ ask: fake.ask, snapshot: async () => [] })
+		btw.submit("q1")
+		await tick()
+		const setup = await renderPanel(btw)
+		try {
+			// The controller marks any `error:`-prefixed settle as status error;
+			// that body is system diagnostics, not agent markdown.
+			fake.resolve("error: **boom** at `token` > quota")
+			await tick()
+			for (let i = 0; i < 8; i += 1) {
+				await new Promise((r) => setTimeout(r, 10))
+				await setup.renderOnce()
+			}
+			const text = frameText(setup.captureSpans())
+			expect(text).toContain("error: **boom** at `token` > quota")
 		} finally {
 			await setup.dispose()
 		}

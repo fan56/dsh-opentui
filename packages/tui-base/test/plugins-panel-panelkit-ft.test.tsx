@@ -252,7 +252,8 @@ describe("PluginsPanel redesigned panel-kit split modal (ft)", () => {
 
 			setup.mockInput.pressKey("\u001b[F") // End
 			await settle(setup, 6)
-			const frame = setup.captureCharFrame()
+			// Same async markdown paint as the split test — poll for the body.
+			const frame = await captureUntil(setup, "README body for plugin-20.")
 			expect(frame).toContain("20/20")
 			expect(frame).toContain("› plugin-20@1.0.0")
 			expect(frame).toContain("README body for plugin-20.")
