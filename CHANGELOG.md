@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-09
+
+### Changed
+
+- Render agent-authored markdown in the Orchestrator Inspector (Alt+O / `/orchestrator view` / card detail): plan, notes, phase replies and final summaries paint through the same `<markdown>` face as the transcript cards — the projection now emits typed `md` / `line` segments (`buildInspectorTabSegments`) while UI chrome (role header, section titles, todos, asks, activity/timeline) stays plain text. `buildInspectorTabLines` remains as a byte-identical plain-text view for existing readers.
+- Render plugin bundle detail documents through `<markdown>` in the plugins panel inspector (compact and split layouts share `renderDetailContent`); loading / unavailable / none state lines still come from `pluginDetailLines`.
+- Render `/btw` side-question answers through `<markdown>` (streaming while the answer grows); the `(empty answer)` placeholder and `Thinking…` state are unchanged plain text.
+- Release policy: the `v` prefix on a version tag is the npm dist-tag switch — `v1.2.3` publishes to `latest`, a bare `1.2.3` (the rc/prerelease line) publishes to `next` and ships as a prerelease GitHub Release (`release.yml`).
+
+### Fixed
+
+- Fix the Orchestrator Inspector, plugins detail and `/btw` faces painting markdown syntax (`##`, `**`, backticks, tables) as literal text; markers are consumed by the renderer (frame-level counterexamples locked the defect pre-change and flip green post-change).
+- Review hardening: memoized `SyntaxStyle` fallbacks in the inspector / plugins / btw panels (native handles were allocated per reactive read and never released), `Index` over inspector segments so live state ticks stop rebuilding every markdown node, `flexShrink={0}` on markdown wrappers, the compat wrapper splits only markdown segments on newlines, and whitespace-only plugin docs fall through to the plain state lines.
+- Preserve the live orchestrator footer model selection across unflushed journal replay.
+
 ## [0.33.0] - 2026-12-08
 
 ### Changed
