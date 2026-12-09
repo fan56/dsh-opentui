@@ -47,6 +47,7 @@ describe("W2-2b /plugins detail + honest degrade", () => {
 		const doc = "# Plugin\nFull **markdown** body"
 		expect(pluginDetailMarkdown({ status: "found", origin: "readme", path: "/README.md", markdown: doc }, false)).toBe(doc)
 		expect(pluginDetailMarkdown({ status: "found", origin: "readme", path: "", markdown: "" }, false)).toBeUndefined()
+		expect(pluginDetailMarkdown({ status: "found", origin: "readme", path: "", markdown: "   \n\n  " }, false)).toBeUndefined()
 		expect(pluginDetailMarkdown({ status: "none" }, false)).toBeUndefined()
 		expect(pluginDetailMarkdown(undefined, false)).toBeUndefined()
 		expect(pluginDetailMarkdown({ status: "found", origin: "readme", path: "/README.md", markdown: doc }, true)).toBeUndefined()

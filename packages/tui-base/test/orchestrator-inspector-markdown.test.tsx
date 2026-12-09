@@ -8,6 +8,8 @@
  * consumed, text present.
  */
 import { beforeAll, describe, expect, test } from "bun:test"
+import { createSignal } from "solid-js"
+import { SyntaxStyle } from "@opentui/core"
 import { testRender } from "@opentui/solid"
 import {
 	FALLBACK_THEME,
@@ -182,5 +184,80 @@ describe("Orchestrator inspector markdown rendering", () => {
 		expect(plan.join("\n")).toContain("Notes with `code` span")
 		const replies = buildInspectorTabLines("replies", state)
 		expect(replies.some((l) => l === `  ${REPLY_MD}`)).toBe(true)
+	})
+
+	test("compat: buildInspectorTabLines keeps multiline chrome lines unsplit like pre-fix projection", () => {
+		const state = foldWithMarkdown().getState()
+		state.lastError = "line1\nline2"
+		const activity = buildInspectorTabLines("activity", state)
+		expect(activity.some((l) => l.includes("line1\nline2"))).toBe(true)
+	})
+
+	test("reactivity & scroll: live state ticks reuse fallback SyntaxStyle and preserve bottom scroll", async () => {
+		let fromStylesCalls = 0
+		const origFromStyles = SyntaxStyle.fromStyles
+		SyntaxStyle.fromStyles = function (...args) {
+			fromStylesCalls += 1
+			return origFromStyles.apply(this, args)
+		}
+		const fold = foldWithMarkdown()
+		const longPlan = Array.from(
+			{ length: 15 },
+			(_, i) => `## Section ${i + 1}\n\nParagraph ${i + 1} with **bold**.\n\n- item ${i + 1}`,
+		).join("\n\n")
+		fold.applyEvent({
+			seq: 3,
+			time: 3000,
+			type: ORCHESTRATOR_ROLE_RECORD,
+			data: {
+				role: "planner",
+				prev: "planner",
+				reason: "new-turn",
+				plan: longPlan,
+				notes: "## End\n\nFINAL_MARKER_999",
+				reviewRound: 2,
+				selection: { provider: "a", model: "m" },
+			},
+		})
+		const [tick, setTick] = createSignal(0)
+		const setup = await testRender(
+			() => (
+				<Keymap.Provider config={keymapConfig}>
+					<Harness
+						state={() => {
+							void tick()
+							return fold.getState()
+						}}
+					/>
+				</Keymap.Provider>
+			),
+			{ width: 100, height: 24 },
+		)
+		try {
+			openOrchestratorInspector()
+			const settle = async (rounds: number) => {
+				for (let i = 0; i < rounds; i += 1) {
+					await new Promise((resolve) => setTimeout(resolve, 10))
+					await setup.renderOnce()
+				}
+			}
+			await settle(8)
+			const callsAfterOpen = fromStylesCalls
+			expect(callsAfterOpen).toBe(1)
+
+			setup.mockInput.pressKey("G", { shift: true })
+			await settle(6)
+			expect(setup.captureCharFrame()).toContain("FINAL_MARKER_999")
+
+			for (let i = 1; i <= 4; i += 1) {
+				setTick(i)
+				await settle(2)
+			}
+			expect(fromStylesCalls).toBe(callsAfterOpen)
+			expect(setup.captureCharFrame()).toContain("FINAL_MARKER_999")
+		} finally {
+			SyntaxStyle.fromStyles = origFromStyles
+			setup.renderer.destroy()
+		}
 	})
 })

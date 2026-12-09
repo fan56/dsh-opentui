@@ -7,7 +7,7 @@
  * - 2: `Phase Replies` (chronological phase cards, metrics, replies & summaries)
  * - 3: `Activity & Timeline` (Planner vs Executor tool totals + full role switch log)
  */
-import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount, type JSX } from "solid-js"
+import { For, Index, Show, createEffect, createMemo, createSignal, onCleanup, onMount, type JSX } from "solid-js"
 import { useRenderer, useTerminalDimensions } from "@opentui/solid"
 import { SyntaxStyle, type ScrollBoxRenderable } from "@opentui/core"
 import {
@@ -24,7 +24,7 @@ import { selectionModelLabel, sortedToolPairs } from "./orchestrator-state"
 import { formatOrchestratorDuration, reasonLocaleKey } from "./orchestrator-cards"
 import { Keymap } from "../../context/keymap"
 import { t } from "../../i18n"
-import { useThemeOptional, useThemesOptional } from "../../context/theme"
+import { createSyntaxStyleMemo, useThemeOptional, useThemesOptional } from "../../context/theme"
 
 export type InspectorTabId = "plan" | "replies" | "activity"
 
@@ -236,8 +236,9 @@ export function buildInspectorTabSegments(tab: InspectorTabId, state: Orchestrat
  */
 export function buildInspectorTabLines(tab: InspectorTabId, state: OrchestratorState): string[] {
 	return buildInspectorTabSegments(tab, state).flatMap((seg) => {
+		if (seg.kind !== "md") return [seg.text]
 		const lines = seg.text.split("\n")
-		if (seg.kind === "md" && seg.padLeft !== undefined) {
+		if (seg.padLeft !== undefined) {
 			const pad = " ".repeat(seg.padLeft)
 			return lines.map((l) => `${pad}${l}`)
 		}
@@ -262,8 +263,12 @@ function OrchestratorInspectorBody(props: {
 	const segments = createMemo(() => buildInspectorTabSegments(tab(), props.state()))
 	// Same fallback chain as the transcript: host themes win, else a bare
 	// native-scene style keeps markdown syntax highlights working in hosts
-	// without the theme provider.
-	const syntaxStyle = () => themes?.currentSyntax() ?? SyntaxStyle.fromStyles({}, renderer.nativeScene)
+	// without the theme provider (memoized so native SyntaxStyle handles aren't
+	// recreated & leaked across reactive reads).
+	const fallbackSyntax = themes
+		? undefined
+		: createSyntaxStyleMemo(() => SyntaxStyle.fromStyles({}, renderer.nativeScene))
+	const syntaxStyle = () => themes?.currentSyntax() ?? fallbackSyntax!()
 
 	function switchTab(next: InspectorTabId): void {
 		if (next === tab()) return
@@ -356,21 +361,21 @@ function OrchestratorInspectorBody(props: {
 					height={bodyRows()}
 					width={bodyWidth()}
 				>
-					<For each={segments()}>
+					<Index each={segments()}>
 						{(seg) => (
 							<Show
-								when={seg.kind === "md"}
+								when={seg().kind === "md"}
 								fallback={
-									<text fg={seg.accent === true ? accent() : base()} wrapMode="word">
-										{seg.text === "" ? " " : seg.text}
+									<text fg={seg().accent === true ? accent() : base()} wrapMode="word">
+										{seg().text === "" ? " " : seg().text}
 									</text>
 								}
 							>
-								<box paddingLeft={seg.padLeft ?? 0} flexDirection="column">
+								<box paddingLeft={seg().padLeft ?? 0} flexDirection="column" flexShrink={0}>
 									<markdown
 										// Agent-authored plan / notes / replies / summaries —
 										// the same markdown face the orchestrator cards use.
-										content={seg.text}
+										content={seg().text}
 										streaming={false}
 										internalBlockMode="top-level"
 										tableOptions={{ style: "grid", cellPaddingX: 1 }}
@@ -380,7 +385,7 @@ function OrchestratorInspectorBody(props: {
 								</box>
 							</Show>
 						)}
-					</For>
+					</Index>
 				</scrollbox>
 			</PanelBody>
 			<PanelActions hint={t("orchestrator.view.footer")} />

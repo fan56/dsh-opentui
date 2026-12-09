@@ -44,7 +44,7 @@ import { Keymap } from "../../context/keymap"
 import { t } from "../../i18n"
 import { useDialog } from "../../ui/dialog"
 import { DialogConfirm } from "../../ui/dialog-confirm"
-import { useThemeOptional, useThemesOptional } from "../../context/theme"
+import { createSyntaxStyleMemo, useThemeOptional, useThemesOptional } from "../../context/theme"
 import { successColor, warningColor } from "../../skin/semantic"
 import { createPluginWriteConfirm } from "../../seams/session"
 import type {
@@ -401,7 +401,7 @@ export function pluginDetailLines(detail: SeamPluginDetail | undefined, loading:
  */
 export function pluginDetailMarkdown(detail: SeamPluginDetail | undefined, loading: boolean): string | undefined {
 	if (loading || detail === undefined || detail.status !== "found") return undefined
-	return detail.markdown !== "" ? detail.markdown : undefined
+	return detail.markdown.trim() !== "" ? detail.markdown : undefined
 }
 
 /**
@@ -436,8 +436,12 @@ function PluginsPanelBody(props: {
 	const dialog = useDialog()
 	const dimensions = useTerminalDimensions()
 	// Transcript's syntax-style fallback chain: host themes win, else a bare
-	// native-scene style keeps markdown highlights working.
-	const detailSyntaxStyle = () => themes?.currentSyntax() ?? SyntaxStyle.fromStyles({}, renderer.nativeScene)
+	// native-scene style keeps markdown highlights working (memoized so native
+	// SyntaxStyle handles aren't recreated & leaked across reactive reads).
+	const fallbackDetailSyntax = themes
+		? undefined
+		: createSyntaxStyleMemo(() => SyntaxStyle.fromStyles({}, renderer.nativeScene))
+	const detailSyntaxStyle = () => themes?.currentSyntax() ?? fallbackDetailSyntax!()
 
 	const [filterOpen, setFilterOpen] = createSignal(false)
 	const [filter, setFilter] = createSignal("")
@@ -1105,6 +1109,31 @@ function PluginsPanelBody(props: {
 				? `${toggleLabel()}  ·  ${removeLabel()}  ·  ${t("panel.plugins.inspector.actionInstall")}${cancelArmed() ? `  ·  ${t("panel.plugins.inspector.actionCancelInstall")}` : ""}`
 				: t("panel.plugins.inspector.actionInstall")
 
+		const detailMarkdown = createMemo(() => pluginDetailMarkdown(detail(), detailLoading()))
+		const renderDetailContent = () => (
+			<Show
+				when={detailMarkdown()}
+				fallback={
+					<text fg={mutedFg()} wrapMode="word">
+						{detail() !== undefined || detailLoading() || row() !== undefined
+							? pluginDetailLines(detail(), detailLoading()).join("\n")
+							: ""}
+					</text>
+				}
+			>
+				{(md) => (
+					<markdown
+						content={md()}
+						streaming={false}
+						internalBlockMode="top-level"
+						tableOptions={{ style: "grid", cellPaddingX: 1 }}
+						syntaxStyle={detailSyntaxStyle()}
+						fg={mutedFg()}
+					/>
+				)}
+			</Show>
+		)
+
 		return (
 			<box
 				flexGrow={1}
@@ -1131,27 +1160,7 @@ function PluginsPanelBody(props: {
 								height={detailViewportRows()}
 								width={Math.max(16, paneW() - 1)}
 							>
-								<Show
-									when={pluginDetailMarkdown(detail(), detailLoading())}
-									fallback={
-										<text fg={mutedFg()} wrapMode="word">
-											{detail() !== undefined || detailLoading() || row() !== undefined
-												? pluginDetailLines(detail(), detailLoading()).join("\n")
-												: ""}
-										</text>
-									}
-								>
-									{(md) => (
-										<markdown
-											content={md()}
-											streaming={false}
-											internalBlockMode="top-level"
-											tableOptions={{ style: "grid", cellPaddingX: 1 }}
-											syntaxStyle={detailSyntaxStyle()}
-											fg={mutedFg()}
-										/>
-									)}
-								</Show>
+								{renderDetailContent()}
 							</scrollbox>
 							<box height={1} flexShrink={0}>
 								<text fg={baseFg()} wrapMode="none">
@@ -1206,43 +1215,7 @@ function PluginsPanelBody(props: {
 						height={detailViewportRows()}
 						width={Math.max(16, paneW() - 1)}
 					>
-						<Show
-							when={pluginDetailMarkdown(detail(), detailLoading())}
-							fallback={
-								<Show
-									when={pluginDetailMarkdown(detail(), detailLoading())}
-									fallback={
-										<text fg={mutedFg()} wrapMode="word">
-											{detail() !== undefined || detailLoading() || row() !== undefined
-												? pluginDetailLines(detail(), detailLoading()).join("\n")
-												: ""}
-										</text>
-									}
-								>
-									{(md) => (
-										<markdown
-											content={md()}
-											streaming={false}
-											internalBlockMode="top-level"
-											tableOptions={{ style: "grid", cellPaddingX: 1 }}
-											syntaxStyle={detailSyntaxStyle()}
-											fg={mutedFg()}
-										/>
-									)}
-								</Show>
-							}
-						>
-							{(md) => (
-								<markdown
-									content={md()}
-									streaming={false}
-									internalBlockMode="top-level"
-									tableOptions={{ style: "grid", cellPaddingX: 1 }}
-									syntaxStyle={detailSyntaxStyle()}
-									fg={mutedFg()}
-								/>
-							)}
-						</Show>
+						{renderDetailContent()}
 					</scrollbox>
 
 					{/* Region 3c: Context Actions */}
