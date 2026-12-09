@@ -20,6 +20,7 @@ import {
   formatSkippedCompanionsWarning,
   normalizeVersion,
   queryDistTagLatest,
+  queryDistTagLatestAsync,
   queryDistTagLatestBatch,
   selectCompanions,
 } from '../scripts/lib/inproc-companions.mjs'
@@ -215,6 +216,18 @@ describe('queryDistTagLatest', () => {
     expect(queryDistTagLatest('x', { exec: () => { throw new Error('offline') } })).toBeNull()
     expect(queryDistTagLatest('x', { exec: () => 'not json' })).toBeNull()
     expect(queryDistTagLatest('x', { exec: () => '{}' })).toBeNull()
+  })
+
+  test('npm 12 array-shaped dist-tags output unwraps (sync and async)', async () => {
+    // npm 12 wraps `npm view --json` in an array; npm 11 returns the bare
+    // object. Entries are picked like normalizeDistTagsJson: prefer the last
+    // one carrying `latest`, junk entries ignored.
+    expect(queryDistTagLatest('x', { exec: () => '[{"latest":"v0.21.0"}]' })).toBe('0.21.0')
+    expect(queryDistTagLatest('x', { exec: () => '[{"latest":"0.9.0"},{"latest":"v0.21.0"}]' })).toBe('0.21.0')
+    expect(queryDistTagLatest('x', { exec: () => '[{"latest":"v0.21.0"},{}]' })).toBe('0.21.0')
+    expect(queryDistTagLatest('x', { exec: () => '[null,"junk",{"latest":"v0.21.0"}]' })).toBe('0.21.0')
+    expect(queryDistTagLatest('x', { exec: () => '[{}]' })).toBeNull()
+    await expect(queryDistTagLatestAsync('x', { exec: async () => '[{"latest":"v0.21.0"}]' })).resolves.toBe('0.21.0')
   })
 })
 
