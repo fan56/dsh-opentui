@@ -93,6 +93,22 @@ function Harness(props: { state: () => OrchestratorState }) {
 	)
 }
 
+/** Markdown blocks paint asynchronously — poll the frame for the expected
+ * text (bounded) instead of a fixed settle; assertions keep their strings. */
+async function frameUntil(
+	setup: Awaited<ReturnType<typeof testRender>>,
+	text: string,
+	tries = 40,
+): Promise<string> {
+	let frame = setup.captureCharFrame()
+	for (let i = 0; i < tries && !frame.includes(text); i += 1) {
+		await new Promise((resolveTick) => setTimeout(resolveTick, 10))
+		await setup.renderOnce()
+		frame = setup.captureCharFrame()
+	}
+	return frame
+}
+
 describe("Orchestrator inspector markdown rendering", () => {
 	test("inspector plan tab renders markdown (markers consumed), not raw text", async () => {
 		const fold = foldWithMarkdown()
@@ -113,7 +129,7 @@ describe("Orchestrator inspector markdown rendering", () => {
 				}
 			}
 			await settle(8)
-			const frame = setup.captureCharFrame()
+			const frame = await frameUntil(setup, "Step A")
 			// Panel is up and the plan content is visible…
 			expect(frame).toContain("Steps")
 			expect(frame).toContain("Step A")
@@ -148,8 +164,7 @@ describe("Orchestrator inspector markdown rendering", () => {
 			// Switch to tab 2 (Phase Replies)
 			setup.mockInput.pressKey("2")
 			await settle(8)
-			const frame = setup.captureCharFrame()
-			expect(frame).toContain("Reply with")
+			const frame = await frameUntil(setup, "Reply with")
 			expect(frame).toContain("bold")
 			expect(frame).toContain("code")
 			expect(frame).not.toContain("**bold**")
@@ -256,7 +271,7 @@ describe("Orchestrator inspector markdown rendering", () => {
 				await settle(2)
 			}
 			expect(fromStylesCalls).toBe(callsAfterOpen)
-			expect(setup.captureCharFrame()).toContain("FINAL_MARKER_999")
+			expect(await frameUntil(setup, "FINAL_MARKER_999")).toContain("FINAL_MARKER_999")
 		} finally {
 			SyntaxStyle.fromStyles = origFromStyles
 			setup.renderer.destroy()
