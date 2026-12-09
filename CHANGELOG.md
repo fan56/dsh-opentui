@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-09
+
+### Changed
+
+- `dsh-opentui upgrade` now resolves the dist-tag across a registry candidate chain until one source answers: an explicit `DSH_UPGRADE_REGISTRY` first, then a per-scope `@aiwayds:registry`, then npm's own configured registry (mirrors keep working), then the official registry.npmjs.org unconditionally. The first source that resolves also serves the install (pinned via `--registry`; npm verifies tarball integrity), and a failed install retries once against the official registry — registry configuration can no longer block an upgrade.
+- `npm i -g` installs are bounded (180s) so a hung mirror cannot starve the automatic official-registry retry; `npm config` reads use the tighter local-config budget.
+
+### Fixed
+
+- Fix `dsh-opentui upgrade` reporting "没有 'latest' dist-tag" against perfectly-good metadata: some npm builds print the dist-tags record array-wrapped (`[{ latest, ... }]`) and the bare-object reader rejected it (user-reproduced). Both shapes resolve.
+- Fix the trailing-slash official registry (`https://registry.npmjs.org/`, what `npm config get registry` usually prints) duplicating the automatic official retry.
+- Harden registry handling end-to-end: `npm config` output validation, `spawnSync` signal/`status: null` exit formatting, credential redaction for `@`-containing passwords and thrown errors, prototype-safe dist-tags key lookup, candidate dedup across case/whitespace/port variants.
+
 ## [1.0.0] - 2026-12-09
 
 ### Changed
