@@ -1,5 +1,7 @@
 # Release: publish @aiwayds/dsh-opentui to npm and create the matching GitHub
-# Release when a v* tag is pushed (workflow_dispatch re-runs an existing tag).
+# Release when a version tag is pushed (workflow_dispatch re-runs an existing
+# tag). Dist-tag policy: `v<version>` -> npm latest · `<version>` (no v) -> npm
+# next (see the trigger comment).
 #
 # Shape copied from fan56/dsh-cron/.github/workflows/release.yml: named gates
 # before the publish, an idempotent publish (an already-published version is a
@@ -21,11 +23,14 @@ name: Release
 
 on:
   push:
-    tags: ['v*']
+    # Dist-tag policy (2026-12-09): the `v` prefix is the latest/next switch.
+    # `v1.2.3` publishes to npm latest; `1.2.3` (no v — the prerelease/rc line)
+    # publishes to npm next. Both shapes trigger this workflow.
+    tags: ['v*', '[0-9]*']
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Existing v* tag to (re)publish, e.g. v0.18.2'
+        description: 'Existing tag to (re)publish, e.g. v0.18.2'
         required: true
         type: string
 
@@ -63,9 +68,16 @@ jobs:
 
       - name: Validate the tag
         run: |
+          # `v<version>` (npm latest) or `<version>` (npm next, the
+          # prerelease/rc line — see the dist-tag policy at the trigger).
           case "$TAG" in
-            v[0-9]*) ;;
-            *) echo "::error::tag '$TAG' must look like v<version>"; exit 1 ;;
+            v[0-9]*|[0-9]*) ;;
+            *) echo "::error::tag '$TAG' must look like v<version> or <version>"; exit 1 ;;
+          esac
+          # The v prefix means latest: a prerelease suffix must never ride it,
+          # or `v1.2.3-rc.1` would move npm latest to an rc.
+          case "$TAG" in
+            v[0-9]*-*) echo "::error::tag '$TAG': prerelease versions publish to npm next — drop the v prefix"; exit 1 ;;
           esac
           if [ "${{ github.event_name }}" = 'workflow_dispatch' ]; then
             git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null \
@@ -186,11 +198,12 @@ jobs:
         # follow-up errors 403/404) is left to the verify step to decide.
         run: |
           TAG_VERSION="${TAG#v}"
-          # Prerelease tags never move `latest`:
-          # v1.2.3 -> latest · v1.2.3-rc.1 -> next.
-          case "$TAG_VERSION" in
-            *-*) NPM_TAG=next ;;
-            *) NPM_TAG=latest ;;
+          # Dist-tag policy: the `v` prefix is the switch, not the prerelease
+          # suffix — v1.2.3 -> latest · 1.2.3 / 1.2.3-rc.1 (no v) -> next.
+          # The validate step already refuses a prerelease suffix behind `v`.
+          case "$TAG" in
+            v*) NPM_TAG=latest ;;
+            *)  NPM_TAG=next ;;
           esac
           echo "npm dist-tag: $NPM_TAG"
           # Auth preflight. --registry is explicit because npm run from
@@ -293,8 +306,9 @@ jobs:
         if: steps.check.outputs.exists != 'true'
         run: |
           # Notes are generated from the commits/PRs since the previous tag.
-          # A hyphenated tag is a prerelease and must not become "Latest".
+          # A tag without the v prefix (the npm-next line) is a prerelease and
+          # must not become the repo's "Latest" release either.
           case "$TAG" in
-            *-*) gh release create "$TAG" -R "$GITHUB_REPOSITORY" --title "$TAG" --generate-notes --prerelease ;;
-            *)   gh release create "$TAG" -R "$GITHUB_REPOSITORY" --title "$TAG" --generate-notes ;;
+            v*) gh release create "$TAG" -R "$GITHUB_REPOSITORY" --title "$TAG" --generate-notes ;;
+            *)  gh release create "$TAG" -R "$GITHUB_REPOSITORY" --title "$TAG" --generate-notes --prerelease ;;
           esac
