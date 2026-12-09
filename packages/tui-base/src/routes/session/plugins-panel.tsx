@@ -28,8 +28,8 @@
  */
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, type Accessor, type JSX } from "solid-js"
 import type { InputRenderable, ScrollBoxRenderable } from "@opentui/core"
-import { TextAttributes } from "@opentui/core"
-import { useTerminalDimensions } from "@opentui/solid"
+import { SyntaxStyle, TextAttributes } from "@opentui/core"
+import { useRenderer, useTerminalDimensions } from "@opentui/solid"
 import {
 	PanelActions,
 	PanelBody,
@@ -44,7 +44,7 @@ import { Keymap } from "../../context/keymap"
 import { t } from "../../i18n"
 import { useDialog } from "../../ui/dialog"
 import { DialogConfirm } from "../../ui/dialog-confirm"
-import { useThemeOptional } from "../../context/theme"
+import { useThemeOptional, useThemesOptional } from "../../context/theme"
 import { successColor, warningColor } from "../../skin/semantic"
 import { createPluginWriteConfirm } from "../../seams/session"
 import type {
@@ -394,6 +394,17 @@ export function pluginDetailLines(detail: SeamPluginDetail | undefined, loading:
 }
 
 /**
+ * Raw detail markdown when a document is actually present — the inspector pane
+ * renders it through `<markdown>` (same face as the transcript) instead of the
+ * header-stripped plain text. `undefined` for loading / unavailable / none
+ * states, which stay plain state lines (`pluginDetailLines`).
+ */
+export function pluginDetailMarkdown(detail: SeamPluginDetail | undefined, loading: boolean): string | undefined {
+	if (loading || detail === undefined || detail.status !== "found") return undefined
+	return detail.markdown !== "" ? detail.markdown : undefined
+}
+
+/**
  * Reactive visibility of the honest-degrade banner (W2-2 C-1).
  */
 export function createDegradedMemo(
@@ -419,9 +430,14 @@ function PluginsPanelBody(props: {
 	onRequestClose: () => void
 }): JSX.Element {
 	const theme = useThemeOptional()
+	const themes = useThemesOptional()
+	const renderer = useRenderer()
 	const kitTheme = usePanelTheme()
 	const dialog = useDialog()
 	const dimensions = useTerminalDimensions()
+	// Transcript's syntax-style fallback chain: host themes win, else a bare
+	// native-scene style keeps markdown highlights working.
+	const detailSyntaxStyle = () => themes?.currentSyntax() ?? SyntaxStyle.fromStyles({}, renderer.nativeScene)
 
 	const [filterOpen, setFilterOpen] = createSignal(false)
 	const [filter, setFilter] = createSignal("")
@@ -1115,11 +1131,27 @@ function PluginsPanelBody(props: {
 								height={detailViewportRows()}
 								width={Math.max(16, paneW() - 1)}
 							>
-								<text fg={mutedFg()} wrapMode="word">
-									{detail() !== undefined || detailLoading() || row() !== undefined
-										? pluginDetailLines(detail(), detailLoading()).join("\n")
-										: ""}
-								</text>
+								<Show
+									when={pluginDetailMarkdown(detail(), detailLoading())}
+									fallback={
+										<text fg={mutedFg()} wrapMode="word">
+											{detail() !== undefined || detailLoading() || row() !== undefined
+												? pluginDetailLines(detail(), detailLoading()).join("\n")
+												: ""}
+										</text>
+									}
+								>
+									{(md) => (
+										<markdown
+											content={md()}
+											streaming={false}
+											internalBlockMode="top-level"
+											tableOptions={{ style: "grid", cellPaddingX: 1 }}
+											syntaxStyle={detailSyntaxStyle()}
+											fg={mutedFg()}
+										/>
+									)}
+								</Show>
 							</scrollbox>
 							<box height={1} flexShrink={0}>
 								<text fg={baseFg()} wrapMode="none">
@@ -1174,11 +1206,43 @@ function PluginsPanelBody(props: {
 						height={detailViewportRows()}
 						width={Math.max(16, paneW() - 1)}
 					>
-						<text fg={mutedFg()} wrapMode="word">
-							{detail() !== undefined || detailLoading() || row() !== undefined
-								? pluginDetailLines(detail(), detailLoading()).join("\n")
-								: ""}
-						</text>
+						<Show
+							when={pluginDetailMarkdown(detail(), detailLoading())}
+							fallback={
+								<Show
+									when={pluginDetailMarkdown(detail(), detailLoading())}
+									fallback={
+										<text fg={mutedFg()} wrapMode="word">
+											{detail() !== undefined || detailLoading() || row() !== undefined
+												? pluginDetailLines(detail(), detailLoading()).join("\n")
+												: ""}
+										</text>
+									}
+								>
+									{(md) => (
+										<markdown
+											content={md()}
+											streaming={false}
+											internalBlockMode="top-level"
+											tableOptions={{ style: "grid", cellPaddingX: 1 }}
+											syntaxStyle={detailSyntaxStyle()}
+											fg={mutedFg()}
+										/>
+									)}
+								</Show>
+							}
+						>
+							{(md) => (
+								<markdown
+									content={md()}
+									streaming={false}
+									internalBlockMode="top-level"
+									tableOptions={{ style: "grid", cellPaddingX: 1 }}
+									syntaxStyle={detailSyntaxStyle()}
+									fg={mutedFg()}
+								/>
+							)}
+						</Show>
 					</scrollbox>
 
 					{/* Region 3c: Context Actions */}
