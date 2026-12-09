@@ -14,13 +14,18 @@ import {
   findLinkedGlobalInstall,
   formatUpgradeUsage,
   globalPackagePaths,
+  buildRegistryCandidates,
+  captureNpmRegistry,
   isGlobalInstall,
+  normalizeDistTagsJson,
   npmInstallCommand,
   npmViewArgs,
+  OFFICIAL_REGISTRY,
   PACKAGE_NAME,
   parseUpgradeArgs,
   planUpgrade,
   resolveTargetVersion,
+  resolveTargetVersionWithFallback,
   runUpgrade,
   verifyInstalledVersion,
 } from '../scripts/upgrade.mjs'
@@ -34,8 +39,13 @@ const PREFIX = '/opt/fake-global'
 const GLOBAL_ROOT = join(PREFIX, 'lib', 'node_modules', PACKAGE_NAME)
 const SOURCE_ROOT = '/src/dsh-opentui'
 
-type Result = { status: number; stdout?: string; stderr?: string; error?: Error }
+type Result = { status: number | null; signal?: string | null; stdout?: string; stderr?: string; error?: Error }
 type Call = { cmd: string; args: string[]; opts?: Record<string, unknown> }
+
+function flagValue(args: string[], flag: string): string | undefined {
+  const idx = args.indexOf(flag)
+  return idx >= 0 ? args[idx + 1] : undefined
+}
 
 function harness(opts: {
   runningRoot?: string
@@ -46,11 +56,20 @@ function harness(opts: {
   prefixStatus?: number
   prefixError?: Error
   prefixStdout?: string
-  installStatus?: number
+  installStatus?: number | null
+  installSignal?: string | null
+  installError?: Error
+  installThrow?: Error
   installStdout?: string
   installStderr?: string
   installedVersion?: string
   env?: Record<string, string>
+  configRegistry?: string
+  configStatus?: number
+  configError?: Error
+  scopeRegistry?: string
+  viewFailFor?: string[]
+  installFailFor?: string[]
 } = {}) {
   const runningRoot = opts.runningRoot ?? GLOBAL_ROOT
   const prefix = opts.prefix ?? PREFIX
@@ -66,18 +85,49 @@ function harness(opts: {
     calls.push({ cmd, args, opts: execOpts })
     if (cmd !== 'npm') throw new Error(`unexpected command: ${cmd}`)
     switch (args[0]) {
-      case 'view':
+      case 'view': {
         if (opts.viewError) return { status: 1, stdout: '', error: opts.viewError }
+        const reg = flagValue(args, '--registry')
+        if (reg && opts.viewFailFor?.includes(reg)) return { status: 1, stdout: '' }
         if ((opts.viewStatus ?? 0) !== 0) return { status: opts.viewStatus ?? 1, stdout: '' }
         return { status: 0, stdout: JSON.stringify(tags) }
+      }
+      case 'config':
+        if (args[2] === '@aiwayds:registry' && opts.scopeRegistry !== undefined) {
+          return { status: 0, stdout: `${opts.scopeRegistry}\n` }
+        }
+        if (opts.configError) return { status: null, stdout: '', error: opts.configError }
+        if ((opts.configStatus ?? 0) !== 0) return { status: opts.configStatus ?? 1, stdout: `${opts.configRegistry ?? 'https://registry.npmjs.org/'}\n` }
+        return { status: 0, stdout: `${opts.configRegistry ?? 'https://registry.npmjs.org'}\n` }
       case 'prefix':
         if (opts.prefixError) return { status: 1, stdout: '', error: opts.prefixError }
         if ((opts.prefixStatus ?? 0) !== 0) return { status: opts.prefixStatus ?? 1, stdout: '' }
         return { status: 0, stdout: `${opts.prefixStdout ?? prefix}\n` }
-      case 'i':
+      case 'i': {
+        if (opts.installThrow) throw opts.installThrow
+        if (opts.installError) {
+          return {
+            status: opts.installStatus ?? null,
+            stdout: opts.installStdout ?? '',
+            stderr: opts.installStderr ?? '',
+            error: opts.installError,
+          }
+        }
+        const reg = flagValue(args, '--registry')
+        if (reg && opts.installFailFor?.includes(reg)) return { status: 1, stdout: '', stderr: 'tarball 404' }
+        const status = opts.installStatus !== undefined ? opts.installStatus : 0
+        if (status !== 0) {
+          return {
+            status,
+            signal: opts.installSignal ?? null,
+            stdout: opts.installStdout ?? '',
+            stderr: opts.installStderr ?? '',
+          }
+        }
         installed = true
         installedSpec = args[2]?.slice(PACKAGE_NAME.length + 1)
-        return { status: opts.installStatus ?? 0, stdout: opts.installStdout ?? '', stderr: opts.installStderr ?? '' }
+        return { status: 0, stdout: opts.installStdout ?? '', stderr: opts.installStderr ?? '' }
+      }
       default:
         throw new Error(`unexpected npm command: ${args[0]}`)
     }
@@ -254,10 +304,11 @@ describe('runUpgrade: target newer than current', () => {
     const h = harness()
     const code = await runUpgrade([], h.ctx)
     expect(code).toBe(0)
-    expect(viewCall(h.calls)?.args).toEqual(['view', PACKAGE_NAME, 'dist-tags', '--json'])
-    expect(installCall(h.calls)?.args).toEqual(['i', '-g', `${PACKAGE_NAME}@${TARGET}`])
-    expect(installCall(h.calls)?.opts).toEqual({ stdio: ['ignore', 'pipe', 'pipe'], encoding: 'utf8' })
-    // view -> prefix (precheck) -> install -> prefix (verify); no companions/provision.
+    // The chain pins the resolved source explicitly (here: config default = official).
+    expect(viewCall(h.calls)?.args).toEqual(['view', PACKAGE_NAME, 'dist-tags', '--json', '--registry', OFFICIAL_REGISTRY])
+    expect(installCall(h.calls)?.args).toEqual(['i', '-g', `${PACKAGE_NAME}@${TARGET}`, '--registry', OFFICIAL_REGISTRY])
+    expect(installCall(h.calls)?.opts).toEqual({ stdio: ['ignore', 'pipe', 'pipe'], encoding: 'utf8', timeout: 180_000 })
+    // config -> view -> prefix (precheck) -> install -> prefix (verify).
     expect(h.calls.filter((c) => c.args[0] === 'prefix')).toHaveLength(2)
     expect(h.outLines.join('\n')).toContain('升级完成，退出并重新运行')
     expect(h.errLines).toEqual([])
@@ -321,11 +372,14 @@ describe('runUpgrade: no install branches', () => {
     expect(installCall(h.calls)).toBeUndefined()
   })
 
-  test('a thrown registry query names npm\'s OWN configured registry, not a hardcoded public URL', async () => {
+  test('every registry candidate failing lists each candidate in one error', async () => {
     const h = harness({ viewError: new Error('network down') })
     expect(await runUpgrade([], h.ctx)).toBe(1)
-    expect(h.errLines.join('\n')).toContain('npm 自身配置的 registry')
-    expect(h.errLines.join('\n')).not.toContain('registry.npmjs.org')
+    const joined = h.errLines.join('\n')
+    expect(joined).toContain('按顺序试过')
+    // The chain (config default -> official) is named so the user can see
+    // exactly which sources were tried, in order.
+    expect(joined).toContain('https://registry.npmjs.org')
     expect(installCall(h.calls)).toBeUndefined()
   })
 
@@ -342,15 +396,15 @@ describe('runUpgrade: no install branches', () => {
   test('--tag beta resolves the beta dist-tag and installs that version', async () => {
     const h = harness()
     expect(await runUpgrade(['--tag', 'beta'], h.ctx)).toBe(0)
-    expect(viewCall(h.calls)?.args).toEqual(['view', PACKAGE_NAME, 'dist-tags', '--json'])
-    expect(installCall(h.calls)?.args).toEqual(['i', '-g', `${PACKAGE_NAME}@${BETA}`])
+    expect(viewCall(h.calls)?.args).toEqual(['view', PACKAGE_NAME, 'dist-tags', '--json', '--registry', OFFICIAL_REGISTRY])
+    expect(installCall(h.calls)?.args).toEqual(['i', '-g', `${PACKAGE_NAME}@${BETA}`, '--registry', OFFICIAL_REGISTRY])
     expect(h.outLines.join('\n')).toContain('beta')
   })
 
   test('--tag=beta (inline form) resolves the same dist-tag', async () => {
     const h = harness()
     expect(await runUpgrade(['--tag=beta'], h.ctx)).toBe(0)
-    expect(installCall(h.calls)?.args).toEqual(['i', '-g', `${PACKAGE_NAME}@${BETA}`])
+    expect(installCall(h.calls)?.args).toEqual(['i', '-g', `${PACKAGE_NAME}@${BETA}`, '--registry', OFFICIAL_REGISTRY])
   })
 
   test('the --tag value is a JSON key only and never enters npm view argv', async () => {
@@ -359,7 +413,7 @@ describe('runUpgrade: no install branches', () => {
       expect(await runUpgrade(['--tag', tag], h.ctx)).toBe(0)
       const argv = viewCall(h.calls)!.args.join(' ')
       expect(argv).not.toContain(tag)
-      expect(argv).toBe(`view ${PACKAGE_NAME} dist-tags --json`)
+      expect(argv).toBe(`view ${PACKAGE_NAME} dist-tags --json --registry ${OFFICIAL_REGISTRY}`)
     }
   })
 
@@ -394,7 +448,8 @@ describe('runUpgrade: no install branches', () => {
     // Blank is treated as unset: npm's own configured registry is used.
     const blank = harness({ env: { DSH_UPGRADE_REGISTRY: '  ' } })
     expect(await runUpgrade([], blank.ctx)).toBe(0)
-    expect(viewCall(blank.calls)?.args).toEqual(['view', PACKAGE_NAME, 'dist-tags', '--json'])
+    // Resolution pins the winning source explicitly (config default = official).
+    expect(viewCall(blank.calls)?.args).toEqual(['view', PACKAGE_NAME, 'dist-tags', '--json', '--registry', OFFICIAL_REGISTRY])
   })
 
   test('a failed prefix query exits 1 and NEVER installs, with a prefix-specific error', async () => {
@@ -553,5 +608,299 @@ describe('bin integration: upgrade help and usage errors', () => {
     const r = spawnSync('node', [binPath, 'upgrade', '--tag'], { encoding: 'utf8', timeout: 30_000 })
     expect(r.status).toBe(2)
     expect(r.stderr).toContain("option '--tag' requires a value")
+  })
+})
+
+// --- registry fallback chain (upgrade always succeeds) ----------------------
+
+describe('registry fallback chain', () => {
+  test('normalizeDistTagsJson accepts the array-wrapped shape some npm builds print', () => {
+    // User-reproduced: `npm view ... dist-tags --json` printed [{latest,next}]
+    // instead of the bare object — the bare-object-only reader reported
+    // "没有 'latest' dist-tag" against perfectly-good metadata.
+    expect(normalizeDistTagsJson([{ latest: TARGET, next: '1.0.0-rc2' }], 'latest')).toEqual({ latest: TARGET, next: '1.0.0-rc2' })
+    // multi-entry arrays: prefer the entry that carries the tag.
+    const multi = [{ beta: BETA }, { latest: TARGET }]
+    expect(normalizeDistTagsJson(multi, 'latest')).toEqual({ latest: TARGET })
+    expect(normalizeDistTagsJson(multi, 'beta')).toEqual({ beta: BETA })
+    expect(normalizeDistTagsJson('garbage', 'latest')).toEqual({})
+    expect(normalizeDistTagsJson(null, 'latest')).toEqual({})
+    // The old failing path now resolves end-to-end through resolveTargetVersion.
+    const stdout = JSON.stringify([{ latest: TARGET }])
+    expect(resolveTargetVersion({ exec: () => ({ status: 0, stdout }) })).toBe(TARGET)
+  })
+
+  test('buildRegistryCandidates: override first, config second, official always last, deduped', () => {
+    // Dedup ignores a trailing slash, but the FIRST-seen original string is
+    // preserved: an explicit override must be used byte-for-byte (display and
+    // redaction asserts depend on it).
+    expect(buildRegistryCandidates({ registry: 'https://a.test/', npmRegistry: 'https://b.test/' })).toEqual([
+      'https://a.test/',
+      'https://b.test/',
+      OFFICIAL_REGISTRY,
+    ])
+    // `npm config get registry` usually prints the slash form; it dedups
+    // against the official constant and its own (first-seen) form is kept.
+    expect(buildRegistryCandidates({ npmRegistry: 'https://registry.npmjs.org/' })).toEqual(['https://registry.npmjs.org/'])
+    // no override: config registry first, official still tried last
+    expect(buildRegistryCandidates({ npmRegistry: 'https://b.test/' })).toEqual(['https://b.test/', OFFICIAL_REGISTRY])
+    // override == official: official first, mirror fallback next (no duplicate official)
+    expect(buildRegistryCandidates({ registry: OFFICIAL_REGISTRY, npmRegistry: 'https://b.test/' })).toEqual([OFFICIAL_REGISTRY, 'https://b.test/'])
+    // nothing configured: official only
+    expect(buildRegistryCandidates({})).toEqual([OFFICIAL_REGISTRY])
+  })
+
+  test('captureNpmRegistry returns undefined on failure/empty (chain skips the link)', () => {
+    expect(captureNpmRegistry(() => ({ status: 0, stdout: 'https://b.test/\n' }))).toBe('https://b.test/')
+    expect(captureNpmRegistry(() => ({ status: 1, stdout: '' }))).toBeUndefined()
+    expect(captureNpmRegistry(() => { throw new Error('boom') })).toBeUndefined()
+    expect(captureNpmRegistry(() => ({ status: 0, stdout: 'not-a-url\n' }))).toBeUndefined()
+  })
+
+  test('resolveTargetVersionWithFallback: first candidate fails, official answers; winner URL comes back', () => {
+    const seen: string[] = []
+    const exec = (_cmd: string, args: string[]) => {
+      const reg = flagValue(args, '--registry')!
+      seen.push(reg)
+      if (reg === 'https://b.test/') return { status: 1, stdout: '' }
+      return { status: 0, stdout: JSON.stringify({ latest: TARGET }) }
+    }
+    const resolved = resolveTargetVersionWithFallback({ registry: undefined, npmRegistry: 'https://b.test/', exec })
+    expect(resolved).toEqual({ version: TARGET, registry: OFFICIAL_REGISTRY })
+    expect(seen).toEqual(['https://b.test/', OFFICIAL_REGISTRY])
+  })
+
+  test('resolveTargetVersionWithFallback: all candidates failing aggregates every reason', () => {
+    const exec = (_cmd: string, args: string[]) => {
+      const reg = flagValue(args, '--registry')!
+      return { status: 1, stdout: '', error: new Error(`down: ${reg}`) }
+    }
+    try {
+      resolveTargetVersionWithFallback({ registry: 'https://a.test/', npmRegistry: 'https://b.test/', exec })
+      throw new Error('should have thrown')
+    } catch (error) {
+      const message = (error as Error).message
+      expect(message).toContain('按顺序试过 3 个 registry 都拿不到')
+      expect(message).toContain('https://a.test/')
+      expect(message).toContain('https://b.test/')
+      expect(message).toContain(OFFICIAL_REGISTRY)
+      expect(message).toContain('DSH_UPGRADE_REGISTRY')
+    }
+  })
+
+  test('runUpgrade: configured mirror lacks the tag → official resolves, install pinned to official', async () => {
+    const h = harness({ configRegistry: 'https://registry.npmmirror.com/', viewFailFor: ['https://registry.npmmirror.com/'] })
+    const code = await runUpgrade([], h.ctx)
+    expect(code).toBe(0)
+    const views = h.calls.filter((c) => c.args[0] === 'view')
+    // tried the mirror first, then the official registry
+    expect(views).toHaveLength(2)
+    expect(views[0]!.args).toContain('https://registry.npmmirror.com/')
+    expect(views[1]!.args).toContain(OFFICIAL_REGISTRY)
+    expect(installCall(h.calls)?.args).toEqual(['i', '-g', `${PACKAGE_NAME}@${TARGET}`, '--registry', OFFICIAL_REGISTRY])
+    expect(h.outLines.join('\n')).toContain('升级完成')
+  })
+
+  test('runUpgrade: mirror resolves but tarball install fails → one automatic official retry', async () => {
+    const h = harness({
+      configRegistry: 'https://registry.npmmirror.com/',
+      installFailFor: ['https://registry.npmmirror.com/'],
+    })
+    const code = await runUpgrade([], h.ctx)
+    expect(code).toBe(0)
+    const installs = h.calls.filter((c) => c.args[0] === 'i')
+    expect(installs).toHaveLength(2)
+    expect(installs[0]!.args).toContain('https://registry.npmmirror.com/')
+    expect(installs[1]!.args).toContain(OFFICIAL_REGISTRY)
+    expect(h.errLines.join('\n')).toContain('自动改用官方源')
+    expect(h.outLines.join('\n')).toContain('升级完成')
+  })
+
+  test('a per-scope @aiwayds:registry outranks the global default (never bypassed by the chain)', () => {
+    expect(
+      buildRegistryCandidates({ npmScopeRegistry: 'https://scope.test/', npmRegistry: 'https://global.test/' }),
+    ).toEqual(['https://scope.test/', 'https://global.test/', OFFICIAL_REGISTRY])
+    // scope unset → chain unchanged
+    expect(buildRegistryCandidates({ npmRegistry: 'https://global.test/' })).toEqual(['https://global.test/', OFFICIAL_REGISTRY])
+  })
+
+  test('runUpgrade: scope registry resolves before the global default (pin preserves scoped resolution)', async () => {
+    const h = harness({
+      scopeRegistry: 'https://scope.test/',
+      viewFailFor: ['https://scope.test/'],
+    })
+    const code = await runUpgrade([], h.ctx)
+    expect(code).toBe(0)
+    const views = h.calls.filter((c) => c.args[0] === 'view')
+    expect(views[0]!.args).toContain('https://scope.test/')
+    expect(views[1]!.args).toContain(OFFICIAL_REGISTRY)
+    expect(installCall(h.calls)?.args).toContain(OFFICIAL_REGISTRY)
+  })
+
+  test('runUpgrade: both installs failing (mirror + official) exits 1 without claiming success', async () => {
+    const h = harness({
+      configRegistry: 'https://registry.npmmirror.com/',
+      installFailFor: ['https://registry.npmmirror.com/', OFFICIAL_REGISTRY],
+    })
+    expect(await runUpgrade([], h.ctx)).toBe(1)
+    expect(h.calls.filter((c) => c.args[0] === 'i')).toHaveLength(2)
+    expect(h.outLines.join('\n')).not.toContain('升级完成')
+    expect(h.errLines.join('\n')).toContain('npm 安装失败')
+  })
+
+  test('normalizeDistTagsJson handles empty arrays, mixed junk, multi-hit last-wins, undefined tag, and prototype keys', () => {
+    expect(normalizeDistTagsJson([], 'latest')).toEqual({})
+    expect(normalizeDistTagsJson([null, 42, ['nested'], { latest: TARGET }], 'latest')).toEqual({ latest: TARGET })
+    expect(normalizeDistTagsJson([{ latest: '0.1.0' }, { latest: TARGET }], 'latest')).toEqual({ latest: TARGET })
+    expect(normalizeDistTagsJson([{ latest: '0.1.0' }, { latest: TARGET }], undefined)).toEqual({ latest: TARGET })
+    expect(() =>
+      resolveTargetVersion({ tag: 'toString', exec: () => ({ status: 0, stdout: JSON.stringify([{ latest: TARGET }]) }) }),
+    ).toThrow(/没有 'toString' dist-tag/)
+  })
+
+  test('captureNpmRegistry rejects non-zero status, error, bare scheme, and multi-line stdout even with a URL in stdout', () => {
+    expect(captureNpmRegistry(() => ({ status: 1, stdout: 'https://b.test/\n' }))).toBeUndefined()
+    expect(captureNpmRegistry(() => ({ status: null, error: new Error('ETIMEDOUT'), stdout: 'https://b.test/\n' }))).toBeUndefined()
+    expect(captureNpmRegistry(() => ({ status: 0, stdout: 'https://\n' }))).toBeUndefined()
+    expect(captureNpmRegistry(() => ({ status: 0, stdout: 'https://b.test/\nnpm warn something\n' }))).toBeUndefined()
+  })
+
+  test('buildRegistryCandidates dedups trailing slashes, scheme/host case, whitespace, and keeps path case distinct', () => {
+    expect(buildRegistryCandidates({ npmRegistry: 'HTTPS://REGISTRY.NPMJS.ORG/' })).toEqual([
+      'HTTPS://REGISTRY.NPMJS.ORG/',
+    ])
+    expect(buildRegistryCandidates({ registry: 'https://a.test///', npmRegistry: 'https://a.test/' })).toEqual([
+      'https://a.test///',
+      OFFICIAL_REGISTRY,
+    ])
+    expect(buildRegistryCandidates({ registry: '   ', npmRegistry: '\t' })).toEqual([OFFICIAL_REGISTRY])
+    expect(buildRegistryCandidates({ registry: 'https://a.test/Sub/', npmRegistry: 'https://a.test/sub/' })).toEqual([
+      'https://a.test/Sub/',
+      'https://a.test/sub/',
+      OFFICIAL_REGISTRY,
+    ])
+  })
+
+  test('resolveTargetVersion / resolveTargetVersionWithFallback redact credentials (including @ in password) and format signal exits', () => {
+    const credUrl = 'https://alice:p@ss@registry.example.test/'
+    expect(() =>
+      resolveTargetVersion({
+        registry: credUrl,
+        exec: () => ({ status: null, error: new Error(`GET ${credUrl} ETIMEDOUT`) }),
+      }),
+    ).toThrow(/https:\/\/registry\.example\.test\//)
+    try {
+      resolveTargetVersionWithFallback({
+        registry: credUrl,
+        exec: () => {
+          throw new Error(`connect ${credUrl} refused`)
+        },
+      })
+      throw new Error('should have thrown')
+    } catch (error) {
+      const msg = (error as Error).message
+      expect(msg).not.toContain('alice')
+      expect(msg).not.toContain('p@ss')
+      expect(msg).not.toContain('ss@')
+    }
+    expect(() =>
+      resolveTargetVersion({
+        registry: OFFICIAL_REGISTRY,
+        exec: () => ({ status: null, signal: 'SIGTERM', stdout: '' }),
+      }),
+    ).toThrow(/信号 SIGTERM/)
+  })
+
+  test('runUpgrade: trailing-slash official configRegistry does not trigger a duplicate retry on install failure', async () => {
+    const h = harness({
+      configRegistry: `${OFFICIAL_REGISTRY}/`,
+      installStatus: 1,
+    })
+    expect(await runUpgrade([], h.ctx)).toBe(1)
+    expect(h.calls.filter((c) => c.args[0] === 'i')).toHaveLength(1)
+    expect(h.errLines.join('\n')).not.toContain('自动改用官方源')
+  })
+
+  test('runUpgrade: 3-candidate fallback (override fails -> config succeeds; both fail -> official succeeds)', async () => {
+    const h1 = harness({
+      env: { DSH_UPGRADE_REGISTRY: 'https://a.test/' },
+      configRegistry: 'https://b.test/',
+      viewFailFor: ['https://a.test/'],
+    })
+    expect(await runUpgrade([], h1.ctx)).toBe(0)
+    const views1 = h1.calls.filter((c) => c.args[0] === 'view')
+    expect(views1.map((c) => flagValue(c.args, '--registry'))).toEqual(['https://a.test/', 'https://b.test/'])
+    expect(installCall(h1.calls)?.args).toEqual(['i', '-g', `${PACKAGE_NAME}@${TARGET}`, '--registry', 'https://b.test/'])
+
+    const h2 = harness({
+      env: { DSH_UPGRADE_REGISTRY: 'https://a.test/' },
+      configRegistry: 'https://b.test/',
+      viewFailFor: ['https://a.test/', 'https://b.test/'],
+    })
+    expect(await runUpgrade([], h2.ctx)).toBe(0)
+    const views2 = h2.calls.filter((c) => c.args[0] === 'view')
+    expect(views2.map((c) => flagValue(c.args, '--registry'))).toEqual([
+      'https://a.test/',
+      'https://b.test/',
+      OFFICIAL_REGISTRY,
+    ])
+    expect(installCall(h2.calls)?.args).toEqual(['i', '-g', `${PACKAGE_NAME}@${TARGET}`, '--registry', OFFICIAL_REGISTRY])
+  })
+
+  test('runUpgrade: npm config failure skips straight to OFFICIAL_REGISTRY', async () => {
+    const h = harness({ configStatus: 1, configRegistry: 'https://ignored.test/' })
+    expect(await runUpgrade([], h.ctx)).toBe(0)
+    expect(viewCall(h.calls)?.args).toContain(OFFICIAL_REGISTRY)
+    expect(viewCall(h.calls)?.args).not.toContain('https://ignored.test/')
+  })
+
+  test('runUpgrade: install error (status: null) and sync throw trigger retry and never print 退出 null', async () => {
+    const hErr = harness({
+      configRegistry: 'https://registry.npmmirror.com/',
+      installError: new Error('ETIMEDOUT'),
+    })
+    expect(await runUpgrade([], hErr.ctx)).toBe(1)
+    expect(hErr.calls.filter((c) => c.args[0] === 'i')).toHaveLength(2)
+    const errText = hErr.errLines.join('\n')
+    expect(errText).toContain('ETIMEDOUT')
+    expect(errText).not.toContain('退出 null')
+
+    const hThrow = harness({
+      configRegistry: 'https://registry.npmmirror.com/',
+      installThrow: new Error('spawn ENOENT'),
+    })
+    expect(await runUpgrade([], hThrow.ctx)).toBe(1)
+    expect(hThrow.calls.filter((c) => c.args[0] === 'i')).toHaveLength(2)
+    expect(hThrow.errLines.join('\n')).toContain('spawn ENOENT')
+  })
+
+  test('runUpgrade: redacts credentials across aggregated fallback error, retry notice, and retry stdio', async () => {
+    const secretOverride = 'https://alice:p@ss@a.example.test/'
+    const secretMirror = 'https://bob:s3cr3t@b.example.test/'
+    const hFailAll = harness({
+      env: { DSH_UPGRADE_REGISTRY: secretOverride },
+      configRegistry: secretMirror,
+      viewStatus: 1,
+    })
+    expect(await runUpgrade([], hFailAll.ctx)).toBe(1)
+    const aggErr = hFailAll.errLines.join('\n')
+    expect(aggErr).toContain('https://a.example.test/')
+    expect(aggErr).toContain('https://b.example.test/')
+    expect(aggErr).not.toContain('alice')
+    expect(aggErr).not.toContain('p@ss')
+    expect(aggErr).not.toContain('bob')
+    expect(aggErr).not.toContain('s3cr3t')
+
+    const hRetry = harness({
+      configRegistry: secretMirror,
+      installFailFor: [secretMirror],
+      installStdout: `retry out ${secretMirror}\n`,
+      installStderr: `retry err ${secretMirror}\n`,
+    })
+    expect(await runUpgrade([], hRetry.ctx)).toBe(0)
+    const combined = [...hRetry.outLines, ...hRetry.errLines].join('\n')
+    expect(combined).toContain('首选源 https://b.example.test/ 安装失败')
+    expect(combined).not.toContain('bob')
+    expect(combined).not.toContain('s3cr3t')
   })
 })
