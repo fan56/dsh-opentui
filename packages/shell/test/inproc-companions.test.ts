@@ -52,8 +52,37 @@ describe('inproc companion catalog', () => {
     })
     expect(COMPANIONS.find((entry) => entry.short === 'orchestrator')).toMatchObject({
       name: '@aiwayds/dsh-orchestrator',
-      declaredRange: '^0.8.0',
+      declaredRange: '^1.2.0',
     })
+  })
+
+  test('the three npm-drifted guardians admit their verified latest (2026-12-10)', () => {
+    // These latest values were queried from the registry on 2026-12-10; the
+    // catalog ranges must admit them or a fresh HOME silently installs 15/18.
+    const admitted = [
+      ['orchestrator', '1.2.0'],
+      ['feishu', '0.21.1'],
+      ['llm-proxy', '0.10.1'],
+    ] as const
+    for (const [short, latest] of admitted) {
+      const entry = COMPANIONS.find((c) => c.short === short)!
+      expect(entry.declaredRange).toBe(`^${latest.split('.').slice(0, 2).join('.')}.0`)
+      expect(decideCompanionInstall({
+        packageName: entry.name,
+        declaredRange: entry.declaredRange,
+        resolved: latest,
+      }).action).toBe('install')
+    }
+    // Guard semantics stay intact past the admitted boundary.
+    expect(decideCompanionInstall({
+      packageName: '@aiwayds/dsh-orchestrator', declaredRange: '^1.2.0', resolved: '2.0.0',
+    }).reason).toContain('cross_major')
+    expect(decideCompanionInstall({
+      packageName: '@aiwayds/dsh-feishu', declaredRange: '^0.21.0', resolved: '0.22.0',
+    }).reason).toContain('cross_minor')
+    expect(decideCompanionInstall({
+      packageName: '@aiwayds/dsh-llm-proxy', declaredRange: '^0.10.0', resolved: '0.11.0',
+    }).reason).toContain('cross_minor')
   })
 
   test('catalog reasons do not contradict the D2 default decision', () => {

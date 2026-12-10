@@ -315,7 +315,9 @@ describe('provision-inproc-profile.mjs companion step (spawned, offline)', () =>
 
   test('version mismatch produces ONE summary WARN naming every skipped companion in roster order', () => {
     const fx = fixture()
-    const run = provision(fx, { DSH_STUB_LATEST: '1.0.0' })
+    // 2.0.0 is cross-major for every range in the catalog (now including the
+    // 1.x orchestrator), so all 18 are skipped and named in roster order.
+    const run = provision(fx, { DSH_STUB_LATEST: '2.0.0' })
     expect(run.exitCode).toBe(0)
     const summaryLines = text(run.stderr).split('\n').filter((line) =>
       line.includes('companion(s) skipped (version query failed or outside declared range)'))

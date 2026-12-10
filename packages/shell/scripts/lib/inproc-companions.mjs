@@ -120,7 +120,7 @@ export const COMPANIONS = Object.freeze([
   Object.freeze({
     name: '@aiwayds/dsh-orchestrator',
     short: 'orchestrator',
-    declaredRange: '^0.8.0',
+    declaredRange: '^1.2.0',
     defaultOn: true,
     reason: 'added as default companion for Planner/Executor multi-agent loop orchestration surfaced in /orchestrator and /model.',
   }),
@@ -141,7 +141,7 @@ export const COMPANIONS = Object.freeze([
   Object.freeze({
     name: '@aiwayds/dsh-feishu',
     short: 'feishu',
-    declaredRange: '^0.20.0',
+    declaredRange: '^0.21.0',
     defaultOn: true,
     reason: 'added as default companion for Feishu/Lark bot onboarding, card interactions and background push.',
   }),
@@ -162,7 +162,7 @@ export const COMPANIONS = Object.freeze([
   Object.freeze({
     name: '@aiwayds/dsh-llm-proxy',
     short: 'llm-proxy',
-    declaredRange: '^0.8.1',
+    declaredRange: '^0.10.0',
     defaultOn: true,
     reason: 'added as default companion for process-level LLM request routing (undici dispatcher) behind the inproc network surface.',
   }),
