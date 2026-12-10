@@ -4,6 +4,11 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  # Companion drift watchdog: scheduled only, never on push/PR — a first-party
+  # package publishing past a declared guard range must not redden every
+  # unrelated PR. It reports via the workflow run, not the PR gate.
+  schedule:
+    - cron: '23 6 * * *'
 
 jobs:
   test:
@@ -70,6 +75,11 @@ jobs:
       # deps/ctx declaration chain), NOT the package-wide budget: tui-base
       # still carries its historical errors, this leg owns zero.
       - run: cd packages/tui-base && bun run typecheck:entry
+      # BRIDGE PACKAGE TYPECHECK: the bridge's own tsconfig covers src/ (the
+      # stdio seam + orchestrator event projection) that typecheck:entry does
+      # NOT root. The 2026-12-06 review found a historical TS2345 here that
+      # CI never caught; keep this leg so a projection change cannot regress.
+      - run: cd packages/bridge && bun run typecheck
       # ASSEMBLY GATES (docs/verification-gates.md §1): tests named `verify:`
       # pin entry→host wiring and run without ~/.dsh, tmux or a provider key.
       # `^verify:` anchors to the test-name prefix so a renamed/garbled prefix
@@ -429,4 +439,19 @@ jobs:
             ${{ runner.temp }}/fresh-home-no-dsh.json
             ${{ runner.temp }}/fresh-home-all.json
           if-no-files-found: ignore
+
+  # Companion version-guard drift watchdog. Runs on schedule + manual dispatch
+  # only (see `on.schedule` above): an upstream first-party publish must not
+  # turn every unrelated PR red. A failure here is a call to bump the catalog
+  # declaredRange values before the next cold-start gate catches it in main.
+  companion-drift:
+    name: Companion dist-tag drift check
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      # Pure Node + npm; no pnpm install or build needed.
+      - name: Check every default-on companion against its guard range
+        run: node scripts/check-companion-drift.mjs
 

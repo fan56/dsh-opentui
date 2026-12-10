@@ -15,6 +15,8 @@ import { isRecord } from '../../util/record'
 
 export const ORCHESTRATOR_ROLE_RECORD = 'plugin:dsh-orchestrator/role'
 export const ORCHESTRATOR_PHASE_RECORD = 'plugin:dsh-orchestrator/phase'
+/** ask lifecycle record from orchestrator >=1.2.0 (questions not sent via tool/call). */
+export const ORCHESTRATOR_ASK_RECORD = 'plugin:dsh-orchestrator/ask'
 
 export type OrchestratorRole = 'planner' | 'executor'
 
@@ -120,6 +122,14 @@ export type OrchestratorCardEntry = PhaseCardEntry | FinalCardEntry
 export interface PhaseSealPayload {
   openSeq: number
   card: PhaseCardSnapshot
+}
+
+/** Parsed ask lifecycle record; `questions`/`answers` are status-dependent. */
+export interface AskRecordPayload {
+  callId: string
+  status: 'pending' | 'answered' | 'cancelled' | 'error'
+  questions?: PhaseAskItem[]
+  answers?: Record<string, string>
 }
 
 export interface PhaseCardSnapshot {
@@ -466,6 +476,34 @@ export function parsePhaseRecord(event: OrchestratorSessionEvent): PhaseSealPayl
   const card = normalizePhaseCard(data.card)
   if (card === undefined) return undefined
   return { openSeq: data.openSeq, card }
+}
+
+/** Validate a `plugin:dsh-orchestrator/ask` event payload (orchestrator >=1.2.0). */
+export function parseAskRecord(event: OrchestratorSessionEvent): AskRecordPayload | undefined {
+  if (event.type !== ORCHESTRATOR_ASK_RECORD) return undefined
+  if (event.ignorable === false) return undefined
+  const data = event.data
+  if (!isRecord(data)) return undefined
+  if (typeof data.callId !== 'string' || data.callId === '') return undefined
+  if (data.status !== 'pending' && data.status !== 'answered'
+    && data.status !== 'cancelled' && data.status !== 'error') return undefined
+  const base: AskRecordPayload = { callId: data.callId, status: data.status }
+  if (data.status === 'pending' && Array.isArray(data.questions)) {
+    const items: PhaseAskItem[] = []
+    for (const q of data.questions) {
+      if (!isRecord(q) || typeof q.id !== 'string' || typeof q.question !== 'string') continue
+      items.push({ id: q.id, question: q.question, answer: null, status: 'pending' })
+    }
+    if (items.length > 0) base.questions = items
+  }
+  if (data.status === 'answered' && isRecord(data.answers)) {
+    const answers: Record<string, string> = {}
+    for (const [id, value] of Object.entries(data.answers)) {
+      if (typeof value === 'string') answers[id] = value
+    }
+    base.answers = answers
+  }
+  return base
 }
 
 /** Parse numbered `## Steps` items out of a plan markdown document. */
@@ -924,6 +962,66 @@ export class OrchestratorStateFold {
       const seal = parsePhaseRecord(event)
       if (seal === undefined) return { changed: false, updatedCards }
       return this.applyPhaseSeal(event, seal)
+    }
+
+    if (event.type === ORCHESTRATOR_ASK_RECORD) {
+      const record = parseAskRecord(event)
+      if (record === undefined || !isAppendOp(event)) return { changed: false, updatedCards }
+      let card = this.state.openCard
+      let openedCard: PhaseCardEntry | undefined
+      // A first ask (e.g. decision-style panel) may arrive before any
+      // tool/call: open the lazy phase card so the waiting row is visible.
+      // Only open when the pending record actually carries questions — a
+      // questions-less pending would open a card we then cannot populate,
+      // leaving fold state and the seam row view split (oldfox #1).
+      if (card === null && record.status === 'pending' && record.questions !== undefined
+        && this.state.role !== null && this.canOpenLazyPhaseCard()) {
+        openedCard = this.openLazyActivateCard(event)
+        card = openedCard ?? null
+      }
+      if (record.status === 'pending' && record.questions !== undefined) {
+        if (card === null) return { changed: false, updatedCards }
+        if (card.asks.some((b) => b.callId === record.callId)) return { changed: false, updatedCards }
+        card.asks.push({ callId: record.callId, items: record.questions })
+      } else {
+        // Settle may target a batch on the current card OR on a card that has
+        // since been sealed (a late answered/cancelled/error for an ask whose
+        // phase card already closed). Walk back to the most recent card that
+        // holds this callId so the waiting row does not linger (oldfox #2).
+        let idx = card === null ? -1 : card.asks.findIndex((b) => b.callId === record.callId)
+        let target: PhaseCardEntry | undefined = idx === -1 ? undefined : card ?? undefined
+        if (target === undefined) {
+          for (let i = this.state.cards.length - 1; i >= 0; i -= 1) {
+            const candidate = this.state.cards[i]!
+            if (candidate.kind !== 'phase' || candidate === card) continue
+            if (candidate.asks.some((b) => b.callId === record.callId)) {
+              target = candidate
+              idx = candidate.asks.findIndex((b) => b.callId === record.callId)
+              break
+            }
+          }
+        }
+        if (target === undefined || idx === -1) return { changed: false, updatedCards }
+        const batch = target.asks[idx]!
+        if (record.status === 'answered' && record.answers !== undefined) {
+          target.asks[idx] = applyAnswersToBatch(batch, new Map(Object.entries(record.answers)))
+        } else {
+          // cancelled / error, or answered without a usable answer map: settle
+          // every still-pending item so the card does not wait forever.
+          const status = record.status === 'answered' ? 'cancelled' : record.status
+          target.asks[idx] = {
+            ...batch,
+            items: batch.items.map((item) => item.status === 'pending' ? { ...item, status } : item),
+          }
+        }
+        card = target
+      }
+      updatedCards.push(card)
+      return {
+        changed: true,
+        ...(openedCard !== undefined ? { openedCard } : {}),
+        updatedCards,
+      }
     }
 
     switch (event.type) {

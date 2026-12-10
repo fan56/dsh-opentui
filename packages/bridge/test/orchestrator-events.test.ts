@@ -176,4 +176,50 @@ describe("bridge orchestrator-events projection (E1)", () => {
 			},
 		})
 	})
+
+	test("projects ask lifecycle records field-by-field without activating tracking alone", () => {
+		// pending: questions are whitelisted, extra keys are dropped.
+		expect(
+			projectOrchestratorEventData("plugin:dsh-orchestrator/ask", {
+				callId: "ask-1",
+				status: "pending",
+				questions: [{ id: "q1", question: "Pick one", secret: "dropped" }],
+				extra: "dropped",
+			}),
+		).toEqual({ callId: "ask-1", status: "pending", questions: [{ id: "q1", question: "Pick one" }] })
+		// answered: only string answer values survive.
+		expect(
+			projectOrchestratorEventData("plugin:dsh-orchestrator/ask", {
+				callId: "ask-1", status: "answered", answers: { q1: "ok", q2: 7 },
+			}),
+		).toEqual({ callId: "ask-1", status: "answered", answers: { q1: "ok" } })
+		expect(projectOrchestratorEventData("plugin:dsh-orchestrator/ask", { status: "pending" })).toBeUndefined()
+		// A stale ask row must NOT turn tracking on by itself.
+		expect(isOrchestratorActivationRow("plugin:dsh-orchestrator/ask", {})).toBe(false)
+
+		const emitted: Array<{ type: string; payload: Record<string, unknown> }> = []
+		const binding = initOrchestratorTracking({
+			sessionId: "sess-ask",
+			handle: { agent: { model: { current: () => ({ provider: "zai", model: "glm-5.4" }) } } },
+		})
+		forwardOrchestratorEvent(
+			binding, "sess-ask",
+			{ type: "plugin:dsh-orchestrator/ask", data: { callId: "ask-9", status: "pending", questions: [{ id: "q1", question: "Q?" }] } },
+			(type, payload) => emitted.push({ type, payload }),
+		)
+		expect(emitted).toHaveLength(0) // not tracked yet
+		forwardOrchestratorEvent(
+			binding, "sess-ask",
+			{ type: "plugin:dsh-orchestrator/role", data: { role: "planner", reason: "activate" } },
+			(type, payload) => emitted.push({ type, payload }),
+		)
+		forwardOrchestratorEvent(
+			binding, "sess-ask",
+			{ type: "plugin:dsh-orchestrator/ask", data: { callId: "ask-9", status: "answered", answers: { q1: "yes" } } },
+			(type, payload) => emitted.push({ type, payload }),
+		)
+		const askFrame = emitted.find((e) => (e.payload.data as Record<string, unknown> | undefined)?.status === "answered")
+		expect(askFrame?.type).toBe("orchestrator.event")
+		expect(askFrame?.payload.data).toEqual({ callId: "ask-9", status: "answered", answers: { q1: "yes" } })
+	})
 })

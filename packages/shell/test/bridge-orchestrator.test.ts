@@ -83,6 +83,61 @@ describe("BridgeSessionSeam orchestrator integration (E2)", () => {
 		])
 	})
 
+	test("orchestrator/ask replay rows are preserved in the replay frame but never become transcript text", async () => {
+		const rows: BridgeReplayRow[] = [
+			{ seq: 1, time: 1000, type: "user/message", payload: { content: [{ type: "text", text: "start" }] } },
+			{
+				seq: 2,
+				time: 2000,
+				type: "plugin:dsh-orchestrator/role",
+				payload: {
+					role: "planner", prev: null, reason: "activate", plan: null, notes: null, reviewRound: 0,
+					selection: { provider: "deepseek", model: "deepseek-reasoner" },
+				},
+			},
+			{
+				seq: 3,
+				time: 3000,
+				type: "plugin:dsh-orchestrator/ask",
+				payload: { callId: "ask-1", status: "pending", questions: [{ id: "q1", question: "Pick a mode" }] },
+			},
+			{
+				seq: 4,
+				time: 4000,
+				type: "plugin:dsh-orchestrator/role",
+				payload: {
+					role: null, prev: "planner", reason: "done", plan: null, notes: null, reviewRound: 0,
+					selection: null, summary: "done",
+				},
+			},
+			{ seq: 5, time: 5000, type: "assistant/message", payload: { message: { content: [{ type: "text", text: "final reply" }] } } },
+		]
+		// The new ask record must not surface as a transcript row or leak question text.
+		const projected = bridgeReplayRowsToSeamTranscript(rows, 0, "sess-ask-replay")
+		expect(projected.map((r) => r.text)).not.toContain("Pick a mode")
+		expect(projected.filter((r) => r.kind === "assistant").map((r) => r.text)).toEqual(["final reply"])
+
+		// ...but the raw row is still forwarded verbatim in orchestrator.replay.
+		const mock = createMockTransport(rows)
+		const home = mkdtempSync(join(tmpdir(), "dsh-ask-replay-"))
+		const seam = new BridgeSessionSeam({
+			transport: mock.transport,
+			ctx: { logger: { info() {}, warn() {}, error() {} } },
+			dshHome: home,
+		})
+		const events: SeamSessionEvent[] = []
+		seam.onSessionEvent((e) => events.push(e))
+		try {
+			await seam.storedTranscript("sess-ask-replay")
+			const replayEv = events.find((e) => e.type === "orchestrator.replay")
+			const replayRows = (replayEv?.details as { rows?: Array<{ type?: string }> } | undefined)?.rows ?? []
+			expect(replayRows.some((r) => r.type === "plugin:dsh-orchestrator/ask")).toBe(true)
+		} finally {
+			await seam.dispose()
+			rmSync(home, { recursive: true, force: true })
+		}
+	})
+
 	test("storedTranscript emits orchestrator.replay and forwards live model.selection + orchestrator.event frames", async () => {
 		const replayRows: BridgeReplayRow[] = [
 			{ seq: 1, type: "user/message", payload: { content: [{ type: "text", text: "hello" }] } },
