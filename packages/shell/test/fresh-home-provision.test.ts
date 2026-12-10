@@ -40,11 +40,35 @@ const TMP = mkdtempSync(join(tmpdir(), 'dsh-verify-unit-'))
 const PREFIX = join(TMP, 'prefix')
 const PKG = join(PREFIX, 'lib', 'node_modules', '@aiwayds', 'dsh-opentui')
 const PROFILE = 'opentui-monday'
-// The authoritative D2 roster: 11 short IDs from companion-policy.mjs.
+// The authoritative D2 roster: 18 short IDs from companion-policy.mjs.
+// testpar-01 preregistered ② whitelist exception (update-not-delete): the
+// roster drifted 11 -> 18 when the D2 default grew (orchestrator,
+// agent-dispatch, dcp, feishu, workflow, web-search-tavily, llm-proxy).
+// Former 11-ID roster, kept verbatim:
+// const COMPANION_POLICY_IDS = [
+//   'registry', 'ask-router', 'approval-policy', 'llm-net-retry', 'model-sync',
+//   'llm-stats', 'mcp-adapter', 'vault', 'web-search', 'topics-memory', 'cron',
+// ]
 const COMPANION_POLICY_IDS = [
   'registry', 'ask-router', 'approval-policy', 'llm-net-retry', 'model-sync',
   'llm-stats', 'mcp-adapter', 'vault', 'web-search', 'topics-memory', 'cron',
+  'orchestrator', 'agent-dispatch', 'dcp', 'feishu', 'workflow',
+  'web-search-tavily', 'llm-proxy',
 ]
+// Former 11-name table, kept verbatim:
+// const COMPANION_NAMES = [
+//   '@aiwayds/dsh-subagent-registry',
+//   '@aiwayds/dsh-ask-router',
+//   '@aiwayds/dsh-approval-policy',
+//   '@aiwayds/dsh-llm-net-retry',
+//   '@aiwayds/dsh-model-sync',
+//   '@aiwayds/dsh-llm-stats',
+//   '@aiwayds/dsh-mcp-adapter',
+//   '@aiwayds/dsh-vault',
+//   '@aiwayds/dsh-web-search-anysearch',
+//   '@aiwayds/dsh-topics-memory',
+//   '@aiwayds/dsh-cron',
+// ]
 const COMPANION_NAMES = [
   '@aiwayds/dsh-subagent-registry',
   '@aiwayds/dsh-ask-router',
@@ -57,6 +81,13 @@ const COMPANION_NAMES = [
   '@aiwayds/dsh-web-search-anysearch',
   '@aiwayds/dsh-topics-memory',
   '@aiwayds/dsh-cron',
+  '@aiwayds/dsh-orchestrator',
+  '@aiwayds/dsh-agent-dispatch',
+  '@aiwayds/dsh-dcp',
+  '@aiwayds/dsh-feishu',
+  '@aiwayds/dsh-workflow',
+  '@aiwayds/dsh-web-search-tavily',
+  '@aiwayds/dsh-llm-proxy',
 ]
 
 // Fake provisioner: written as plain text so it can be reviewed like a fixture.
@@ -290,13 +321,16 @@ describe('fake prefix plumbing', () => {
 })
 
 describe('verifier against a fake provisioner', () => {
-  test('positive pass: all assertions PASS, 11 policy companions verified exactly, JSON shape complete', async () => {
+  // testpar-01 preregistered ② whitelist exception (update-not-delete): the
+  // former test name said "11 policy companions" — roster grew to 18.
+  test('positive pass: all assertions PASS, 18 policy companions verified exactly, JSON shape complete', async () => {
     const report: any = await runVerification({ prefix: PREFIX, dshBin, keep: false })
     expect(report.pass).toBe(true)
     expect(report.profileName).toBe(PROFILE)
     expect(report.profile).toContain(join('profiles', PROFILE))
     expect(report.desiredCompanionIds).toEqual(COMPANION_POLICY_IDS)
-    expect(report.desiredCompanions.length).toBe(11)
+    // former assertion: expect(report.desiredCompanions.length).toBe(11)
+    expect(report.desiredCompanions.length).toBe(18)
     expect(report.desiredCompanions).toEqual(COMPANION_NAMES)
     for (const key of ['prefix', 'scratchHome', 'profile', 'pass', 'checks', 'scenarios', 'notes', 'durationMs']) {
       expect(Object.prototype.hasOwnProperty.call(report, key)).toBe(true)
@@ -326,7 +360,8 @@ describe('verifier against a fake provisioner', () => {
       // The fake provisioner writes it like the real registry install does.
       expect(existsSync(join(report.profile, 'node_modules', '@aiwayds', 'dsh-jev-core'))).toBe(true)
       expect(statusOf(report, 'companions:ondisk-exact')).toBe('PASS')
-      expect(String(report.checks.find((c: any) => c.name === 'companions:ondisk-exact').detail)).toBe('onDisk=11 policy=11')
+      // former assertion: ... .detail)).toBe('onDisk=11 policy=11')
+      expect(String(report.checks.find((c: any) => c.name === 'companions:ondisk-exact').detail)).toBe('onDisk=18 policy=18')
     } finally {
       rmSync(report.scratchHome, { recursive: true, force: true })
     }

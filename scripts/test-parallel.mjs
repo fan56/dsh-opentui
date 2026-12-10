@@ -14,8 +14,9 @@
 //   - real-host class: N=1 mutex, class-ordered; e2e-family-00pack runs FIRST
 //     and holds the bun-test workers while it runs (global barrier — it
 //     rebuilds dist/bridge via prepack, bun tests read that artifact).
-//   - comp class: registered placeholders; requireEnv precheck then NOT RUN
-//     (exit 2) until WP3b wires the command hooks. NOT RUN is not a pass.
+//   - comp class: requireEnv precheck, then the wired hook runs as a real
+//     leg (WP3b); a hook script not on disk yet stays NOT RUN (exit 2,
+//     "script pending"). NOT RUN is not a pass.
 //
 // Exit codes: 0 all green / 1 product failure / 2 environment missing
 // (including NOT RUN domains and the build-bridge preflight).
@@ -154,6 +155,48 @@ const preflightBuildBridge = async () => {
 		return false
 	}
 	tl("build-bridge-end", { exit: 0, ok: true })
+	return true
+}
+
+// dist/client + dist/locales must exist before the real-host queue runs: the
+// 00pack family (pack-locales contract) reads dist/locales — WP1's run showed
+// the family needing it (design §2.1 preflight rule, same rationale as
+// build-bridge). Same skip pattern as preflightBuildBridge, but
+// scripts/build-client.mjs writes NO fingerprint file, so freshness is
+// mtime-based only: skip when both artifacts exist and no client/i18n source
+// is newer than the OLDER of the two artifacts.
+const preflightBuildClient = async () => {
+	const index = join(ROOT, "packages/shell/dist/client/index.js")
+	const locales = join(ROOT, "packages/shell/dist/locales/en.json")
+	let reason = "missing artifact"
+	if (existsSync(index) && existsSync(locales)) {
+		const artifact = Math.min(statSync(index).mtimeMs, statSync(locales).mtimeMs)
+		const srcNewest = Math.max(
+			newestMtime(join(ROOT, "packages/shell/src")),
+			newestMtime(join(ROOT, "packages/tui-base/examples")),
+			newestMtime(join(ROOT, "packages/tui-base/src")),
+			newestMtime(join(ROOT, "packages/i18n/locales")),
+		)
+		if (srcNewest <= artifact) {
+			tl("build-client-skip", { reason: "mtime current" })
+			console.log("preflight: build-client skipped (dist/client + dist/locales mtime current)")
+			return true
+		}
+		reason = "client/locales source newer than artifact"
+	}
+	console.log(`preflight: building dist/client (${reason})`)
+	tl("build-client-start", { reason })
+	const status = await new Promise((res) => {
+		const child = spawn(BUN, ["scripts/build-client.mjs"], { cwd: ROOT, stdio: "inherit" })
+		child.on("exit", (code) => res(code ?? 1))
+		child.on("error", () => res(1))
+	})
+	if (status !== 0) {
+		console.error(`test-parallel: bun scripts/build-client.mjs failed (exit ${status}) — NOT RUN for all domains`)
+		tl("build-client-end", { exit: status, ok: false })
+		return false
+	}
+	tl("build-client-end", { exit: 0, ok: true })
 	return true
 }
 
@@ -367,13 +410,17 @@ const runHostDomain = async (domain, { shard }) => {
 	return result
 }
 
-// comp placeholders: requireEnv precheck only (design §2.1 / WP1 item 5).
-// Missing prerequisite -> NOT RUN exit 2 with a named list; prereqs fine ->
-// still NOT RUN until WP3b wires the command hook. Never a silent pass.
+// comp domains (WP3b): requireEnv precheck first (design §2.1 / WP1 item 5) —
+// dsh CLI, tmux, npm registry. Missing prerequisite -> NOT RUN exit 2 with a
+// named list. Prereqs fine: a wired hook whose script file EXISTS runs as a
+// real leg via the same spawn path as the real-host class (env injection, OUT
+// resolution, output.log, 0 OK / 1 FAIL / 2 NOT RUN exit contract); a hook
+// whose script is still missing (Wave2a/WP4 lands it separately) stays
+// NOT RUN exit 2 "script pending" — never red, never a fake pass.
 const runCompDomain = async (domain, { shard }) => {
 	const outDir = mkOutDir(domain.name)
 	const started = now()
-	const injected = resolveEnv(domain.env, { outDir, shard })
+	const injected = resolveEnv(domain.command?.env, { outDir, shard })
 	const result = {
 		name: domain.name,
 		class: domain.class,
@@ -403,17 +450,33 @@ const runCompDomain = async (domain, { shard }) => {
 	} else {
 		missing.push("npm not on PATH")
 	}
+	result.precheck.missing = missing
 	if (missing.length) {
 		result.stderrTail = `comp requireEnv precheck failed:\n  - ${missing.join("\n  - ")}`
 		console.log(`  ${domain.name}: NOT RUN (precheck failed: ${missing.join("; ")})`)
-	} else {
+		result.durationMs = Math.round(now() - started)
+		tl("domain-end", { domain: domain.name, exit: 2, status: "NOT RUN", durationMs: result.durationMs, missing })
+		return result
+	}
+	if (!domain.command) {
 		result.stderrTail = "comp requireEnv precheck passed; command hook pending WP3b wiring (testpar-01 design §5)"
 		console.log(`  ${domain.name}: NOT RUN (precheck ok; command hook pending WP3b)`)
+		result.durationMs = Math.round(now() - started)
+		tl("domain-end", { domain: domain.name, exit: 2, status: "NOT RUN", durationMs: result.durationMs })
+		return result
 	}
-	result.precheck.missing = missing
-	result.durationMs = Math.round(now() - started)
-	tl("domain-end", { domain: domain.name, exit: 2, status: "NOT RUN", durationMs: result.durationMs, missing })
-	return result
+	const script = domain.command.args[0]
+	if (!existsSync(join(ROOT, script))) {
+		result.stderrTail = `script pending: ${script} is not on disk yet (WP3b/Wave2a leg lands separately) — NOT RUN, not a pass`
+		console.log(`  ${domain.name}: NOT RUN (script pending: ${script})`)
+		result.durationMs = Math.round(now() - started)
+		tl("domain-end", { domain: domain.name, exit: 2, status: "NOT RUN", durationMs: result.durationMs, pending: script })
+		return result
+	}
+	// Prereqs OK + hook on disk: run the real leg (shared spawn path).
+	const leg = await runHostDomain(domain, { shard })
+	leg.precheck = { registry: result.precheck.registry, missing: [] }
+	return leg
 }
 
 const runDomain = (domain, ctx) => {
@@ -434,7 +497,13 @@ const schedule = async (domains, runOne, { serial = false }) => {
 		.filter((d) => d.class === CLASSES.REAL_HOST)
 		// e2e-family-00pack first in the real-host queue (it is the barrier).
 		.sort((a, b) => (a.barrier === b.barrier ? 0 : a.barrier ? -1 : 1))
-	const compQueue = domains.filter((d) => d.class === CLASSES.COMP)
+	const compQueue = domains
+		.filter((d) => d.class === CLASSES.COMP)
+		// WP3b scheduling constraint: comp-L1 FIRST — it builds/shares the
+		// pinned comp-base profile (COMP_BASE_HOME=/tmp/comp-l1-base) that the
+		// other comp legs clone/reuse (design §3.1 build-once model). Stable
+		// sort: L1 to the front, the rest keep registry order.
+		.sort((a, b) => (a.name === "comp-L1" ? 0 : 1) - (b.name === "comp-L1" ? 0 : 1))
 	const bunQueue = domains.filter((d) => d.class === CLASSES.BUN_TEST)
 	const workerCount = serial ? 1 : Math.min(cpus().length, 8)
 
@@ -627,6 +696,10 @@ const main = async () => {
 		return 2
 	}
 	if (!(await preflightBuildBridge())) {
+		tl("run-end", { exit: 2 })
+		return 2
+	}
+	if (!(await preflightBuildClient())) {
 		tl("run-end", { exit: 2 })
 		return 2
 	}

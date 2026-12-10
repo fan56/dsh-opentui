@@ -204,27 +204,39 @@ export const DOMAINS = [
 		command: bashLeg("scripts/real-client-gate.sh", ["--out", "OUT"]),
 	},
 
-	// ---- comp class (placeholders; WP3a/WP3b wire the command hooks) ----
-	// requireEnv precheck (design §2.1 / WP1 spec item 5): dsh CLI, tmux, npm
+	// ---- comp class (WP3b: command hooks wired) ----
+	// requireEnv precheck (design §2.1 / WP1 item 5): dsh CLI, tmux, npm
 	// registry reachability. Missing -> NOT RUN (exit 2), never a silent pass.
-	// Port band 18800+shard*2 is precomputed per domain for the WP3b hooks
-	// (mock-llm / dsh host on the comp band); the env names below are the
-	// proposed injection contract and may be renamed when WP3b lands.
-	compDomain("comp-L1"),
-	compDomain("comp-L2-b1"),
-	compDomain("comp-L2-b2"),
-	compDomain("comp-L2-b3"),
-	compDomain("comp-L2-b4"),
-	compDomain("comp-L3"),
+	// Port band 18800+shard*2 is precomputed per domain for the hooks
+	// (mock-llm / dsh host on the comp band). Env injection contract:
+	//   COMP_OUT       the domain's run output directory (matrix/result JSON)
+	//   COMP_MOCK_PORT mock-llm / dsh host port for the legs that need one
+	//   COMP_BASE_HOME the pinned comp-base profile home, built ONCE by the
+	//                  comp-L1 leg (verify/comp-l1.mjs, default
+	//                  /tmp/comp-l1-base); later legs clone/reuse it (design
+	//                  §3.1 build-once model — WP3a libs take home/profile
+	//                  args, so sharing needs no lib semantic change)
+	// Scheduling: comp-L1 runs FIRST among comp domains (see schedule in
+	// scripts/test-parallel.mjs). A hook whose script is not on disk yet
+	// (Wave2a/WP4 lands it separately) stays NOT RUN exit 2 "script pending" —
+	// never red, never a fake pass.
+	compDomain("comp-L1", "comp-l1.mjs"),
+	compDomain("comp-L2-b1", "comp-l2-b1.mjs"),
+	compDomain("comp-L2-b2", "comp-l2-b2.mjs"),
+	compDomain("comp-L2-b3", "comp-l2-b3.mjs"),
+	compDomain("comp-L2-b4", "comp-l2-b4.mjs"),
+	compDomain("comp-L3", "comp-l3.mjs"),
 ]
 
-function compDomain(name) {
+function compDomain(name, script) {
+	const env = { COMP_OUT: "OUT", COMP_MOCK_PORT: { portBand: 18800 }, COMP_BASE_HOME: "/tmp/comp-l1-base" }
 	return {
 		name,
 		class: CLASSES.COMP,
 		requireEnv: "comp",
-		command: null,
-		env: { COMP_OUT: "OUT", COMP_MOCK_PORT: { portBand: 18800 } },
+		// Hook = node verify/<script>; null keeps the placeholder behavior
+		// (precheck + NOT RUN) for any future unwired domain.
+		command: script ? nodeLeg(`verify/${script}`, env) : null,
 	}
 }
 
