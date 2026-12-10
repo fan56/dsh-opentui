@@ -463,4 +463,76 @@ describe("OrchestratorStateFold (E3)", () => {
 		})
 		expect(card.asks[1]!.items[0]!.status).toBe("cancelled")
 	})
+
+	// oldfox #6(a) + #1: a pending ask whose questions are absent/all-invalid
+	// must not open a card and must return changed:false with no openedCard.
+	test("ask pending without valid questions does not open a card (no seam split)", () => {
+		const fold = new OrchestratorStateFold()
+		fold.applyEvent({
+			seq: 1, time: 100, type: ORCHESTRATOR_ROLE_RECORD,
+			data: {
+				role: "planner", prev: null, reason: "activate", plan: null, notes: null, reviewRound: 0,
+				selection: { provider: "deepseek", model: "deepseek-reasoner" },
+			},
+		})
+		const result = fold.applyEvent({
+			seq: 2, time: 200, type: ORCHESTRATOR_ASK_RECORD,
+			data: { callId: "ask-empty", status: "pending" },
+		})
+		expect(result.changed).toBe(false)
+		expect(result.openedCard).toBeUndefined()
+		expect(fold.getState().openCard).toBeNull()
+		expect(fold.getState().cards).toHaveLength(0)
+	})
+
+	// oldfox #6(a) + #9: an error settle resolves still-pending items to `error`.
+	test("ask error settle resolves pending rows to error", () => {
+		const fold = new OrchestratorStateFold()
+		fold.applyEvent({
+			seq: 1, time: 100, type: ORCHESTRATOR_ROLE_RECORD,
+			data: {
+				role: "planner", prev: null, reason: "activate", plan: null, notes: null, reviewRound: 0,
+				selection: { provider: "deepseek", model: "deepseek-reasoner" },
+			},
+		})
+		fold.applyEvent({
+			seq: 2, time: 200, type: ORCHESTRATOR_ASK_RECORD,
+			data: { callId: "ask-err", status: "pending", questions: [{ id: "q1", question: "Q?" }] },
+		})
+		const result = fold.applyEvent({
+			seq: 3, time: 300, type: ORCHESTRATOR_ASK_RECORD,
+			data: { callId: "ask-err", status: "error" },
+		})
+		expect(result.changed).toBe(true)
+		expect(fold.getState().openCard!.asks[0]!.items[0]!.status).toBe("error")
+	})
+
+	// oldfox #6(b) + #2: a settle for an ask whose phase card has since been
+	// sealed must fall back to the earlier card holding that callId.
+	test("ask settle after the card closed finds the earlier card by callId", () => {
+		const fold = new OrchestratorStateFold()
+		const sel = { provider: "deepseek", model: "deepseek-reasoner" }
+		fold.applyEvent({
+			seq: 1, time: 100, type: ORCHESTRATOR_ROLE_RECORD,
+			data: { role: "planner", prev: null, reason: "activate", plan: null, notes: null, reviewRound: 0, selection: sel },
+		})
+		fold.applyEvent({
+			seq: 2, time: 200, type: ORCHESTRATOR_ASK_RECORD,
+			data: { callId: "ask-old", status: "pending", questions: [{ id: "q1", question: "Q?" }] },
+		})
+		// A new role record with reason "user" seals the ask-bearing card and
+		// opens a fresh one, so the open card no longer holds "ask-old".
+		fold.applyEvent({
+			seq: 3, time: 300, type: ORCHESTRATOR_ROLE_RECORD,
+			data: { role: "planner", prev: "planner", reason: "user", plan: null, notes: null, reviewRound: 0, selection: sel },
+		})
+		expect(fold.getState().openCard!.asks.some((b) => b.callId === "ask-old")).toBe(false)
+		const result = fold.applyEvent({
+			seq: 4, time: 400, type: ORCHESTRATOR_ASK_RECORD,
+			data: { callId: "ask-old", status: "answered", answers: { q1: "yes" } },
+		})
+		expect(result.changed).toBe(true)
+		const prior = fold.getState().cards.find((c) => c.kind === "phase" && c.asks.some((b) => b.callId === "ask-old"))
+		expect(prior?.asks[0]!.items[0]).toMatchObject({ answer: "yes", status: "answered" })
+	})
 })
