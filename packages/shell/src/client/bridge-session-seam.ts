@@ -2460,7 +2460,17 @@ export class BridgeSessionSeam implements SessionSeam {
 			// session may be staged but not bound yet (e.g. right after /resume
 			// or a bare goals call before the first turn). Open/bind once, then
 			// re-read the id — never fabricate one, and never loop.
-			agentId = await this.#ensureSession()
+			// oldfox #4: #ensureSession() can reject with a raw transport/session
+			// code (BRIDGE_DEAD / SESSION_LOCKED / ...). This is a non-turn read
+			// face, so degrade to the face-contract UNSUPPORTED instead of
+			// leaking a raw code; never poison #goalsAvailable or the wire.
+			try {
+				agentId = await this.#ensureSession()
+			} catch (err) {
+				const { message } = formatHostCommandError(err)
+				this.#degradeOnce("goals.ensure", `goals ensure session failed: ${message}`)
+				throw new BridgeProtocolError("UNSUPPORTED", `${method}: no active session (${message})`)
+			}
 		}
 		if (agentId === undefined || agentId === "") {
 			throw new BridgeProtocolError("UNSUPPORTED", `${method}: no active session (agentId unavailable)`)
