@@ -14,6 +14,7 @@
     "test:ui": "node scripts/test-tier.mjs ui",
     "test:e2e": "node scripts/test-tier.mjs e2e",
     "test:all": "node scripts/test-tier.mjs all",
+    "test:parallel": "node scripts/test-parallel.mjs",
     "test:list": "node scripts/test-tier.mjs list",
     "typecheck": "pnpm -r typecheck",
     "typecheck:entry": "cd packages/tui-base && bun run typecheck:entry",
