@@ -969,32 +969,52 @@ export class OrchestratorStateFold {
       if (record === undefined || !isAppendOp(event)) return { changed: false, updatedCards }
       let card = this.state.openCard
       let openedCard: PhaseCardEntry | undefined
-      if (card === null && record.status === 'pending' && this.state.role !== null
-        && this.canOpenLazyPhaseCard()) {
-        // A first ask (e.g. decision-style panel) may arrive before any
-        // tool/call: open the lazy phase card so the waiting row is visible.
+      // A first ask (e.g. decision-style panel) may arrive before any
+      // tool/call: open the lazy phase card so the waiting row is visible.
+      // Only open when the pending record actually carries questions — a
+      // questions-less pending would open a card we then cannot populate,
+      // leaving fold state and the seam row view split (oldfox #1).
+      if (card === null && record.status === 'pending' && record.questions !== undefined
+        && this.state.role !== null && this.canOpenLazyPhaseCard()) {
         openedCard = this.openLazyActivateCard(event)
         card = openedCard ?? null
       }
-      if (card === null) return { changed: false, updatedCards }
       if (record.status === 'pending' && record.questions !== undefined) {
+        if (card === null) return { changed: false, updatedCards }
         if (card.asks.some((b) => b.callId === record.callId)) return { changed: false, updatedCards }
         card.asks.push({ callId: record.callId, items: record.questions })
       } else {
-        const idx = card.asks.findIndex((b) => b.callId === record.callId)
-        if (idx === -1) return { changed: false, updatedCards }
-        const batch = card.asks[idx]!
+        // Settle may target a batch on the current card OR on a card that has
+        // since been sealed (a late answered/cancelled/error for an ask whose
+        // phase card already closed). Walk back to the most recent card that
+        // holds this callId so the waiting row does not linger (oldfox #2).
+        let idx = card === null ? -1 : card.asks.findIndex((b) => b.callId === record.callId)
+        let target: PhaseCardEntry | undefined = idx === -1 ? undefined : card ?? undefined
+        if (target === undefined) {
+          for (let i = this.state.cards.length - 1; i >= 0; i -= 1) {
+            const candidate = this.state.cards[i]!
+            if (candidate === card) continue
+            if (candidate.asks.some((b) => b.callId === record.callId)) {
+              target = candidate
+              idx = candidate.asks.findIndex((b) => b.callId === record.callId)
+              break
+            }
+          }
+        }
+        if (target === undefined || idx === -1) return { changed: false, updatedCards }
+        const batch = target.asks[idx]!
         if (record.status === 'answered' && record.answers !== undefined) {
-          card.asks[idx] = applyAnswersToBatch(batch, new Map(Object.entries(record.answers)))
+          target.asks[idx] = applyAnswersToBatch(batch, new Map(Object.entries(record.answers)))
         } else {
           // cancelled / error, or answered without a usable answer map: settle
           // every still-pending item so the card does not wait forever.
           const status = record.status === 'answered' ? 'cancelled' : record.status
-          card.asks[idx] = {
+          target.asks[idx] = {
             ...batch,
             items: batch.items.map((item) => item.status === 'pending' ? { ...item, status } : item),
           }
         }
+        card = target
       }
       updatedCards.push(card)
       return {
