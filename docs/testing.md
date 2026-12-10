@@ -38,20 +38,23 @@
   真 live harness 是 **`verify/remote-live-smoke.mjs`** 脚本腿，由 `DSH_E2E_LIVE=1` 接线；
 - 其余 → **unit**。
 
-当前基线（2026-11-14 实测，`bun run test:list` + 分层跑批；含 shell 渲染测试试点）：
+当前基线（2026-12-11 实测刷新，`bun run test:list` + `node scripts/test-parallel.mjs --tier unit,ft`
+逐域聚合；旧基线 2026-11-14：unit 77 文件 / 1299 用例、ft 32 文件 / 268 用例）：
 
 | 层 | 文件数 | 用例数 | 备注 |
 |---|---:|---:|---|
-| unit | 77 | 1299 | panel-kit 4（46）+ runtime 1（5）+ shell 27（510）+ tui-base 45（738） |
-| ft | 32 | 268 | panel-kit 10（117）+ shell 6（30，shell 渲染测试试点）+ tui-base 16（121） |
-| ui | 2 个脚本 | 166 条数值断言（5 个几何：80×24 / 120×34 / 45×30 / 100×45 / 120×52）+ agents-mount 全套 | `verify/ui-matrix.mjs`、`verify/agents-mount-repro.mjs` |
+| unit | 206 | 2914 | bridge 48（585）+ i18n 4（50）+ panel-kit 4（46）+ shell 69（1161，含 1 个 real-host 门控 skip）+ tui-base 81（1472） |
+| ft | 72 | 590 | panel-kit 10（117）+ shell 6（34）+ tui-base 56（439，含 1 个渐隐时序预算 skip） |
+| ui | 3 个脚本 | 166 条数值断言（5 个几何：80×24 / 120×34 / 45×30 / 100×45 / 120×52）+ agents-mount 全套 + text-leak 键泄漏门 | `verify/ui-matrix.mjs`、`verify/agents-mount-repro.mjs`、`verify/text-leak-audit.mjs` |
 | e2e | 4 个脚本 + 1 个 bun 包装 | 本地 flows **17** 场景 + steer-queue（离线）/ queue-flush + remote-live-smoke（live）；旧 podman 容器套件 025-w3-2 下线 | `verify/e2e-flows/run-flows.mjs`、`verify/steer-queue-repro.mjs`（离线，默认）；`verify/remote-live-smoke.mjs`、`verify/queue-flush-repro.mjs`（live，`DSH_E2E_LIVE=1`）；`packages/shell/test/agents-mount-client.test.ts`（`DSH_AGENTS_E2E=1`） |
 
-ft 的 32 个文件分三处：tui-base 16 个（`composer-delivery-ft`、`composer-history-ft`、
-`composer-palette-ft`、`composer-slash-tab-ft`、`entry-slash-deps`、`pane-focus`、
-`powerline-settle`、`transcript-codeblock-skin`、`transcript-layout`、
-`transcript-markdown-table`、`transcript-scroll`、`widgets-dock-render`，以及
-panel-kit 迁移带来的 4 个 panelkit 装配测试）；panel-kit 10 个；shell 6 个
+unit + ft 合计 **278 文件 / 3904 用例**（pass 3902 / skip 2 / fail 0，2026-12-11 并行线实测；
+2 个 skip 均为既有门控用例——shell 的 real-host 装配臂与 widgets-dock 的渐隐时序预算臂，非
+bunfig 空转）。
+
+ft 的 72 个文件分三处（2026-12-11 口径，逐文件清单以 `bun run test:list` 为准）：
+tui-base 56 个（composer / pane / powerline / transcript / widgets 等帧测试，加 entry→host
+`verify:` 装配契约与 panel-kit 迁移带来的装配测试）；panel-kit 10 个；shell 6 个
 （shell 渲染测试试点，见下）。
 
 **shell 渲染测试试点**（`packages/shell/test/`，2026-11-14）：以真实渲染器 +
@@ -129,6 +132,42 @@ resize、空转录、dock 隐藏、错误态）、按键路由 6 case（`key-rou
 旧的 `packages/shell/test/remote-live-smoke.test.ts` 是死引用（文件从未存在），
 已从 runner、矩阵和本文档中删除；不要恢复它。
 
+### 1.4 并行执行层（`scripts/test-parallel.mjs`，2026-12-11 起）
+
+四层定义回答"测什么"；并行层回答"怎么同时跑"。它是**执行编排，不是新的层**：
+不改变任何一层的归属与判绿口径，`scripts/test-tier.mjs` 仍是分类唯一事实源（零改动）。
+域表与类模型详见 `scripts/lib/parallel-domains.mjs` 头注释与
+[07-testing-architecture.md §7.5](./architecture/07-testing-architecture.md)。
+
+- **入口命令**：`node scripts/test-parallel.mjs`（默认 unit+ft+realhost；comp 需显式
+  `--tier comp`）、`--tier unit,ft`（CI 对比线）、`--only <domain>`（单域抽测）、
+  `--serial-baseline`（落串行基线）、`--list`（打印域表）。
+- **域表（24 域，三类）**：bun-test 类 6 域（`unit-bridge` / `unit-shell` /
+  `unit-tui-base` / `unit-misc`（i18n+panel-kit 内部两进程）/ `ft-tui-base` /
+  `ft-shell-panelkit`（shell+panel-kit 内部两进程））；real-host 互斥类 12 域
+  （e2e-family-00pack / 10capdomains / 20model / 30account / 40exitcode / 80keymap /
+  verifygate，`ui-matrix` / `ui-text-leak` / `ui-agents-mount`，`e2e-flows` /
+  `e2e-steer-queue`）；comp 类 6 域（`comp-L1` / `comp-L2-b1..b4` / `comp-L3`）。
+- **类模型**：bun-test 类 worker 池 N=min(CPU,8)，每包一个子进程、cwd=包根（bun 只读
+  cwd 的 `bunfig.toml`，缺 `[test].preload` 时响应式测试静默空转且照常绿——逐包 cwd 是
+  结构性防线）；real-host 类（spawn 真 dsh 客户端 / mock-llm / 命名 tmux 会话的域）类内
+  N=1 互斥（025-w1a 孤儿竞态史不在并行线重开）；comp 类 requireEnv 预检（dsh CLI / tmux /
+  registry 可达），缺失 → NOT RUN（exit 2），不是通过。
+- **00-pack-gate 全局 barrier**：`e2e-family-00pack` 经 prepack 重建 `dist/bridge`，而
+  unit-shell / bridge smoke 域读该产物 ⇒ 00pack 排 real-host 类首位，其运行窗内
+  bun-test worker 不放行（timeline 可证）。
+- **两道防线对假绿**：① case 对账——逐域 case 合计与串行基线
+  （`--serial-baseline` 落 `.proof/testpar-01/baseline.json`）按层对账，兜 skipIf 类
+  假绿；② `verify:` 名字哨兵——凡携带 `verify:` 测试名的文件必须在输出出现
+  `(pass) verify:` 行，否则域红（兜 bunfig 空转）。
+- **结果与退出码**：逐域 JSON 聚合为 `.proof/testpar-01/parallel-report.json` +
+  `run-<ts>/timeline.jsonl`（互斥 / barrier 证据）；0=全绿 / 1=失败 / 2=环境缺失
+  （NOT RUN 不算过）。
+- **CI 对比线**：ci.yml `test-parallel` job——ubuntu 单平台、`--tier unit,ft`
+  （bun-test 类域；comp/ui/e2e 域需要 tmux / 全局 dsh / registry，hosted runner 没有）、
+  `continue-on-error: true`，upload 报告 artifact 保留 7 天。它是对比线不是门禁，
+  转正另议；详见 §3。
+
 ---
 
 ## 2. 哪些改动必须过哪层
@@ -159,6 +198,11 @@ resize、空转录、dock 隐藏、错误态）、按键路由 6 case（`key-rou
   hosted CI 的绿色只覆盖 unit + ft + typecheck。跳过的 job 不构成证据。
 - 新增脚本不会让 CI 变红：`test:unit/test:ft` 只依赖 node + bun（runner 自带），
   `test:ui/test:e2e` 不在 CI 调用链上。
+- **并行对比线**（2026-12-11 起）：`test-parallel` job——ubuntu 单平台，
+  `node scripts/test-parallel.mjs --tier unit,ft`，`continue-on-error: true`，
+  upload `parallel-report.json` / `timeline.jsonl`（retention 7 天）。stub 步骤与
+  `test` job 同源；runner 自带 build-bridge / build-client 前置，无独立 build 步。
+  它是对比线不是门禁（转正另议），红不阻塞 PR；详见 §1.4。
 
 ---
 
