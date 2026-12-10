@@ -113,6 +113,42 @@ describe("W2-5b goals face — status/read (real data / honest degrade)", () => 
 		expect(requests.filter((r) => r.method === "session.open")).toHaveLength(1)
 	})
 
+	// oldfox #6(b): a staged /resume target is consumed by the first /goal read
+	// and the goals wire carries the resumed id (not a fabricated one).
+	test("staged /resume is consumed by /goal and carries the resumed id", async () => {
+		const { seam, requests, lastRequest } = await harness({
+			"session.open": value({ sessionId: "resumed-agent", journalCursor: 0 }),
+			"goals.get": value({ value: { ...GOAL, objective: "resumed" } }),
+		}, false)
+		seam.resumeSession("staged-target")
+		const view = await seam.goals!.status()
+		expect(view?.objective).toBe("resumed")
+		const open = requests.find((r) => r.method === "session.open")
+		expect(open?.params).toMatchObject({ mode: "resume", id: "staged-target" })
+		expect(lastRequest("goals.get")?.params).toEqual({ agentId: "resumed-agent" })
+		expect(requests.filter((r) => r.method === "session.open")).toHaveLength(1)
+	})
+
+	// oldfox #4 + #6(b): a rejected #ensureSession() (transport dead / session
+	// locked) is converted to UNSUPPORTED — no raw BRIDGE_DEAD escapes — and
+	// #goalsAvailable is NOT poisoned by the self-heal failure.
+	test("#ensureSession failure (BRIDGE_DEAD) degrades to UNSUPPORTED without poisoning availability", async () => {
+		const { seam, requests } = await harness({
+			"session.open": { kind: "error", error: new BridgeProtocolError("BRIDGE_DEAD", "transport down") },
+			"goals.get": value({ value: GOAL }),
+		}, false)
+		let code = ""
+		let message = ""
+		try { await seam.goals!.status() } catch (e) {
+			code = e instanceof BridgeProtocolError ? e.code : ""
+			message = e instanceof Error ? e.message : String(e)
+		}
+		expect(code).toBe("UNSUPPORTED")
+		expect(message).not.toContain("BRIDGE_DEAD")
+		expect(requests.filter((r) => r.method === "goals.get")).toHaveLength(0)
+		expect(seam.goals!.available()).toBe(false)
+	})
+
 	test("E5 — hostile goal reply: SENTINEL/sensitive keys never cross", async () => {
 		const { seam } = await harness({ "goals.get": value({ value: {
 			...GOAL, apiKey: SENTINEL, token: SENTINEL, password: SENTINEL,
