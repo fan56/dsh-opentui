@@ -48,7 +48,10 @@
   tmux / registry 可达，缺失 NOT RUN exit 2，**不算过**）。
 - **real-host 互斥类（类内 N=1）**：凡 spawn 真 dsh 客户端 / mock-llm / 命名 tmux
   会话的域，类内串行——e2e families 族串行纪律（`e2e/families/FLAKY-LAWS.md` §4）与
-  **025-w1a 孤儿进程竞态事故史**不在并行线重开，这是该类存在的理由。`e2e-family-00pack`
+  **025-w1a 孤儿进程竞态事故史**不在并行线重开，这是该类存在的理由。comp 六域按 design
+  §2.4 成员口径并入同一互斥链（排 real-host 队列之后单链顺序执行，无第二条并发循环；
+  comp 活宿主与任何 real-host 域零重叠——verifygate=real-client-gate 的孤儿 dsh 预检
+  不误判）。`e2e-family-00pack`
   排类首位并持**全局 barrier**：它经 packages/shell prepack 重建 dist/bridge，而
   unit-shell / bridge smoke 域读该产物，barrier 运行窗内 bun-test worker 不放行
   （runner timeline 可证，预注册 ②b/⑪）。

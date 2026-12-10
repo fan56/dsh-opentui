@@ -216,10 +216,13 @@ export const DOMAINS = [
 	//                  /tmp/comp-l1-base); later legs clone/reuse it (design
 	//                  §3.1 build-once model — WP3a libs take home/profile
 	//                  args, so sharing needs no lib semantic change)
-	// Scheduling: comp-L1 runs FIRST among comp domains (see schedule in
-	// scripts/test-parallel.mjs). A hook whose script is not on disk yet
-	// (Wave2a/WP4 lands it separately) stays NOT RUN exit 2 "script pending" —
-	// never red, never a fake pass.
+	// Scheduling: comp domains ride the real-host mutex chain (design §2.4
+	// member list: 互斥类含 comp 全域 — one serial chain in
+	// scripts/test-parallel.mjs, no second loop), and comp-L1 runs FIRST among
+	// them: it builds/shares the pinned comp-base profile the other legs
+	// clone/reuse. A hook whose script is not on disk yet (Wave2a/WP4 lands it
+	// separately) stays NOT RUN exit 2 "script pending" — never red, never a
+	// fake pass.
 	compDomain("comp-L1", "comp-l1.mjs"),
 	compDomain("comp-L2-b1", "comp-l2-b1.mjs"),
 	compDomain("comp-L2-b2", "comp-l2-b2.mjs"),

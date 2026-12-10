@@ -152,7 +152,9 @@ resize、空转录、dock 隐藏、错误态）、按键路由 6 case（`key-rou
   cwd 的 `bunfig.toml`，缺 `[test].preload` 时响应式测试静默空转且照常绿——逐包 cwd 是
   结构性防线）；real-host 类（spawn 真 dsh 客户端 / mock-llm / 命名 tmux 会话的域）类内
   N=1 互斥（025-w1a 孤儿竞态史不在并行线重开）；comp 类 requireEnv 预检（dsh CLI / tmux /
-  registry 可达），缺失 → NOT RUN（exit 2），不是通过。
+  registry 可达），缺失 → NOT RUN（exit 2），不是通过。comp 六域按 design §2.4 成员口径
+  并入同一条 real-host 串行互斥链（单链顺序执行，无第二条并发循环；comp 活宿主不与任何
+  real-host 域并发——verifygate=real-client-gate 的孤儿 dsh 预检不误判）。
 - **00-pack-gate 全局 barrier**：`e2e-family-00pack` 经 prepack 重建 `dist/bridge`，而
   unit-shell / bridge smoke 域读该产物 ⇒ 00pack 排 real-host 类首位，其运行窗内
   bun-test worker 不放行（timeline 可证）。

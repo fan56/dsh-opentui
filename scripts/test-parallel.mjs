@@ -16,7 +16,12 @@
 //     rebuilds dist/bridge via prepack, bun tests read that artifact).
 //   - comp class: requireEnv precheck, then the wired hook runs as a real
 //     leg (WP3b); a hook script not on disk yet stays NOT RUN (exit 2,
-//     "script pending"). NOT RUN is not a pass.
+//     "script pending"). NOT RUN is not a pass. Scheduling-wise comp domains
+//     ride the real-host mutex chain (design §2.4 member list: comp 全域),
+//     appended after the real-host queue — one serial chain, no second loop;
+//     their live dsh hosts never overlap a real-host leg (notably
+//     e2e-family-verifygate = real-client-gate, whose env precheck hard-reds
+//     on orphan dsh processes).
 //
 // Exit codes: 0 all green / 1 product failure / 2 environment missing
 // (including NOT RUN domains and the build-bridge preflight).
@@ -489,8 +494,9 @@ const runDomain = (domain, ctx) => {
 }
 
 // ---------------------------------------------------------------------------
-// scheduling (design §2.1/§2.4): bun-test worker pool + real-host mutex +
-// 00pack global barrier. Serial-baseline mode runs everything with N=1.
+// scheduling (design §2.1/§2.4): bun-test worker pool + one serial mutex chain
+// for real-host AND comp domains + 00pack global barrier. Serial-baseline mode
+// runs everything with N=1.
 
 const schedule = async (domains, runOne, { serial = false }) => {
 	const hostQueue = domains
@@ -504,14 +510,20 @@ const schedule = async (domains, runOne, { serial = false }) => {
 		// other comp legs clone/reuse (design §3.1 build-once model). Stable
 		// sort: L1 to the front, the rest keep registry order.
 		.sort((a, b) => (a.name === "comp-L1" ? 0 : 1) - (b.name === "comp-L1" ? 0 : 1))
+	// V2a 口径差修复 (design §2.4 member list: 互斥类含 comp 全域): comp domains
+	// ride the SAME serial chain as real-host — appended after the real-host
+	// queue, not a second concurrent loop. Their live dsh hosts therefore never
+	// overlap a real-host leg (notably e2e-family-verifygate = real-client-gate,
+	// whose env precheck hard-reds on orphan dsh processes).
+	const mutexChain = [...hostQueue, ...compQueue]
 	const bunQueue = domains.filter((d) => d.class === CLASSES.BUN_TEST)
 	const workerCount = serial ? 1 : Math.min(cpus().length, 8)
 
 	const barrierState = { promise: null }
 	let bunQueueHead = 0
 
-	const hostLoop = async () => {
-		for (const d of hostQueue) {
+	const mutexLoop = async () => {
+		for (const d of mutexChain) {
 			if (d.barrier) {
 				tl("barrier-open", { domain: d.name })
 				barrierState.promise = runOne(d)
@@ -522,9 +534,6 @@ const schedule = async (domains, runOne, { serial = false }) => {
 				await runOne(d)
 			}
 		}
-	}
-	const compLoop = async () => {
-		for (const d of compQueue) await runOne(d)
 	}
 	const bunWorker = async () => {
 		while (bunQueueHead < bunQueue.length) {
@@ -538,14 +547,14 @@ const schedule = async (domains, runOne, { serial = false }) => {
 		}
 	}
 
-	// Announce the topology BEFORE kicking the loops (hostLoop() starts
+	// Announce the topology BEFORE kicking the loop (mutexLoop() starts
 	// synchronously, so the first real-host start line would otherwise race
 	// ahead of this line in the console output).
 	console.log(
-		`schedule: workers=${workerCount} (bun-test), mutex=1 (real-host), comp=${compQueue.length}` +
-			(hostQueue.some((d) => d.barrier) ? ", barrier=e2e-family-00pack" : ""),
+		`schedule: workers=${workerCount} (bun-test), mutex chain=${mutexChain.length} (real-host+comp)` +
+			(mutexChain.some((d) => d.barrier) ? ", barrier=e2e-family-00pack" : ""),
 	)
-	const tasks = [hostLoop(), compLoop()]
+	const tasks = [mutexLoop()]
 	if (serial) tasks.push(bunWorker())
 	else for (let i = 0; i < workerCount; i++) tasks.push(bunWorker())
 	await Promise.all(tasks)
