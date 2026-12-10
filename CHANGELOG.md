@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.3] - 2026-12-10
+
+### Added
+
+- Scheduled `companion-drift` CI job (`scripts/check-companion-drift.mjs`, daily 06:23 UTC + manual dispatch): compares every default-on companion's npm `latest` against its declared guard range and fails with a suggested range on drift. Deliberately not a push/PR gate so an upstream first-party publish cannot redden unrelated PRs. A flaky npm query exits 3 (incomplete, retry) rather than looking like real drift (exit 1).
+
+### Fixed
+
+- Admit three companions whose npm `latest` moved past their guard range (`@aiwayds/dsh-orchestrator` → `^1.2.0`, `@aiwayds/dsh-feishu` → `^0.21.0`, `@aiwayds/dsh-llm-proxy` → `^0.10.0`): a fresh HOME previously skipped them and installed only 15/18 companions, breaking the Pack/cold-start gate. Already-installed pins are unchanged (skip only affected fresh installs).
+- Bridge/TUI parity for `plugin:dsh-orchestrator/ask` (orchestrator ≥1.2.0): field-whitelisted forwarding plus a fold branch that opens a waiting row for asks without a `tool/call` (decision-style first ask, goal confirmation panel) and settles pending→answered/cancelled. The stale ask row alone does not activate tracking, and ask records never leak into transcript text.
+- `#goalsRequest` now opens/binds a session once via `#ensureSession()` when no session is attached, matching the 0.32.8 permission/host-command self-heal, instead of immediately rejecting `UNSUPPORTED`.
+
+### CI
+
+- Bridge package `tsc --noEmit` (`bun run typecheck`) is now a CI step; the bridge's `src/` projection code was previously outside every typecheck leg.
+
 ## [1.0.2] - 2026-12-09
 
 ### Fixed

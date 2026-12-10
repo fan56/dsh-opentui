@@ -75,6 +75,11 @@ jobs:
       # deps/ctx declaration chain), NOT the package-wide budget: tui-base
       # still carries its historical errors, this leg owns zero.
       - run: cd packages/tui-base && bun run typecheck:entry
+      # BRIDGE PACKAGE TYPECHECK: the bridge's own tsconfig covers src/ (the
+      # stdio seam + orchestrator event projection) that typecheck:entry does
+      # NOT root. The 2026-12-06 review found a historical TS2345 here that
+      # CI never caught; keep this leg so a projection change cannot regress.
+      - run: cd packages/bridge && bun run typecheck
       # ASSEMBLY GATES (docs/verification-gates.md §1): tests named `verify:`
       # pin entry→host wiring and run without ~/.dsh, tmux or a provider key.
       # `^verify:` anchors to the test-name prefix so a renamed/garbled prefix
