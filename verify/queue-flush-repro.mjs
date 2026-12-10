@@ -42,7 +42,7 @@ const PROFILE = DEFAULT_PROFILE
 const IDLE = '提问，回车发送'
 const PLACEHOLDER = 'Type a message'
 const SESS = `queue-flush-${process.pid}`
-const OUT = join(REPO, 'verify', 'queue-flush-out')
+const OUT = process.env.QUEUE_FLUSH_OUT || join(REPO, 'verify', 'queue-flush-out')
 
 const arg = (name, def) => {
 	const i = process.argv.indexOf(`--${name}`)

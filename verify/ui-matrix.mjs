@@ -55,8 +55,8 @@ const MOCK = join(REPO, 'e2e', 'lib', 'mock-llm.mjs')
 const PROFILE = DEFAULT_PROFILE
 const PLACEHOLDER = 'Type a message'
 const IDLE = '提问，回车发送'
-const OUT = join(REPO, 'verify', 'ui-matrix-out')
-const PORT = 18600 + (process.pid % 300)
+const OUT = process.env.UI_MATRIX_OUT || join(REPO, 'verify', 'ui-matrix-out')
+const PORT = Number(process.env.UI_MATRIX_PORT) || 18600 + (process.pid % 300)
 const FIXTURE_SKILL = 'zzzz-verify-fixture'
 const SESS = `ui-matrix-${process.pid}`
 
