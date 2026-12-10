@@ -2454,7 +2454,14 @@ export class BridgeSessionSeam implements SessionSeam {
 		extraParams: Record<string, unknown>,
 		project: (raw: unknown) => T,
 	): Promise<T> {
-		const agentId = this.currentSessionId()
+		let agentId = this.currentSessionId()
+		if (agentId === undefined || agentId === "") {
+			// 0.32.8 parity with #permissionSwitch / #hostCommandsExecute: a
+			// session may be staged but not bound yet (e.g. right after /resume
+			// or a bare goals call before the first turn). Open/bind once, then
+			// re-read the id — never fabricate one, and never loop.
+			agentId = await this.#ensureSession()
+		}
 		if (agentId === undefined || agentId === "") {
 			throw new BridgeProtocolError("UNSUPPORTED", `${method}: no active session (agentId unavailable)`)
 		}

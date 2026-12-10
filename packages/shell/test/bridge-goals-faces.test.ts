@@ -89,12 +89,28 @@ describe("W2-5b goals face — status/read (real data / honest degrade)", () => 
 		expect(seam.goals!.available()).toBe(false)
 	})
 
-	test("E3 — no active session (agentId missing) -> UNSUPPORTED, no fabricated id", async () => {
+	test("E3 — no active session, open fails -> UNSUPPORTED, no fabricated id or goals wire call", async () => {
 		const { seam, requests } = await harness({ "goals.get": value(GOAL) }, false)
 		let code = ""
 		try { await seam.goals!.status() } catch (e) { code = e instanceof BridgeProtocolError ? e.code : "" }
 		expect(code).toBe("UNSUPPORTED")
-		expect(requests.length).toBe(0) // no wire call with a fabricated agentId
+		// The 0.32.8 parity fix tries exactly one session.open self-heal; with
+		// no open reply the harness rejects and no goals.get carries a fake id.
+		expect(requests.filter((r) => r.method === "session.open")).toHaveLength(1)
+		expect(requests.filter((r) => r.method === "goals.get")).toHaveLength(0)
+	})
+
+	test("0.32.8 parity — a staged/unbound session is opened once, then goals wire succeeds", async () => {
+		// bindSession=false leaves nothing attached; a fresh session.open reply
+		// supplies the id that #goalsRequest re-reads after #ensureSession().
+		const { seam, requests, lastRequest } = await harness({
+			"session.open": value({ sessionId: "healed-agent", journalCursor: 0 }),
+			"goals.get": value({ value: { ...GOAL, objective: "healed" } }),
+		}, false)
+		const view = await seam.goals!.status()
+		expect(view?.objective).toBe("healed")
+		expect(lastRequest("goals.get")?.params).toEqual({ agentId: "healed-agent" })
+		expect(requests.filter((r) => r.method === "session.open")).toHaveLength(1)
 	})
 
 	test("E5 — hostile goal reply: SENTINEL/sensitive keys never cross", async () => {
