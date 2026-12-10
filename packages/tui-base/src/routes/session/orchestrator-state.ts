@@ -993,7 +993,7 @@ export class OrchestratorStateFold {
         if (target === undefined) {
           for (let i = this.state.cards.length - 1; i >= 0; i -= 1) {
             const candidate = this.state.cards[i]!
-            if (candidate === card) continue
+            if (candidate.kind !== 'phase' || candidate === card) continue
             if (candidate.asks.some((b) => b.callId === record.callId)) {
               target = candidate
               idx = candidate.asks.findIndex((b) => b.callId === record.callId)
