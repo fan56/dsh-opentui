@@ -537,15 +537,15 @@ const PATCH_TEMPLATE = `# model route (managed by provision-inproc-profile.mjs â
 - insert:
     - id: tool-ask-user
       name: '@deepseek-ai/dsh-tool-ask-user'
-# Web search restore (webtool 2026-11-10). The dsh-web-app bundle disables the
-# ambient tool-web row and the effective default preset is \`native\` (ambient
-# composition), so the main session had no web_search/web_fetch tool. This row
-# is the last patch layer and wins per id. Form copied verbatim from dsh-base.
+# Web search restore (webtool 2026-11-10, issue #62). The dsh-web-app bundle
+# disables the ambient tool-web row; this row is the last patch layer and wins
+# per id. \`search: true\` explicit â€” never rely on the tool-web schema default.
 - id: tool-web
   name: '@deepseek-ai/dsh-tool-web'
   disabled: false
   config:
     fetch: true
+    search: true
     searchTimeoutMs: 60000
 - id: permission
   name: "@deepseek-ai/dsh-permission-presets"
