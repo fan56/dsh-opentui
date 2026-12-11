@@ -30,7 +30,7 @@ import {
   buildCompBaseProfile,
   compBaseProfileDir,
   companionFloorTable,
-  installedCompanionVersion,
+  offFloorCompanions,
   preflightFloors,
 } from './lib/comp-base.mjs'
 import { bootHandshake } from './lib/comp-clone.mjs'
@@ -105,7 +105,7 @@ log(`floor preflight: ${pre.present.length}/${floors.length} floors exist in the
 const home = process.env.COMP_BASE_HOME || DEFAULT_BASE_HOME
 result.baseHome = home
 const profileDir = compBaseProfileDir(home)
-const baseComplete = floors.every((f) => installedCompanionVersion(profileDir, f.pkg) === f.floor)
+const baseComplete = offFloorCompanions(profileDir, floors).length === 0
 if (baseComplete) {
   result.baseReused = true
   log(`comp-base: reusing existing pinned profile at ${profileDir} (18/18 floors already installed)`)
