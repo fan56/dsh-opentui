@@ -60,13 +60,23 @@ round log（NOT_WIRED 计数文案）：025 波1（28/28，手写集口径）→
 
 | 表 | 行 | 覆盖 |
 |---|---|---|
-| `CAP_MODEL_WIRE_METHODS` | `index.ts:1201-1206` | model.currentSelection / modelCatalog / selectModel / initializeDefaultModel |
-| `CAP_SESSION_WIRE_METHODS` | `:1220-1222` | session.list（0.24 final knife 迁生成链，wire 名不变、client/seam 零改） |
-| `CAP_SETTINGS_WIRE_METHODS` | `:1230-1233` | settings.describe / settings.mutate |
+| `CAP_MODEL_WIRE_METHODS` | `index.ts:1507-1512` | model.currentSelection / modelCatalog / selectModel / initializeDefaultModel |
+| `CAP_SESSION_WIRE_METHODS` | `:1526-1528` | session.list（0.24 final knife 迁生成链，wire 名不变、client/seam 零改） |
+| `CAP_SETTINGS_WIRE_METHODS` | `:1549-1552` | settings.describe / settings.mutate |
 | `CAP_ACCOUNT_WIRE_METHODS` | `index.ts` | 10 个 unary account 方法；2 个 stream 方法不在此表 |
 | `CAP_GENERIC_WIRE_METHODS`（生成） | `capcontract/types.ts` | 237 行非 deny 族通用 wire 名（`<ns>.<name>`），双向表；W2-1 经此把 `session.create/prompt/wait` 路由到通用 arm |
 
 表的作用是让客户端 wire 名保持稳定的同时，1:1 宿主调用走生成链。手写 wire 名一律不迁（client/seam 兼容），通用表分支位于 6 张手写表之后（LAST on purpose，零遮蔽）。`model.currentSelection` 的回复形状投影（`CAP_SELECTION_READ_METHOD`）是生成 dispatch 内的 reply-shape 投影，不进 @manual 布线清单。通用分支回复默认 `sanitizeFrameForWire` + record 包装，`CAP_PROJECTED_BY_HAND` id 拒绝通用投影（无值帧）。
+
+**wire 命名三层规则**（issue #64 的直接诱因：同一能力在不同臂上 wire 名不同形）：
+
+1. **手写臂 = 冻结裸名**：四张 `CAP_*_WIRE_METHODS` 表把裸名（`selectModel` / `modelCatalog` / `model.currentSelection` / `initializeDefaultModel` / `settings.describe` / `session.list` 等）映射到 CapIR id。手写 wire 名是冻结兼容面（`index.ts:1518-1525` 注释：client-facing wire frame name preserved, seam/client zero change）——裸名是当年 seam 内部方法名的延续，刻意不迁移。
+2. **通用臂 = 生成点名**：`<ns>.<name>` 形（`session.create` / `commands.execute` 等 237 行非 deny 族），由生成表 `CAP_GENERIC_WIRE_METHODS` 解析，且必须 id ∈ `CAP_GENERIC_ADAPTERS` 放行集。
+3. **宿主 / remote 面 = 斜杠名**：CapIR id 与手写集 `CAP_HOST_WIRED_IDS` 用 `<ns>/<name>` 形（`session/selectModel`，`index.ts:734-736`），是宿主调用臂的内部 id，不出现在客户端 wire 帧名上。
+
+点形名 `session.selectModel` / `session.modelCatalog` 返回 UNSUPPORTED 是**闸门行为，不是能力缺失**：生成表确有这两个点形条目（`capcontract/types.ts:1856`），但通用分支（`index.ts:6300` 起，LAST on purpose、零遮蔽）要求 id 在 `CAP_GENERIC_ADAPTERS` 放行集内，而这两个模型 id 由手写臂服务、刻意不进通用放行集（避免同一 id 双路由；08-frozen-surfaces.md:31 裁定手写 28 + 通用 30 = 58 **终态**）。未命中即落 `index.ts:6333` 显式 `UNSUPPORTED`。选模型能力本身一直在 wire 上：**客户端直接用裸名走真实路径**（产品 seam 即如此——`bridge-session-seam.ts:3052` `this.#transport.request("selectModel", …)`、`:6448` `this.#transport.request("modelCatalog")`），选后经 `model.currentSelection`（同表 `index.ts:1508`）读回生效项。流级测试无须以 profile 钉模型等等效面替代。
+
+**workspace overlay 是 client-local 机制，从不是 wire 面**：`<workspace>/.dsh/config.yml`（只含 theme + model 偏好）的合并发生在 TUI 客户端进程，宿主侧（含 bridge）刻意没有这一层——`workspace-config.ts:9-10`（"The host has no workspace config layer (deliberate); this is a purely client-side mechanism."）与 ADR-0005 Decision 4（"Workspace isolation is local config only"）为口径出处。bridge boot 不读 overlay 是架构使然；bridge 的外部消费者需自行实现该 client-local 合成，不构成 wire 面缺失。
 
 **stream relay**：`account/watch`、`account/watchExpiry` 不能经 stdio unary 回复承载 AsyncIterable，由 `createAccountWatchRelay`（`:773-811`，生产接线 `:2313-2324`）以「signal 释放 / BAD_KIND / cap.end / 复合键」四件套管理，只 emit 白名单 `cap.event` 帧（`methodId/sessionId/seq/eventType`，`:834-835`）。`session/observeEvent/observeState/observeProjections` 三组 push 流由 `createPushRelay`（`:696-...`，生产接线 `:2302-2311`）承载。`streamSignalFrom`（`:887-895`）把非 `AbortSignal` 的 signal 判为 `BAD_PARAMS`，绝不放行到宿主流。
 
@@ -75,7 +85,7 @@ round log（NOT_WIRED 计数文案）：025 波1（28/28，手写集口径）→
 0.24 tag 前提裁决把原「wired=11/12」拆成两维（`024-tag-premise-adjudication-oldfox.md:10-40`）：
 
 - **`wired_protocol` = 10 条**：ADR-0010 桥协议帧（多步/有状态/依赖 I 类服务、CapIR 无同名 id），不是双轨的任何一轨，**不计入 @manual**。10 条为 `bridge.ping`/`bridge.hello`/`session.open`/`session.send`/`session.close`/`turn.abort`/`ask.response`/`journal.replay`/`subagents.interrupt`/`subagents.stopChildren`（`ledger/ledger.md:54-67`；逐条定性见裁决 `:18-28`）。
-- **`wired_manual` = 0**：有 CapIR 对应的 1:1 宿主手抄调用。S1 先删 `model.currentSelection`（`024-tag-premise-adjudication-oldfox.md:17`），0.24 final knife 再删最后一条 `session.list`（`gen-ledger.mjs:64-65`；`CAP_SESSION_WIRE_METHODS` 注释 `index.ts:1212-1218`）。CI 断言 `wired_manual == 0`（`check-capcontract.mjs:17-18,268-275`）。
+- **`wired_manual` = 0**：有 CapIR 对应的 1:1 宿主手抄调用。S1 先删 `model.currentSelection`（`024-tag-premise-adjudication-oldfox.md:17`），0.24 final knife 再删最后一条 `session.list`（`gen-ledger.mjs:64-65`；`CAP_SESSION_WIRE_METHODS` 注释 `index.ts:1518-1525`）。CI 断言 `wired_manual == 0`（`check-capcontract.mjs:17-18,268-275`）。
 - **`wired_capir_generated` = 28**（`ledger.dimensions.wired_capir_generated.count=28`，手写 arm 口径；通用放行集 `CAP_GENERIC_ADAPTERS.size=30` 不改 capir.json / ledger，故 ledger 维度仍 28）；并集口径 `in_wired_total=58/257`（28 手写 + 30 通用）。W2-1 通用放行 3 id（并集 31），W2-2 再放行 7 个 pluginManager 读 id（38），W2-3 再放行 8 个写 id（46），W2-4 再放行 5 个目录 id（51），W2-5 再放行 7 个 goals id（**58，终态**），但手写集与 ledger `in_wired` 仍 28。round log：24 → 28（波1）→ 28（W2-0/底座）→ 31（W2-1）→ 38（W2-2）→ 46（W2-3）→ 51（W2-4）→ **58（W2-5，终态）**。
 
 「工件在≠服务在」是另一约束：W 类同样需要启动在场探针，握手缺失项显式降级而非崩溃（v3 `:56`，`024-day1-review-oldfox.md:33-34`）。
