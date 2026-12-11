@@ -73,11 +73,16 @@ const ASK_QUESTION = 'E2E_ASK_TUI_QUESTION_7C21 which route should the probe use
 const ASK_OPT_A = 'E2E_ASK_TUI_OPT_ALPHA_4D8B'
 const ASK_OPT_B = 'E2E_ASK_TUI_OPT_BETA_6E2F'
 const ASK_DONE = 'E2E_ASK_TUI_DONE_1A9C'
-const ASK_OVERLAY = /Question\s*\(|Review answers|Submit answers|Type something\./
+// Overlay anchors accept BOTH locale faces (issue #77): the lang:'en' pin
+// below makes en canonical, but a degraded locale still paints the zh-CN
+// table (`确认回答`, `确认并发送`, `输入自定义答案…`) — accepting both keeps
+// the positive render check and the negative closed check honest either way.
+const ASK_OVERLAY = /Question\s*\(|Review answers|Submit answers|Type something\.|输入自定义答案|确认回答|确认并发送/
 // Panel-only anchors: the transcript echoes the tool arguments (and 120 cols
 // truncates that echo), so a bare marker is NOT proof the ask panel was drawn.
 // The numbered option rows and the navigation footer exist only in the overlay.
-const ASK_PANEL_NAV = '1-9 pick'
+const ASK_PANEL_NAV = /1-9 (?:pick|选择)/
+const ASK_PANEL_NAV_LABEL = '1-9 pick | 1-9 选择'
 const askPanelRow = (n, opt) => `${n}. ${opt}`
 // (issue #77) The tmux socket dir is platform-dependent (Linux: /tmp/tmux-<uid>,
 // macOS: /private/tmp/tmux-<uid>) and must never be hardcoded with a uid. The
@@ -1345,12 +1350,22 @@ async function flowAskTui(stub, flow) {
   // Deterministic en copy and offline route, both confined to the scratch
   // clone. The 18-plugin pinned base already carries ask-router (package.json)
   // and the tool-ask-user patch row; assert both before driving the client.
+  // Locale pin is live code (issue #77): the pinned base carries no
+  // config.json, so the old read-modify-write died in an empty catch and the
+  // en anchors hung on LANG alone. Missing file → create it; present file →
+  // set lang into the existing config with the other keys preserved. The pin
+  // is asserted, not assumed.
   const cfgPath = join(legProfileDir, 'config.json')
-  try {
-    const cfg = JSON.parse(readFileSync(cfgPath, 'utf8'))
-    cfg.lang = 'en'
-    writeFileSync(cfgPath, JSON.stringify(cfg, null, 2) + '\n')
-  } catch { /* defensive: default locale still paints the markers */ }
+  const cfgExisted = existsSync(cfgPath)
+  let cfg = {}
+  try { cfg = JSON.parse(readFileSync(cfgPath, 'utf8')) } catch { cfg = {} }
+  cfg.lang = 'en'
+  writeFileSync(cfgPath, JSON.stringify(cfg, null, 2) + '\n')
+  let langPinned = ''
+  try { langPinned = String(JSON.parse(readFileSync(cfgPath, 'utf8')).lang ?? '') } catch { /* unreadable */ }
+  flow.step('locale pin live: profile config.json sets lang=en (file created on the spot when the pinned base lacks one)',
+    langPinned === 'en',
+    `cfg=${cfgPath}; existedBefore=${cfgExisted}; lang=${langPinned || 'missing'}`)
   injectLegPatch(legProfileDir, stub.port, [])
   injectModelsStore(legHome)
   const storePath = join(legHome, 'models-store.json')
@@ -1598,14 +1613,14 @@ async function flowAskTui(stub, flow) {
       o.includes(ASK_QUESTION)
         && o.includes(askPanelRow(1, ASK_OPT_A))
         && o.includes(askPanelRow(2, ASK_OPT_B))
-        && ASK_OVERLAY.test(o) && o.includes(ASK_PANEL_NAV),
+        && ASK_OVERLAY.test(o) && ASK_PANEL_NAV.test(o),
     ASK_RENDER_MS)
     renderFrame = rendered.out
     writeFileSync(join(SCRATCH_ROOT, `comp-l3-${legName}-render.txt`), renderFrame)
     flow.step('real TUI renders the ask overlay with the full question and both numbered option rows',
       rendered.ok,
       rendered.ok
-        ? `question=${ASK_QUESTION}; rows=[${askPanelRow(1, ASK_OPT_A)}, ${askPanelRow(2, ASK_OPT_B)}]; nav=${ASK_PANEL_NAV}`
+        ? `question=${ASK_QUESTION}; rows=[${askPanelRow(1, ASK_OPT_A)}, ${askPanelRow(2, ASK_OPT_B)}]; nav=${ASK_PANEL_NAV_LABEL}`
         : `panel anchors missing; frame tail=${rendered.out.slice(-500)}`)
     if (!rendered.ok) return
 
