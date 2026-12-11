@@ -1319,12 +1319,17 @@ async function flowAskTui(stub, flow) {
   askLegStartMs = Date.now()
   flow.evidence.roundStartedAt = new Date(askLegStartMs).toISOString()
 
-  // Preflight (item 11): this leg decompresses zstd journals and launches the
-  // client through bun. A missing binary is an environment NOT RUN (exit 2),
-  // never a red "no audit row" assertion after 20s of polling.
+  // Preflight (item 11): this leg decompresses zstd journals, launches the
+  // client through bun, and drives it over a private tmux socket. A missing
+  // binary is an environment NOT RUN (exit 2), never a red "no audit row"
+  // assertion after 20s of polling. tmux joins the preflight (issue #77): the
+  // runner path checks it in requireEnv, but a standalone
+  // `node verify/comp-l3.mjs --flow ask-tui` without tmux used to red-fail in
+  // the boot step (exit 1, looks like a product bug) instead of exit 2.
+  // tmux speaks `-V`; it has no `--version` flag.
   const missingBins = []
-  for (const bin of ['zstd', 'bun']) {
-    const r = spawnSync(bin, ['--version'], { encoding: 'utf8', timeout: 10_000 })
+  for (const [bin, flag] of [['zstd', '--version'], ['bun', '--version'], ['tmux', '-V']]) {
+    const r = spawnSync(bin, [flag], { encoding: 'utf8', timeout: 10_000 })
     if (r.error !== undefined || r.status !== 0) missingBins.push(bin)
   }
   if (missingBins.length > 0) {
