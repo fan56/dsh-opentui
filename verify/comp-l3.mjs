@@ -1522,8 +1522,16 @@ async function flowAskTui(stub, flow) {
     killOwned('SIGTERM')
     for (let i = 0; i < 20 && hostAlive(); i += 1) await sleep(250)
     killOwned('SIGKILL')
+    // SIGKILL delivery is immediate but kernel reap is not: a single ps taken
+    // right after the kill can still see the dying process and paint a false
+    // red (issue #77). Bounded poll instead — up to 12 × 250ms (3s, inside the
+    // 2-5s window), exiting early the moment no process carries legHome.
+    let lingering = lingeringWithHome()
+    for (let i = 0; i < 12 && lingering.length > 0; i += 1) {
+      await sleep(250)
+      lingering = lingeringWithHome()
+    }
     // Positive check instead of an inference: no live process may carry home.
-    const lingering = lingeringWithHome()
     const hostGone = lingering.length === 0
     tmux('kill-server') // PRIVATE socket only — never the operator's server
     cleanupSockets()
