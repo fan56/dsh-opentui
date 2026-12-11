@@ -35,6 +35,38 @@
 - 发版 tag 前提十项对账 → `docs/workflows/w6-release.md`。
 - 底座 V1–V4 全绿与冻结门槛 → `024-base-frozen.md:5-15`。
 
+## 7.5 并行执行层（testpar-01，2026-12-11）
+
+并行层是**执行编排，不是新的门禁层**：不改变 7.2 阶梯任何一层的职责与判绿口径，
+只把同一批测试按"域"并发跑（`scripts/test-parallel.mjs` + 域表
+`scripts/lib/parallel-domains.mjs`，共 24 域三类）。`scripts/test-tier.mjs` 仍是分类
+唯一事实源（并行层零改动它）；分层定义与入口命令见 `docs/testing.md` §1.4。
+
+- **域表三类**：bun-test 类 6 域（worker 池 N=min(CPU,8)，每包子进程、cwd=包根——bun
+  只读 cwd 的 bunfig.toml，缺 `[test].preload` 时响应式测试静默空转且照常绿，逐包 cwd
+  是结构性防线）；real-host 互斥类 12 域；comp 类 6 域（requireEnv 预检：dsh CLI /
+  tmux / registry 可达，缺失 NOT RUN exit 2，**不算过**）。
+- **real-host 互斥类（类内 N=1）**：凡 spawn 真 dsh 客户端 / mock-llm / 命名 tmux
+  会话的域，类内串行——e2e families 族串行纪律（`e2e/families/FLAKY-LAWS.md` §4）与
+  **025-w1a 孤儿进程竞态事故史**不在并行线重开，这是该类存在的理由。comp 六域按 design
+  §2.4 成员口径并入同一互斥链（排 real-host 队列之后单链顺序执行，无第二条并发循环；
+  comp 活宿主与任何 real-host 域零重叠——verifygate=real-client-gate 的孤儿 dsh 预检
+  不误判）。`e2e-family-00pack`
+  排类首位并持**全局 barrier**：它经 packages/shell prepack 重建 dist/bridge，而
+  unit-shell / bridge smoke 域读该产物，barrier 运行窗内 bun-test worker 不放行
+  （runner timeline 可证，预注册 ②b/⑪）。
+- **real-client-gate 维持串行**：verify-gate 族（`e2e-family-verifygate` 域）复用
+  `scripts/real-client-gate.sh`（脚本自带全局互斥锁，`real-client-gate.sh:371`），
+  真机门的历史互斥不因并行层放松；并行线只以 `--out` 注入输出目录，门本身零改动。
+- **两道防线对假绿**：① case 对账——并行逐域 case 合计 == 串行基线合计
+  （`.proof/testpar-01/baseline.json`，按层分别对账），兜 skipIf 缺产物假绿；②
+  `verify:` 名字哨兵——携带 `verify:` 测试名的文件必须在输出出现 `(pass) verify:` 行，
+  否则域红（兜 bunfig 空转；与 ci.yml `bun test -t '^verify:'` 腿同源）。
+- **与 08 冻结面的关系**：并行层对既有测试文件与断言**零删改**（预注册唯一白名单 =
+  `packages/shell/test/fresh-home-provision.test.ts`，更新非删除、旧值逐字留注释），
+  `test-tier.mjs` 与 FLAKY-LAWS 零改动；[08-frozen-surfaces.md](08-frozen-surfaces.md)
+  的既有断言零删改原则不受并行层影响。
+
 ## 维护责任
 
 门禁层数、某层的判定职责或已知 flake/口径（70 vs 64）变化时更新本文档；仅调整命令参数或触发时机（不改职责）时只更新 workflows 的测试总表。

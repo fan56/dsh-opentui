@@ -1,0 +1,796 @@
+#!/usr/bin/env node
+// Parallel test runner (testpar-01 design §2.1). See scripts/lib/parallel-domains.mjs
+// for the domain registry and the class/barrier model.
+//
+//   node scripts/test-parallel.mjs                       # unit+ft+real-host domains
+//   node scripts/test-parallel.mjs --tier unit,ft        # bun-test domains only (CI line)
+//   node scripts/test-parallel.mjs --only unit-bridge --only unit-misc
+//   node scripts/test-parallel.mjs --serial-baseline     # serial run -> baseline.json
+//   node scripts/test-parallel.mjs --list
+//
+// Execution model (design §2.1/§2.4):
+//   - bun-test class: worker pool N=min(CPU,8), one subprocess PER PACKAGE with
+//     cwd=package root (bunfig [test].preload rule).
+//   - real-host class: N=1 mutex, class-ordered; e2e-family-00pack runs FIRST
+//     and holds the bun-test workers while it runs (global barrier — it
+//     rebuilds dist/bridge via prepack, bun tests read that artifact).
+//   - comp class: requireEnv precheck, then the wired hook runs as a real
+//     leg (WP3b); a hook script not on disk yet stays NOT RUN (exit 2,
+//     "script pending"). NOT RUN is not a pass. Scheduling-wise comp domains
+//     ride the real-host mutex chain (design §2.4 member list: comp 全域),
+//     appended after the real-host queue — one serial chain, no second loop;
+//     their live dsh hosts never overlap a real-host leg (notably
+//     e2e-family-verifygate = real-client-gate, whose env precheck hard-reds
+//     on orphan dsh processes).
+//
+// Exit codes: 0 all green / 1 product failure / 2 environment missing
+// (including NOT RUN domains and the build-bridge preflight).
+import { spawn, spawnSync } from "node:child_process"
+import { createHash } from "node:crypto"
+import { cpus } from "node:os"
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync, appendFileSync } from "node:fs"
+import { delimiter, dirname, join, relative, resolve } from "node:path"
+import { fileURLToPath } from "node:url"
+import {
+	CLASSES,
+	DOMAINS,
+	classifyFiles,
+	selectDomains,
+	shardOf,
+} from "./lib/parallel-domains.mjs"
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..")
+const PROOF = join(ROOT, ".proof", "testpar-01")
+const REPORT_PATH = join(PROOF, "parallel-report.json")
+const BASELINE_PATH = join(PROOF, "baseline.json")
+const BUN = process.env.BUN || "bun"
+const STDERR_TAIL = 2000
+
+// ---------------------------------------------------------------------------
+// small helpers
+
+const now = () => new Date()
+const iso = (d) => d.toISOString()
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+
+// commandExists — same PATH probe as scripts/test-tier.mjs (kept in sync).
+const commandExists = (cmd) => {
+	const exts = process.platform === "win32" ? [".exe", ".cmd", ".bat", ""] : [""]
+	for (const dir of (process.env.PATH || "").split(delimiter)) {
+		if (!dir) continue
+		for (const ext of exts) if (existsSync(join(dir, cmd + ext))) return true
+	}
+	return false
+}
+
+const sha256 = (file) => createHash("sha256").update(readFileSync(file)).digest("hex")
+
+const newestMtime = (dir, out = 0) => {
+	let entries
+	try {
+		entries = readdirSync(dir, { withFileTypes: true })
+	} catch {
+		return out
+	}
+	for (const entry of entries) {
+		if (entry.name === "node_modules" || entry.name.startsWith(".")) continue
+		const full = join(dir, entry.name)
+		const m = statSync(full)
+		const t = m.isDirectory() ? newestMtime(full, out) : m.mtimeMs
+		if (t > out) out = t
+	}
+	return out
+}
+
+// ---------------------------------------------------------------------------
+// timeline (JSONL; assertion evidence for preregistered ②b/⑤/⑪)
+
+const timeline = []
+const tl = (event, fields = {}) => {
+	const entry = { ts: iso(now()), event, ...fields }
+	timeline.push(entry)
+	if (runDir) appendFileSync(join(runDir, "timeline.jsonl"), `${JSON.stringify(entry)}\n`)
+	return entry
+}
+
+// ---------------------------------------------------------------------------
+// preflight (serial, before any worker starts)
+
+const preflightDeps = () => {
+	const missing = []
+	const pkgs = readdirSync(join(ROOT, "packages"), { withFileTypes: true })
+		.filter((d) => d.isDirectory() && existsSync(join(ROOT, "packages", d.name, "package.json")))
+		.map((d) => `packages/${d.name}`)
+	for (const pkg of pkgs) {
+		if (!existsSync(join(ROOT, pkg, "node_modules"))) missing.push(pkg)
+	}
+	if (missing.length) {
+		console.error(`test-parallel: dependencies not resolvable for ${missing.length} package(s):`)
+		for (const pkg of missing) console.error(`  - ${pkg}/node_modules missing`)
+		console.error(`\nInstall workspace dependencies, then re-run:`)
+		console.error(`  pnpm install --frozen-lockfile`)
+		tl("preflight-deps-missing", { missing })
+		return false
+	}
+	tl("preflight-deps-ok", { packages: pkgs.length })
+	console.log(`preflight: deps resolvable (${pkgs.length} workspace packages)`)
+	return true
+}
+
+// dist/bridge must exist before bun-test domains run: shell bin-launcher /
+// host-compat tests copy it unconditionally, and the bridge smoke test
+// silently skipIfs when it is missing (design §0/§2.1, P0-2). Skip the build
+// only when the artifact is intact (fingerprint sha256 matches index.js) AND
+// no bridge source is newer than the artifact; otherwise rebuild — the same
+// build test-tier implicitly relies on via packages/shell prepack.
+const preflightBuildBridge = async () => {
+	const index = join(ROOT, "packages/shell/dist/bridge/index.js")
+	const fingerprintPath = join(ROOT, "packages/shell/dist/bridge/bundle-fingerprint.json")
+	let reason = "missing artifact"
+	if (existsSync(index) && existsSync(fingerprintPath)) {
+		try {
+			const fingerprint = JSON.parse(readFileSync(fingerprintPath, "utf8"))
+			if (fingerprint.sha256 === sha256(index)) {
+				const srcNewest = newestMtime(join(ROOT, "packages/bridge/src"))
+				const pkgJson = statSync(join(ROOT, "packages/bridge/package.json")).mtimeMs
+				const artifact = statSync(index).mtimeMs
+				if (srcNewest <= artifact && pkgJson <= artifact) {
+					tl("build-bridge-skip", { reason: "fingerprint+mtime match" })
+					console.log("preflight: build-bridge skipped (dist/bridge fingerprint + mtime current)")
+					return true
+				}
+				reason = "bridge source newer than artifact"
+			} else {
+				reason = "fingerprint sha256 mismatch"
+			}
+		} catch {
+			reason = "unreadable bundle-fingerprint.json"
+		}
+	}
+	console.log(`preflight: building dist/bridge (${reason})`)
+	tl("build-bridge-start", { reason })
+	const status = await new Promise((res) => {
+		const child = spawn(BUN, ["scripts/build-bridge.mjs"], { cwd: ROOT, stdio: "inherit" })
+		child.on("exit", (code) => res(code ?? 1))
+		child.on("error", () => res(1))
+	})
+	if (status !== 0) {
+		console.error(`test-parallel: bun scripts/build-bridge.mjs failed (exit ${status}) — NOT RUN for all domains`)
+		tl("build-bridge-end", { exit: status, ok: false })
+		return false
+	}
+	tl("build-bridge-end", { exit: 0, ok: true })
+	return true
+}
+
+// dist/client + dist/locales must exist before the real-host queue runs: the
+// 00pack family (pack-locales contract) reads dist/locales — WP1's run showed
+// the family needing it (design §2.1 preflight rule, same rationale as
+// build-bridge). Same skip pattern as preflightBuildBridge, but
+// scripts/build-client.mjs writes NO fingerprint file, so freshness is
+// mtime-based only: skip when both artifacts exist and no client/i18n source
+// is newer than the OLDER of the two artifacts.
+const preflightBuildClient = async () => {
+	const index = join(ROOT, "packages/shell/dist/client/index.js")
+	const locales = join(ROOT, "packages/shell/dist/locales/en.json")
+	let reason = "missing artifact"
+	if (existsSync(index) && existsSync(locales)) {
+		const artifact = Math.min(statSync(index).mtimeMs, statSync(locales).mtimeMs)
+		const srcNewest = Math.max(
+			newestMtime(join(ROOT, "packages/shell/src")),
+			newestMtime(join(ROOT, "packages/tui-base/examples")),
+			newestMtime(join(ROOT, "packages/tui-base/src")),
+			newestMtime(join(ROOT, "packages/i18n/locales")),
+		)
+		if (srcNewest <= artifact) {
+			tl("build-client-skip", { reason: "mtime current" })
+			console.log("preflight: build-client skipped (dist/client + dist/locales mtime current)")
+			return true
+		}
+		reason = "client/locales source newer than artifact"
+	}
+	console.log(`preflight: building dist/client (${reason})`)
+	tl("build-client-start", { reason })
+	const status = await new Promise((res) => {
+		const child = spawn(BUN, ["scripts/build-client.mjs"], { cwd: ROOT, stdio: "inherit" })
+		child.on("exit", (code) => res(code ?? 1))
+		child.on("error", () => res(1))
+	})
+	if (status !== 0) {
+		console.error(`test-parallel: bun scripts/build-client.mjs failed (exit ${status}) — NOT RUN for all domains`)
+		tl("build-client-end", { exit: status, ok: false })
+		return false
+	}
+	tl("build-client-end", { exit: 0, ok: true })
+	return true
+}
+
+// ---------------------------------------------------------------------------
+// domain execution
+
+let runDir = null
+
+const mkOutDir = (domain) => {
+	const dir = join(runDir, domain)
+	mkdirSync(dir, { recursive: true })
+	return dir
+}
+
+// Resolve registry env spec: "OUT" -> output dir, { portBand } -> port+shard*2.
+const resolveEnv = (spec = {}, { outDir, shard }) => {
+	const env = {}
+	for (const [key, val] of Object.entries(spec)) {
+		if (val === "OUT") env[key] = outDir
+		else if (val && typeof val === "object" && "portBand" in val) env[key] = String(val.portBand + shard * 2)
+	}
+	return env
+}
+
+// Parse the trailing summary of `bun test` output. Format verified against
+// bun 1.4.4 on this repo (see .proof/testpar-01):
+//     "  22 pass" / "  1 skip" / "  0 fail"  (each on its own line)
+//     "Ran 22 tests across 2 files. [37.00ms]"
+// IMPORTANT (measured, bun 1.4.4): the (pass)/(skip) result lines AND the
+// summary go to STDERR; stdout only carries the "bun test v1.4.4" header plus
+// whatever the tests themselves print. Parse stdout+stderr COMBINED.
+// The LAST occurrence of each counter wins (per-package logs contain only one
+// summary, but defensive parsing keeps the final block authoritative).
+const parseBunSummary = (stdout) => {
+	const counters = { pass: 0, fail: 0, skip: 0 }
+	for (const m of stdout.matchAll(/^\s+(\d+)\s+(pass|fail|skip)\s*$/gm)) counters[m[2]] = Number(m[1])
+	const ran = [...stdout.matchAll(/^Ran (\d+) tests across (\d+) files?\.(\s*\[[^\]]*\])?\s*$/gm)].pop()
+	return {
+		...counters,
+		cases: ran ? Number(ran[1]) : counters.pass + counters.fail + counters.skip,
+		filesRan: ran ? Number(ran[2]) : null,
+	}
+}
+
+// Bun-test sentinel (preregistered ⑥): every test file that declares
+// `verify:`-prefixed test names must show at least one "(pass) verify:" line
+// in the bun output. Its absence = the bunfig vacuum silent-green shape ->
+// the domain goes red. bun prints pass lines as "(pass) <describe> > <name>".
+const SENTINEL_LINE = /^\(pass\) verify:/m
+
+const runBunDomain = async (domain, { classified }) => {
+	const outDir = mkOutDir(domain.name)
+	const groups = []
+	for (const [tier, pkgNames] of Object.entries(domain.packages)) {
+		for (const pkgName of pkgNames) {
+			const pkg = join(ROOT, "packages", pkgName)
+			const files = classified[tier].get(pkg) || []
+			if (files.length) groups.push({ tier, pkgName, pkg, files })
+		}
+	}
+	const started = now()
+	const result = {
+		name: domain.name,
+		class: domain.class,
+		tier: domain.tier,
+		files: groups.reduce((n, g) => n + g.files.length, 0),
+		cases: 0,
+		pass: 0,
+		fail: 0,
+		skip: 0,
+		durationMs: 0,
+		exit: 0,
+		stderrTail: "",
+		status: "OK",
+		sentinel: "ok",
+		groups: [],
+	}
+	if (!groups.length) {
+		result.status = "FAIL"
+		result.exit = 1
+		result.stderrTail = `no test files matched for domain ${domain.name} — refusing to pass an empty domain`
+		console.error(`  ${domain.name}: NO TEST FILES MATCHED (registry/classifier drift)`)
+		return result
+	}
+	tl("domain-start", { domain: domain.name, class: domain.class, groups: groups.map((g) => g.pkgName) })
+	for (const g of groups) {
+		const gStarted = now()
+		const logPath = join(outDir, `${g.pkgName}.log`)
+		const child = spawn(BUN, ["test", ...g.files.map((f) => f.rel)], {
+			cwd: g.pkg,
+			stdio: ["ignore", "pipe", "pipe"],
+		})
+		let stdout = ""
+		let stderr = ""
+		child.stdout.on("data", (d) => (stdout += d))
+		child.stderr.on("data", (d) => (stderr += d))
+		const exit = await new Promise((res) => {
+			child.on("exit", (code) => res(code ?? 1))
+			child.on("error", (err) => {
+				stderr += `\nspawn error: ${err.message}`
+				res(1)
+			})
+		})
+		writeFileSync(logPath, stdout + (stderr ? `\n--- stderr ---\n${stderr}` : ""))
+		const combined = `${stdout}\n${stderr}` // bun 1.4.4 results+summary live on stderr
+		const parsed = parseBunSummary(combined)
+		result.pass += parsed.pass
+		result.fail += parsed.fail
+		result.skip += parsed.skip
+		result.cases += parsed.cases
+		const verifyFiles = g.files.filter((f) => f.verify)
+		let sentinelOk = true
+		if (verifyFiles.length && !SENTINEL_LINE.test(combined)) {
+			sentinelOk = false
+			result.sentinel = "missing"
+		}
+		result.groups.push({
+			pkg: `packages/${g.pkgName}`,
+			tier: g.tier,
+			files: g.files.length,
+			filesRan: parsed.filesRan,
+			...parsed,
+			exit,
+			sentinel: verifyFiles.length ? (sentinelOk ? "ok" : "missing") : null,
+			log: relative(ROOT, logPath),
+			durationMs: Math.round(now() - gStarted),
+		})
+		console.log(
+			`  ${domain.name}/${g.pkgName}: ${parsed.pass} pass, ${parsed.fail} fail, ${parsed.skip} skip` +
+				` (exit ${exit}, ${Math.round((now() - gStarted) / 100) / 10}s)${sentinelOk ? "" : " — SENTINEL MISSING"}`,
+		)
+		if (exit !== 0 && result.status === "OK") {
+			result.status = "FAIL"
+			result.exit = exit === 2 ? 2 : 1
+		}
+	}
+	if (result.sentinel === "missing") {
+		result.status = "FAIL"
+		if (result.exit === 0) result.exit = 1
+		result.stderrTail += `${result.stderrTail ? "\n" : ""}sentinel missing: a verify:-named test file produced no "(pass) verify:" line (bunfig preload vacuum check failed)`
+	}
+	// stderrTail: tail of the first failing group's merged log (stdout/stderr
+	// were written into the per-package log file), else empty.
+	const failedGroup = result.groups.find((g) => g.exit !== 0)
+	if (failedGroup) {
+		try {
+			result.stderrTail = readFileSync(join(ROOT, failedGroup.log), "utf8").slice(-STDERR_TAIL)
+		} catch {
+			/* log read is best-effort */
+		}
+	}
+	result.durationMs = Math.round(now() - started)
+	tl("domain-end", {
+		domain: domain.name,
+		exit: result.exit,
+		status: result.status,
+		durationMs: result.durationMs,
+		cases: result.cases,
+	})
+	return result
+}
+
+const runHostDomain = async (domain, { shard }) => {
+	const outDir = mkOutDir(domain.name)
+	const started = now()
+	const env = { ...process.env, ...resolveEnv(domain.command.env, { outDir, shard }) }
+	const args = domain.command.args.map((a) => (a === "OUT" ? outDir : a))
+	const result = {
+		name: domain.name,
+		class: domain.class,
+		tier: null,
+		files: 1, // one script leg
+		cases: null, // script legs self-report into their own out dir
+		pass: null,
+		fail: null,
+		skip: null,
+		durationMs: 0,
+		exit: 0,
+		stderrTail: "",
+		status: "OK",
+		log: relative(ROOT, join(outDir, "output.log")),
+		envInjected: Object.keys(resolveEnv(domain.command.env, { outDir, shard })),
+	}
+	console.log(`  ${domain.name}: start (out: ${relative(ROOT, outDir)})`)
+	tl("domain-start", { domain: domain.name, class: domain.class, outDir: relative(ROOT, outDir) })
+	let stdout = ""
+	let stderr = ""
+	const child = spawn(domain.command.cmd, args, { cwd: ROOT, env, stdio: ["ignore", "pipe", "pipe"] })
+	child.stdout.on("data", (d) => {
+		stdout += d
+	})
+	child.stderr.on("data", (d) => {
+		stderr += d
+	})
+	const exit = await new Promise((res) => {
+		child.on("exit", (code) => res(code ?? 1))
+		child.on("error", (err) => {
+			stderr += `\nspawn error: ${err.message}`
+			res(1)
+		})
+	})
+	writeFileSync(join(outDir, "output.log"), stdout + (stderr ? `\n--- stderr ---\n${stderr}` : ""))
+	result.exit = exit
+	result.durationMs = Math.round(now() - started)
+	result.stderrTail = stderr.slice(-STDERR_TAIL)
+	// Repo-wide exit-code convention (test-tier.mjs): 2 = environment problem
+	// -> NOT RUN, never counted as a pass; anything else nonzero = failure.
+	result.status = exit === 0 ? "OK" : exit === 2 ? "NOT RUN" : "FAIL"
+	console.log(`  ${domain.name}: exit ${exit} -> ${result.status} (${Math.round(result.durationMs / 100) / 10}s)`)
+	tl("domain-end", { domain: domain.name, exit, status: result.status, durationMs: result.durationMs })
+	return result
+}
+
+// comp domains (WP3b): requireEnv precheck first (design §2.1 / WP1 item 5) —
+// dsh CLI, tmux, npm registry. Missing prerequisite -> NOT RUN exit 2 with a
+// named list. Prereqs fine: a wired hook whose script file EXISTS runs as a
+// real leg via the same spawn path as the real-host class (env injection, OUT
+// resolution, output.log, 0 OK / 1 FAIL / 2 NOT RUN exit contract); a hook
+// whose script is still missing (Wave2a/WP4 lands it separately) stays
+// NOT RUN exit 2 "script pending" — never red, never a fake pass.
+const runCompDomain = async (domain, { shard }) => {
+	const outDir = mkOutDir(domain.name)
+	const started = now()
+	const injected = resolveEnv(domain.command?.env, { outDir, shard })
+	const result = {
+		name: domain.name,
+		class: domain.class,
+		tier: null,
+		files: 0,
+		cases: null,
+		pass: null,
+		fail: null,
+		skip: null,
+		durationMs: 0,
+		exit: 2,
+		stderrTail: "",
+		status: "NOT RUN",
+		envInjected: injected,
+		precheck: {},
+	}
+	const missing = []
+	if (!commandExists("dsh")) missing.push("dsh not on PATH")
+	if (!commandExists("tmux")) missing.push("tmux not on PATH")
+	result.precheck.registry = null
+	if (commandExists("npm")) {
+		// One lightweight registry probe. 45s: a cold npm cache (first ever
+		// network call on the machine) can exceed 20s before the cache warms.
+		const probe = spawnSync("npm", ["view", "npm", "version"], { encoding: "utf8", timeout: 45000 })
+		result.precheck.registry = probe.status === 0
+		if (probe.status !== 0) missing.push(`npm registry unreachable (npm view probe exit ${probe.status})`)
+	} else {
+		missing.push("npm not on PATH")
+	}
+	result.precheck.missing = missing
+	if (missing.length) {
+		result.stderrTail = `comp requireEnv precheck failed:\n  - ${missing.join("\n  - ")}`
+		console.log(`  ${domain.name}: NOT RUN (precheck failed: ${missing.join("; ")})`)
+		result.durationMs = Math.round(now() - started)
+		tl("domain-end", { domain: domain.name, exit: 2, status: "NOT RUN", durationMs: result.durationMs, missing })
+		return result
+	}
+	if (!domain.command) {
+		result.stderrTail = "comp requireEnv precheck passed; command hook pending WP3b wiring (testpar-01 design §5)"
+		console.log(`  ${domain.name}: NOT RUN (precheck ok; command hook pending WP3b)`)
+		result.durationMs = Math.round(now() - started)
+		tl("domain-end", { domain: domain.name, exit: 2, status: "NOT RUN", durationMs: result.durationMs })
+		return result
+	}
+	const script = domain.command.args[0]
+	if (!existsSync(join(ROOT, script))) {
+		result.stderrTail = `script pending: ${script} is not on disk yet (WP3b/Wave2a leg lands separately) — NOT RUN, not a pass`
+		console.log(`  ${domain.name}: NOT RUN (script pending: ${script})`)
+		result.durationMs = Math.round(now() - started)
+		tl("domain-end", { domain: domain.name, exit: 2, status: "NOT RUN", durationMs: result.durationMs, pending: script })
+		return result
+	}
+	// Prereqs OK + hook on disk: run the real leg (shared spawn path).
+	const leg = await runHostDomain(domain, { shard })
+	leg.precheck = { registry: result.precheck.registry, missing: [] }
+	return leg
+}
+
+const runDomain = (domain, ctx) => {
+	const shard = shardOf(domain.name)
+	return domain.class === CLASSES.BUN_TEST
+		? runBunDomain(domain, ctx)
+		: domain.class === CLASSES.COMP
+			? runCompDomain(domain, { shard })
+			: runHostDomain(domain, { shard })
+}
+
+// ---------------------------------------------------------------------------
+// scheduling (design §2.1/§2.4): bun-test worker pool + one serial mutex chain
+// for real-host AND comp domains + 00pack global barrier. Serial-baseline mode
+// runs everything with N=1.
+
+const schedule = async (domains, runOne, { serial = false }) => {
+	const hostQueue = domains
+		.filter((d) => d.class === CLASSES.REAL_HOST)
+		// e2e-family-00pack first in the real-host queue (it is the barrier).
+		.sort((a, b) => (a.barrier === b.barrier ? 0 : a.barrier ? -1 : 1))
+	const compQueue = domains
+		.filter((d) => d.class === CLASSES.COMP)
+		// WP3b scheduling constraint: comp-L1 FIRST — it builds/shares the
+		// pinned comp-base profile (COMP_BASE_HOME=/tmp/comp-l1-base) that the
+		// other comp legs clone/reuse (design §3.1 build-once model). Stable
+		// sort: L1 to the front, the rest keep registry order.
+		.sort((a, b) => (a.name === "comp-L1" ? 0 : 1) - (b.name === "comp-L1" ? 0 : 1))
+	// V2a 口径差修复 (design §2.4 member list: 互斥类含 comp 全域): comp domains
+	// ride the SAME serial chain as real-host — appended after the real-host
+	// queue, not a second concurrent loop. Their live dsh hosts therefore never
+	// overlap a real-host leg (notably e2e-family-verifygate = real-client-gate,
+	// whose env precheck hard-reds on orphan dsh processes).
+	const mutexChain = [...hostQueue, ...compQueue]
+	const bunQueue = domains.filter((d) => d.class === CLASSES.BUN_TEST)
+	const workerCount = serial ? 1 : Math.min(cpus().length, 8)
+
+	const barrierState = { promise: null }
+	let bunQueueHead = 0
+
+	const mutexLoop = async () => {
+		for (const d of mutexChain) {
+			if (d.barrier) {
+				tl("barrier-open", { domain: d.name })
+				barrierState.promise = runOne(d)
+				await barrierState.promise
+				barrierState.promise = null
+				tl("barrier-close", { domain: d.name })
+			} else {
+				await runOne(d)
+			}
+		}
+	}
+	const bunWorker = async () => {
+		while (bunQueueHead < bunQueue.length) {
+			// Global barrier: hold while e2e-family-00pack rebuilds dist/bridge.
+			if (barrierState.promise) {
+				await barrierState.promise
+				continue
+			}
+			const d = bunQueue[bunQueueHead++]
+			await runOne(d)
+		}
+	}
+
+	// Announce the topology BEFORE kicking the loop (mutexLoop() starts
+	// synchronously, so the first real-host start line would otherwise race
+	// ahead of this line in the console output).
+	console.log(
+		`schedule: workers=${workerCount} (bun-test), mutex chain=${mutexChain.length} (real-host+comp)` +
+			(mutexChain.some((d) => d.barrier) ? ", barrier=e2e-family-00pack" : ""),
+	)
+	const tasks = [mutexLoop()]
+	if (serial) tasks.push(bunWorker())
+	else for (let i = 0; i < workerCount; i++) tasks.push(bunWorker())
+	await Promise.all(tasks)
+	return { workerCount }
+}
+
+// ---------------------------------------------------------------------------
+// CLI + aggregation
+
+const usage = () => {
+	console.log(`test-parallel — parallel domain runner (testpar-01)
+
+Usage:
+  node scripts/test-parallel.mjs [options]
+
+Options:
+  --only <domain>    run only these domains (repeatable, comma-separated)
+  --tier <list>      select classes: unit,ft,realhost,comp (default unit,ft,realhost)
+  --serial-baseline  run the selection strictly serially, write baseline.json
+  --list             print the domain registry and exit
+  -h, --help         this help
+
+Exit codes: 0 all green / 1 failure / 2 environment missing (NOT RUN is not a pass)`)
+}
+
+const listDomains = () => {
+	console.log("# domains (registry order; ordinal = port shard)")
+	for (const d of DOMAINS) {
+		const detail =
+			d.class === CLASSES.BUN_TEST
+				? `${d.tier}: ${Object.entries(d.packages).map(([t, ps]) => `${t} ${ps.join("+")}`).join(", ")}`
+				: d.command
+					? `${d.command.cmd} ${d.command.args.join(" ")}${d.barrier ? "  [BARRIER]" : ""}`
+					: "placeholder (WP3b)"
+		console.log(`  ${d.name.padEnd(26)} ${d.class.padEnd(10)} ${detail}`)
+	}
+}
+
+const parseArgs = (argv) => {
+	const opts = { only: [], tiers: [], serialBaseline: false, list: false, help: false }
+	for (let i = 0; i < argv.length; i++) {
+		const a = argv[i]
+		if (a === "--only") opts.only.push(...(argv[++i] || "").split(",").filter(Boolean))
+		else if (a === "--tier") opts.tiers.push(...(argv[++i] || "").split(",").filter(Boolean))
+		else if (a === "--serial-baseline") opts.serialBaseline = true
+		else if (a === "--list") opts.list = true
+		else if (a === "-h" || a === "--help") opts.help = true
+		else {
+			console.error(`test-parallel: unknown argument: ${a}`)
+			process.exit(2)
+		}
+	}
+	return opts
+}
+
+const fmt = (v) => (v === null || v === undefined ? "-" : String(v))
+
+const printSummary = (results) => {
+	console.log("\n== summary ==")
+	const header = ["domain", "class", "files", "cases", "pass", "fail", "skip", "s", "result"]
+	const rows = results.map((r) => [
+		r.name,
+		r.class,
+		fmt(r.files),
+		fmt(r.cases),
+		fmt(r.pass),
+		fmt(r.fail),
+		fmt(r.skip),
+		String(Math.round(r.durationMs / 100) / 10),
+		r.status,
+	])
+	const widths = header.map((h, i) => Math.max(h.length, ...rows.map((r) => r[i].length)))
+	const line = (cells) => cells.map((c, i) => c.padEnd(widths[i])).join("  ")
+	console.log(line(header))
+	for (const row of rows) console.log(line(row))
+	const totals = results.reduce(
+		(acc, r) => {
+			acc.files += r.files || 0
+			acc.cases += r.cases || 0
+			acc.pass += r.pass || 0
+			acc.fail += r.fail || 0
+			acc.skip += r.skip || 0
+			if (r.status === "OK") acc.ok++
+			else if (r.status === "FAIL") acc.failed++
+			else acc.notRun++
+			return acc
+		},
+		{ files: 0, cases: 0, pass: 0, fail: 0, skip: 0, ok: 0, failed: 0, notRun: 0 },
+	)
+	console.log(
+		`\ntotals: ${results.length} domains — ${totals.ok} OK / ${totals.failed} FAIL / ${totals.notRun} NOT RUN` +
+			` | files ${totals.files}, cases ${totals.cases}, pass ${totals.pass}, fail ${totals.fail}, skip ${totals.skip}`,
+	)
+	return totals
+}
+
+// Case reconciliation helper (preregistered ⑤): if a serial baseline exists,
+// print per-domain/per-tier deltas. Evidence only — does not change exit.
+const reconcile = (results) => {
+	if (!existsSync(BASELINE_PATH)) return
+	let baseline
+	try {
+		baseline = JSON.parse(readFileSync(BASELINE_PATH, "utf8"))
+	} catch {
+		console.log("reconcile: baseline.json unreadable — skipped")
+		return
+	}
+	console.log("\n== case reconciliation vs baseline.json ==")
+	let drift = 0
+	for (const r of results) {
+		const b = baseline.domains?.[r.name]
+		if (!b) continue
+		const delta = (r.cases || 0) - (b.cases || 0)
+		if (delta !== 0) drift++
+		console.log(`  ${r.name}: cases ${r.cases ?? "-"} vs baseline ${b.cases ?? "-"}${delta ? ` (DELTA ${delta > 0 ? "+" : ""}${delta})` : ""}`)
+	}
+	if (baseline.totals) {
+		const sum = results.reduce((n, r) => n + (r.cases || 0), 0)
+		console.log(`  total cases ${sum} vs baseline ${baseline.totals?.all?.cases ?? "-"}`)
+	}
+	if (drift) console.log(`  RECONCILIATION: ${drift} domain(s) with case drift — investigate (skipIf silent-green check)`)
+	else console.log("  RECONCILIATION: no case drift")
+}
+
+const main = async () => {
+	const opts = parseArgs(process.argv.slice(2))
+	if (opts.help) return usage(), 0
+	if (opts.list) return listDomains(), 0
+	const { errors, domains } = selectDomains({ tiers: opts.tiers, only: opts.only })
+	if (errors.length) {
+		for (const e of errors) console.error(`test-parallel: ${e}`)
+		return 2
+	}
+	if (!domains.length) {
+		console.error("test-parallel: no domains selected")
+		return 2
+	}
+
+	const started = now()
+	const ts = iso(started).replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z")
+	runDir = join(PROOF, `run-${ts}`)
+	mkdirSync(runDir, { recursive: true })
+	console.log(`test-parallel: ${domains.length} domain(s) -> ${relative(ROOT, runDir)}`)
+	tl("run-start", { mode: opts.serialBaseline ? "serial-baseline" : "parallel", domains: domains.map((d) => d.name) })
+
+	if (!preflightDeps()) {
+		tl("run-end", { exit: 2 })
+		return 2
+	}
+	if (!(await preflightBuildBridge())) {
+		tl("run-end", { exit: 2 })
+		return 2
+	}
+	if (!(await preflightBuildClient())) {
+		tl("run-end", { exit: 2 })
+		return 2
+	}
+
+	// Bind classified test files to bun-test domains (one classification pass).
+	const classified = classifyFiles(ROOT)
+	const ctx = { classified, workers: 1 }
+	const results = []
+	const runOne = async (d) => {
+		const r = await runDomain(d, ctx)
+		results.push(r)
+		return r
+	}
+
+	if (opts.serialBaseline) {
+		// Serial baseline: one domain at a time, real-host order (00pack first)
+		// then bun-test in registry order, comp placeholders after.
+		const ordered = [
+			...domains.filter((d) => d.class === CLASSES.REAL_HOST).sort((a, b) => (a.barrier === b.barrier ? 0 : a.barrier ? -1 : 1)),
+			...domains.filter((d) => d.class === CLASSES.BUN_TEST),
+			...domains.filter((d) => d.class === CLASSES.COMP),
+		]
+		for (const d of ordered) await runOne(d)
+	} else {
+		const sched = await schedule(domains, runOne, { serial: false })
+		ctx.workers = sched.workerCount
+	}
+
+	const totals = printSummary(results)
+	reconcile(results)
+
+	const exit = results.some((r) => r.status === "FAIL") ? 1 : results.some((r) => r.status === "NOT RUN") ? 2 : 0
+	const finished = now()
+
+	if (opts.serialBaseline) {
+		const byTier = { unit: { cases: 0, pass: 0, fail: 0, skip: 0, files: 0 }, ft: { cases: 0, pass: 0, fail: 0, skip: 0, files: 0 } }
+		const domainMap = {}
+		for (const r of results) {
+			domainMap[r.name] = { files: r.files, cases: r.cases, pass: r.pass, fail: r.fail, skip: r.skip, status: r.status }
+			if (r.tier && byTier[r.tier]) {
+				for (const k of ["cases", "pass", "fail", "skip", "files"]) byTier[r.tier][k] += r[k] || 0
+			}
+		}
+		const all = { cases: 0, pass: 0, fail: 0, skip: 0, files: 0 }
+		for (const t of Object.values(byTier)) for (const k of Object.keys(all)) all[k] += t[k]
+		writeFileSync(
+			BASELINE_PATH,
+			`${JSON.stringify(
+				{
+					ts: iso(started),
+					mode: "serial",
+					selection: { tiers: opts.tiers, only: opts.only },
+					domains: domainMap,
+					totals: { ...byTier, all },
+				},
+				null,
+				2,
+			)}\n`,
+		)
+		console.log(`baseline written: ${relative(ROOT, BASELINE_PATH)}`)
+	}
+
+	const report = {
+		ts: iso(started),
+		finishedAt: iso(finished),
+		mode: opts.serialBaseline ? "serial-baseline" : "parallel",
+		runDir: relative(ROOT, runDir),
+		selection: { tiers: opts.tiers, only: opts.only },
+		workers: ctx.workers,
+		domains: results,
+		totals,
+		barrier: timeline.filter((e) => e.event.startsWith("barrier-")),
+		timeline,
+		exit,
+	}
+	writeFileSync(REPORT_PATH, `${JSON.stringify(report, null, 2)}\n`)
+	tl("run-end", { exit })
+	console.log(`report: ${relative(ROOT, REPORT_PATH)}`)
+	if (exit === 0) console.log("test-parallel: PASS")
+	else if (exit === 1) console.error("test-parallel: FAILED")
+	else console.log("test-parallel: INCOMPLETE — NOT RUN present (not a full pass)")
+	return exit
+}
+
+process.exitCode = await main()

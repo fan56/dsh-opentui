@@ -45,7 +45,7 @@ const PROFILE = DEFAULT_PROFILE
 const IDLE = 'enter send'
 const PLACEHOLDER = 'Type a message'
 const SESS = `steer-queue-${process.pid}`
-const OUT = join(REPO, 'verify', 'steer-queue-out')
+const OUT = process.env.STEER_QUEUE_OUT || join(REPO, 'verify', 'steer-queue-out')
 
 const arg = (name, def) => {
   const i = process.argv.indexOf(`--${name}`)

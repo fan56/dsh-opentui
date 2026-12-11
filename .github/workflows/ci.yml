@@ -97,6 +97,54 @@ jobs:
       # provisioner against its scratch HOME. See the conditional `real-client`
       # job below and docs/verification-gates.md §4.
 
+  # PARALLEL LINE (testpar-01 design §2.5): the new domain-parallel runner on
+  # the bun-test classes only (comp/ui/e2e domains need tmux + a global dsh +
+  # npm registry, none of which hosted runners have — comp domains would exit
+  # 2 NOT RUN). The runner runs its own build-bridge/build-client preflight,
+  # so no separate build step is needed here. continue-on-error: this line is
+  # a comparison lane, NOT a gate — promotion/cutover is a separate decision.
+  # Case-count reconciliation against the serial baseline guards against
+  # skipIf-shaped silent green (design §2.1).
+  test-parallel:
+    # Same trigger family as the `test` job, minus `schedule` (the cron exists
+    # for companion-drift only).
+    if: github.event_name != 'schedule'
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.4"
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.18.3
+      - run: pnpm install --frozen-lockfile
+      - name: stub @deepseek-ai/dsh-client-connection (same as the test job)
+        run: |
+          node -e '
+            const { mkdirSync, writeFileSync } = require("node:fs");
+            const dir = "packages/shell/node_modules/@deepseek-ai/dsh-client-connection";
+            mkdirSync(dir, { recursive: true });
+            writeFileSync(dir + "/package.json",
+              JSON.stringify({ type: "module", exports: { "./client": "./index.js" } }));
+            writeFileSync(dir + "/index.js",
+              "export const installConnection = () => { throw new Error(\"CI stub: @deepseek-ai/dsh-client-connection needs a global dsh install\"); };\n");
+          '
+      - name: Parallel runner (bun-test domains, unit + ft)
+        run: node scripts/test-parallel.mjs --tier unit,ft
+      # Per-domain JSON report + the run's timeline (barrier/mutex evidence).
+      # Short retention: diagnostic lane, not a release artifact.
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: parallel-run-report
+          path: |
+            .proof/testpar-01/parallel-report.json
+            .proof/testpar-01/run-*/timeline.jsonl
+          retention-days: 7
+          if-no-files-found: ignore
+
   # Opt-in real-machine gate. Enable with the repository variable
   # DSH_REAL_CLIENT_GATE=true on a SELF-HOSTED runner labelled `dsh-profile`
   # that already has: global `dsh` on PATH and tmux installed. The gate runs the

@@ -82,11 +82,11 @@ const COLS = Number(arg('cols', '120'))
 const ROWS = Number(arg('rows', '34'))
 const KEEP = process.argv.includes('--keep')
 const TYPE_GAP_MS = 60
-const OUT = join(REPO, 'verify', 'agents-mount-out')
+const OUT = process.env.AGENTS_MOUNT_OUT || join(REPO, 'verify', 'agents-mount-out')
 // Offline mock LLM (same infra as ui-matrix.mjs, on its own port band so the
 // two gates can never collide): the auto-resume seed turn below submits a
 // REAL turn, so the route must stay on the machine.
-const PORT = 18900 + (process.pid % 300)
+const PORT = Number(process.env.AGENTS_MOUNT_PORT) || 18900 + (process.pid % 300)
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const sh = (cmd, args, opts = {}) => spawnSync(cmd, args, { encoding: 'utf8', ...opts })
