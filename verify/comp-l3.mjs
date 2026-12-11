@@ -1359,18 +1359,26 @@ async function flowAskTui(stub, flow) {
   // config.json, so the old read-modify-write died in an empty catch and the
   // en anchors hung on LANG alone. Missing file → create it; present file →
   // set lang into the existing config with the other keys preserved. The pin
-  // is asserted, not assumed.
+  // is asserted, not assumed — and a broken legProfileDir (read-only /
+  // placeholder mount) is an environment failure, not a product bug: the
+  // write failure lands on the step (red + error in the evidence), never as
+  // an uncaught exit 1 (issue #77 review P2).
   const cfgPath = join(legProfileDir, 'config.json')
   const cfgExisted = existsSync(cfgPath)
-  let cfg = {}
-  try { cfg = JSON.parse(readFileSync(cfgPath, 'utf8')) } catch { cfg = {} }
-  cfg.lang = 'en'
-  writeFileSync(cfgPath, JSON.stringify(cfg, null, 2) + '\n')
   let langPinned = ''
-  try { langPinned = String(JSON.parse(readFileSync(cfgPath, 'utf8')).lang ?? '') } catch { /* unreadable */ }
+  let pinError = ''
+  try {
+    let cfg = {}
+    try { cfg = JSON.parse(readFileSync(cfgPath, 'utf8')) } catch { cfg = {} }
+    cfg.lang = 'en'
+    writeFileSync(cfgPath, JSON.stringify(cfg, null, 2) + '\n')
+    langPinned = String(JSON.parse(readFileSync(cfgPath, 'utf8')).lang ?? '')
+  } catch (e) {
+    pinError = e instanceof Error ? e.message : String(e)
+  }
   flow.step('locale pin live: profile config.json sets lang=en (file created on the spot when the pinned base lacks one)',
     langPinned === 'en',
-    `cfg=${cfgPath}; existedBefore=${cfgExisted}; lang=${langPinned || 'missing'}`)
+    `cfg=${cfgPath}; existedBefore=${cfgExisted}; lang=${langPinned || 'missing'}${pinError ? `; error=${pinError}` : ''}`)
   injectLegPatch(legProfileDir, stub.port, [])
   injectModelsStore(legHome)
   const storePath = join(legHome, 'models-store.json')
@@ -1448,15 +1456,31 @@ async function flowAskTui(stub, flow) {
   let journalHit = null
   let reaped = false
 
-  // Leftover private socket files from earlier rounds are ours to remove —
-  // exactly THIS process's socket only (the name carries our pid). A
-  // concurrent ask-tui round on the same host keeps its socket (issue #77).
+  // Leftover private socket files — two ownership rules (issue #77 review):
+  // 1. THIS process's socket (the name carries our pid): always ours, always
+  //    removed.
+  // 2. Any other testpar-ask-* whose mtime PREDATES this round's start: a
+  //    crashed earlier round's leftover that nobody else will ever clean —
+  //    swept here. Only provably-stale files go; a live concurrent round
+  //    keeps its fresh-mtime socket, and a pid-reuse collision cannot wedge
+  //    our boot. With no round clock the sweep is skipped entirely (pid-exact
+  //    removal only).
   // The dir comes from tmux itself (cached at boot); uid-derived candidates
   // cover a cleanup that runs before any server existed, on either layout
   // (Linux /tmp/tmux-<uid>, macOS /private/tmp/tmux-<uid>).
   const cleanupSockets = () => {
+    const roundStartMs = askLegStartMs
     for (const dir of [...new Set([askSockDir, ...askSockDirCandidates()].filter(Boolean))]) {
       try { rmSync(join(dir, ASK_SOCK), { force: true }) } catch { /* not ours / no dir */ }
+      if (!(roundStartMs > 0)) continue
+      let entries
+      try { entries = readdirSync(dir) } catch { continue /* no socket dir on this host */ }
+      for (const f of entries) {
+        if (!f.startsWith('testpar-ask-') || f === ASK_SOCK) continue
+        try {
+          if (statSync(join(dir, f)).mtimeMs < roundStartMs) rmSync(join(dir, f), { force: true })
+        } catch { /* raced away or unreadable — leave it */ }
+      }
     }
   }
   const alive = (pid) => {
@@ -1671,7 +1695,7 @@ async function flowAskTui(stub, flow) {
     closedFrame = closed.out
     flow.step('real Enter submits the answers and the overlay stays closed across two consecutive clean samples',
       closed.ok,
-      closed.ok ? 'no Question(/Review answers/Submit answers/Type something.) in either sample'
+      closed.ok ? 'no Question(/Review answers/Submit answers/Type something./确认回答/确认并发送/输入自定义答案) in either sample'
         : `overlay still open; frame tail=${closed.out.slice(-500)}`)
     if (!closed.ok) return
 
