@@ -47,6 +47,10 @@ const PROOF = join(ROOT, ".proof", "testpar-01")
 // a small pointer file naming the latest run's artifact (CI uploads both).
 const REPORT_POINTER_PATH = join(PROOF, "parallel-report.json")
 const BASELINE_POINTER_PATH = join(PROOF, "baseline.json")
+// Issue #74: the committed per-layer case-count baseline. `.proof/` is
+// gitignored, so CI has no run-dir baseline — the repo baseline is what makes
+// reconciliation (and its RED) work on CI.
+const REPO_BASELINE_PATH = join(ROOT, "scripts", "parallel-baseline.json")
 const BUN = process.env.BUN || "bun"
 const STDERR_TAIL = 2000
 
@@ -628,6 +632,10 @@ Options:
                      e2e = e2e-flows + e2e-steer-queue (no live/opt-in legs);
                      families = 6 host family gates (no verifygate)
   --serial-baseline  run the selection strictly serially, write baseline.json
+  --baseline <path>  reconcile against this baseline file instead of the
+                     default priority (repo baseline scripts/parallel-baseline.json
+                     > newest run-dir baseline); case-count drift is RED (exit 1)
+                     except in --serial-baseline mode (issue #74)
   --list             print the domain registry and exit
   -h, --help         this help
 
@@ -648,12 +656,13 @@ const listDomains = () => {
 }
 
 const parseArgs = (argv) => {
-	const opts = { only: [], tiers: [], serialBaseline: false, list: false, help: false }
+	const opts = { only: [], tiers: [], serialBaseline: false, baseline: null, list: false, help: false }
 	for (let i = 0; i < argv.length; i++) {
 		const a = argv[i]
 		if (a === "--only") opts.only.push(...(argv[++i] || "").split(",").filter(Boolean))
 		else if (a === "--tier") opts.tiers.push(...(argv[++i] || "").split(",").filter(Boolean))
 		else if (a === "--serial-baseline") opts.serialBaseline = true
+		else if (a === "--baseline") opts.baseline = argv[++i] || null
 		else if (a === "--list") opts.list = true
 		else if (a === "-h" || a === "--help") opts.help = true
 		else {
@@ -705,35 +714,77 @@ const printSummary = (results) => {
 	return totals
 }
 
-// Case reconciliation helper (preregistered ⑤): if a serial baseline exists,
-// print per-domain/per-tier deltas. Evidence only — does not change exit.
-// Reads the NEWEST baseline across run dirs (issue #67: baselines live in
-// their run dir; the fixed root path only points at the latest one).
-const reconcile = (results) => {
-	const baselinePath = latestBaselinePath()
-	if (!baselinePath) return
+// Baseline resolution priority (issue #74): explicit --baseline param > the
+// committed repo baseline (scripts/parallel-baseline.json) > the newest
+// run-dir baseline from a local --serial-baseline run (issue #67 layout).
+const resolveBaselinePath = (opts) => {
+	if (opts.baseline) {
+		if (!existsSync(opts.baseline)) {
+			console.error(`test-parallel: --baseline ${opts.baseline}: file not found`)
+			return null
+		}
+		return resolve(opts.baseline)
+	}
+	if (existsSync(REPO_BASELINE_PATH)) return REPO_BASELINE_PATH
+	return latestBaselinePath()
+}
+
+// Case reconciliation (preregistered ⑤; issue #74): compare the run's
+// per-domain and per-tier case counts against the resolved baseline and print
+// an expected/actual table. Drift changes the exit ONLY when `enforce`
+// (every mode except --serial-baseline, which is producing the next baseline):
+// a silently skipped file must not stay green on CI, while baseline
+// generation must not red on the very drift it is about to document.
+// Counts are "Ran N tests" totals; bun counts skipped tests in N, so a
+// skipIf flipping pass<->skip on another machine does NOT shift the total.
+const reconcile = (results, { baselinePath, enforce, selected }) => {
+	if (!baselinePath) {
+		console.log("reconcile: no baseline found (no scripts/parallel-baseline.json, no run-dir baseline) — skipped")
+		return 0
+	}
 	let baseline
 	try {
 		baseline = JSON.parse(readFileSync(baselinePath, "utf8"))
 	} catch {
-		console.log(`reconcile: ${relative(ROOT, baselinePath)} unreadable — skipped`)
-		return
+		console.error(`reconcile: ${relative(ROOT, baselinePath)} unreadable`)
+		return enforce ? 1 : 0
 	}
-	console.log("\n== case reconciliation vs baseline.json ==")
+	console.log(`\n== case reconciliation vs ${relative(ROOT, baselinePath)} ==`)
 	let drift = 0
-	for (const r of results) {
-		const b = baseline.domains?.[r.name]
-		if (!b) continue
-		const delta = (r.cases || 0) - (b.cases || 0)
+	const row = (label, exp, act) => {
+		const delta = act - exp
 		if (delta !== 0) drift++
-		console.log(`  ${r.name}: cases ${r.cases ?? "-"} vs baseline ${b.cases ?? "-"}${delta ? ` (DELTA ${delta > 0 ? "+" : ""}${delta})` : ""}`)
+		console.log(`  ${label.padEnd(30)} expected ${String(exp).padStart(6)}   actual ${String(act).padStart(6)}   delta ${delta ? (delta > 0 ? "+" : "") + delta : "0"}`)
 	}
-	if (baseline.totals) {
-		const sum = results.reduce((n, r) => n + (r.cases || 0), 0)
-		console.log(`  total cases ${sum} vs baseline ${baseline.totals?.all?.cases ?? "-"}`)
+	// Per-domain rows (baseline.domains ∩ this run). Domains outside the
+	// intersection are skipped: partial --only runs and run-dir baselines that
+	// cover other classes must not red against a unit/ft repo baseline.
+	for (const r of results) {
+		const exp = baseline.domains?.[r.name]?.cases
+		if (exp === undefined) continue
+		row(r.name, exp, r.cases || 0)
 	}
-	if (drift) console.log(`  RECONCILIATION: ${drift} domain(s) with case drift — investigate (skipIf silent-green check)`)
-	else console.log("  RECONCILIATION: no case drift")
+	// Per-tier rows ("按层" numbers, issue #74): enforced only when the
+	// selection covers EVERY registry bun-test domain of that tier — a partial
+	// --only run cannot be compared against the whole tier.
+	const selectedNames = new Set(selected.map((d) => d.name))
+	for (const [tier, t] of Object.entries(baseline.totals || {})) {
+		if (t?.cases === undefined) continue
+		const registry = DOMAINS.filter((d) => d.class === CLASSES.BUN_TEST && d.tier === tier)
+		if (!registry.length || !registry.every((d) => selectedNames.has(d.name))) continue
+		row(`tier:${tier}`, t.cases, results.filter((r) => r.tier === tier).reduce((n, r) => n + (r.cases || 0), 0))
+	}
+	if (drift) {
+		console.log(`  RECONCILIATION: ${drift} case-count drift line(s) vs baseline — investigate (skipIf silent-green check)`)
+		if (enforce) {
+			console.error("reconcile: case-count drift against baseline — RED. Update the baseline via a serial run + PR (docs/testing.md §1.4)")
+			return 1
+		}
+		console.log("  (serial-baseline mode: evidence only — exit unchanged)")
+	} else {
+		console.log("  RECONCILIATION: no case drift")
+	}
+	return 0
 }
 
 const main = async () => {
@@ -837,9 +888,15 @@ const main = async () => {
 	}
 
 	const totals = printSummary(results)
-	reconcile(results)
+	const baselinePath = resolveBaselinePath(opts)
+	if (opts.baseline && !baselinePath) return 2
+	const reconcileExit = reconcile(results, { baselinePath, enforce: !opts.serialBaseline, selected: domains })
 
-	const exit = results.some((r) => r.status === "FAIL") ? 1 : results.some((r) => r.status === "NOT RUN") ? 2 : 0
+	// Issue #74: reconciliation drift is a failure (exit 1) in enforce mode. It
+	// only fires when the run itself is otherwise clean — a FAIL (1) or NOT RUN
+	// (2) exit already reds the run and keeps its more specific code.
+	let exit = results.some((r) => r.status === "FAIL") ? 1 : results.some((r) => r.status === "NOT RUN") ? 2 : 0
+	if (reconcileExit && exit === 0) exit = reconcileExit
 	const finished = now()
 
 	if (opts.serialBaseline) {
@@ -881,6 +938,7 @@ const report = {
 	workers: ctx.workers,
 	domains: results,
 	totals,
+	reconcile: { baseline: baselinePath ? relative(ROOT, baselinePath) : null, enforced: !opts.serialBaseline, exit: reconcileExit },
 	barrier: timeline.filter((e) => e.event.startsWith("barrier-")),
 	timeline,
 	exit,

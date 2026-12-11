@@ -196,14 +196,28 @@ resize、空转录、dock 隐藏、错误态）、按键路由 6 case（`key-rou
 - **00-pack-gate 全局 barrier**：`e2e-family-00pack` 经 prepack 重建 `dist/bridge`，而
   unit-shell / bridge smoke 域读该产物 ⇒ 00pack 排 real-host 类首位，其运行窗内
   bun-test worker 不放行（timeline 可证）。
-- **两道防线对假绿**：① case 对账——逐域 case 合计与串行基线
+- **两道防线对假绿**：① case 对账——逐域 / 按层 case 合计与基线对账
   （`--serial-baseline` 落 `run-<ts>/baseline.json`，根路径 `baseline.json` 只留指向
-  最新一次的 pointer——issue #67：连续运行互不覆盖）按层对账，兜 skipIf 类
+  最新一次的 pointer——issue #67：连续运行互不覆盖），兜 skipIf 类
   假绿；② `verify:` 名字哨兵——凡携带 `verify:` 测试名的文件必须在输出出现
   `(pass) verify:` 行，否则域红（兜 bunfig 空转）；③ **覆盖漂移守卫**——`packages/*`
   整包（含 `src`）下任何被分类为 unit/ft 的测试文件，其包必须登记在某个 bun-test 域里；
   无 `package.json` 的新目录里出现 unit/ft 测试同样判红并报出目录名，执行前直接判红
   （老入口的逐包循环不会静默漏包，runner 用此守卫补上同样的保证）。
+- **仓库内基线（issue #74）**：`scripts/parallel-baseline.json` 提交进仓库——按层
+  （unit/ft）与逐域的串行 case 数（只要数字）。runner 在每次非 `--serial-baseline`
+  运行时对账，基线读取优先级 = 显式 `--baseline <path>` > 仓库内基线 > 最新
+  `run-<ts>/baseline.json`；对账打印 期望/实际/delta 对照表，**对不上即判红（exit 1）**
+  （仅 `--serial-baseline` 模式例外——那是在生成下一份基线，漂移只作证据不改退出码）。
+  数字用 bun 的 "Ran N tests" 总数：skip 计入 N，故 skipIf 在不同机器上翻转
+  pass↔skip 不改变总数，本机串行基线对 CI（ubuntu/macos）同样有效。
+  **基线更新留痕规则**：
+  1. 本地 `node scripts/test-parallel.mjs --serial-baseline --tier unit,ft` 生成新数字；
+  2. 人工核对输出（pass/fail/skip 分布、域清单无异常）；
+  3. PR 更新 `scripts/parallel-baseline.json`，**commit message 必须注明串行 run 证据**
+     （run 目录路径 / 退出码 / 总 case 数）。
+  禁止只改数字不留证据；对账红了先查漂移原因（静默 skipIf、缺产物、真空转），
+  确认是合理用例增减后再走上述流程更新基线。
 - **结果与退出码**：逐域 JSON 聚合为 `run-<ts>/parallel-report.json`（根路径
   `parallel-report.json` 只留指向最新一次的 pointer，issue #67）+
   `run-<ts>/timeline.jsonl`（互斥 / barrier 证据）；0=全绿 / 1=失败 / 2=环境缺失
@@ -235,7 +249,8 @@ resize、空转录、dock 隐藏、错误态）、按键路由 6 case（`key-rou
 
 - `.github/workflows/ci.yml` 的 `test` job（macos+ubuntu 矩阵）：`pnpm install` →
   `node scripts/test-parallel.mjs --tier unit,ft`（默认测试入口，替代原逐包串跑 +
-  `test:ft`）→ `bun run typecheck:entry` → bridge `bun run typecheck` →
+  `test:ft`；CI 上没有 run-dir 基线，对账自动落用仓库内 `scripts/parallel-baseline.json`，
+  case 漂移即红——issue #74）→ `bun run typecheck:entry` → bridge `bun run typecheck` →
   `bun test -t '^verify:'`。check-capcontract / 两处 typecheck / `^verify:` 各步原样保留；
   并行报告与 timeline 以 artifact 上传。`release.yml` publish job 同序替换。
 - `test:ui` / `test:e2e` **不在 hosted runner 上跑**：没有 tmux、没有全局 `dsh`/profile、
