@@ -11,7 +11,8 @@
    - 溢出 = 输入框区域内出现 widget 字形
    - 截断 = widget 行长度 ≈ 终端宽
    - 清空 = 轮后 N 秒 widget 消失
-4. **视觉审核**：tmux capture -e → PNG 渲染 → 亲眼 Read 验收（禁 grep-only 收尾）
+4. **视觉审核**：tmux capture -e → `.ans` 数值帧逐帧 Read 验收（**禁 PNG、禁
+   视觉模型**，唯一口径 = `e2e/families/FLAKY-LAWS.md` §5；禁 grep-only 收尾）
 5. **parity 对照**：与 dsh-tui-pi 同场景对拍（见 `verify/run-parity.mjs` —
    **unwired**：未接入 `scripts/test-tier.mjs` 的任何层，其默认 profile 名已过时，
    默认不跑）
