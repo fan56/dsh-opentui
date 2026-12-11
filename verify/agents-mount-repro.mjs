@@ -38,7 +38,7 @@
 import { spawn, spawnSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join, resolve, basename } from 'node:path'
+import { dirname, join, relative, resolve, basename } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { DEFAULT_PROFILE } from '../packages/shell/scripts/lib/profile-name.mjs'
 import { provisionScratchProfile } from './lib/scratch-profile.mjs'
@@ -479,7 +479,7 @@ const waitPane = async (session, pred, timeoutMs, everyMs = 400) => {
 const snap = (name, session = SESS) => {
   // file keeps the ANSI stream; callers get the plain text they parse
   writeFileSync(join(OUT, `${name}.ans`), capture(session, true))
-  console.log(`  snapshot: verify/agents-mount-out/${name}.ans`)
+  console.log(`  snapshot: ${relative(REPO, join(OUT, `${name}.ans`))}`)
   return capture(session)
 }
 const idle = (out) => out.includes(IDLE) || composerEmpty(out)
@@ -1446,6 +1446,6 @@ try {
   }
   const failed = results.filter((r) => !r.ok)
   console.log(`\nagents-mount: ${results.length - failed.length}/${results.length} checks passed`)
-  console.log(`summary: verify/agents-mount-out/summary.json`)
+  console.log(`summary: ${relative(REPO, join(OUT, 'summary.json'))}`)
   process.exit(failed.length === 0 ? 0 : 1)
 }
