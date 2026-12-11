@@ -111,7 +111,9 @@ export const uncoveredUnitFtPackages = (ROOT) => {
 	const registered = new Set()
 	for (const d of DOMAINS) {
 		if (d.class !== CLASSES.BUN_TEST) continue
-		for (const pkgs of Object.values(d.packages)) for (const pkg of pkgs) registered.add(pkg)
+		// Package entries may be strings or { pkg, part } file-part specs
+		// (issue #73) — the guard checks PACKAGE coverage either way.
+		for (const pkgs of Object.values(d.packages)) for (const e of pkgs) registered.add(typeof e === "string" ? e : e.pkg)
 	}
 	const withManifest = new Set(packageDirs(ROOT))
 	const uncovered = new Set()
@@ -160,7 +162,22 @@ export const DOMAINS = [
 	bunDomain("unit-tui-base", "unit", { unit: ["tui-base"] }),
 	// unit-misc: two internal subprocesses (i18n + panel-kit), aggregated.
 	bunDomain("unit-misc", "unit", { unit: ["i18n", "panel-kit"] }),
-	bunDomain("ft-tui-base", "ft", { ft: ["tui-base"] }),
+	// ft-tui-base split into three file-part sub-domains (issue #73): the
+	// single domain was the parallel wall-clock ceiling (~56-58s, 439 cases).
+	// A package entry may be a string (whole tier file list) or
+	// { pkg, part: [k, n] }: keep the classifier's sorted file list where
+	// index % n === k. Parts k = 0..n-1 across sibling domains always
+	// partition the package's files completely — no explicit file lists, so a
+	// newly added test file is covered by exactly one part and an empty part
+	// trips the runner's empty-domain guard. Placed where the old domain sat:
+	// the +2 shift of downstream ordinals moves the computed ui/comp/agents
+	// PORT bands, but bands differ by >=200 and every port-binding domain
+	// lives in the real-host+comp serial mutex chain (never concurrent with
+	// another band member), so no collision is possible; bun-test domains
+	// bind no ports at all.
+	bunDomain("ft-tui-base-1", "ft", { ft: [{ pkg: "tui-base", part: [0, 3] }] }),
+	bunDomain("ft-tui-base-2", "ft", { ft: [{ pkg: "tui-base", part: [1, 3] }] }),
+	bunDomain("ft-tui-base-3", "ft", { ft: [{ pkg: "tui-base", part: [2, 3] }] }),
 	// ft-shell-panelkit: two internal subprocesses (shell + panel-kit).
 	bunDomain("ft-shell-panelkit", "ft", { ft: ["shell", "panel-kit"] }),
 

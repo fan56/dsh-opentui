@@ -293,9 +293,19 @@ const runBunDomain = async (domain, { classified }) => {
 	const groups = []
 	for (const [tier, pkgNames] of Object.entries(domain.packages)) {
 		for (const pkgName of pkgNames) {
-			const pkg = join(ROOT, "packages", pkgName)
-			const files = classified[tier].get(pkg) || []
-			if (files.length) groups.push({ tier, pkgName, pkg, files })
+			// Package entry: "name" (whole tier file list) or { pkg, part: [k, n] }
+			// (issue #73): keep the sorted list's indices i % n === k. Sibling
+			// parts k = 0..n-1 partition the package's files completely, so a new
+			// file is always covered by exactly one part; an empty part falls
+			// through to the empty-domain guard below.
+			const spec = typeof pkgName === "string" ? { pkg: pkgName } : pkgName
+			const pkg = join(ROOT, "packages", spec.pkg)
+			let files = classified[tier].get(pkg) || []
+			if (spec.part) {
+				const [k, n] = spec.part
+				files = files.filter((_, i) => i % n === k)
+			}
+			if (files.length) groups.push({ tier, pkgName: spec.pkg, pkg, files })
 		}
 	}
 	const started = now()
@@ -653,7 +663,12 @@ const listDomains = () => {
 	for (const d of DOMAINS) {
 		const detail =
 			d.class === CLASSES.BUN_TEST
-				? `${d.tier}: ${Object.entries(d.packages).map(([t, ps]) => `${t} ${ps.join("+")}`).join(", ")}`
+				? `${d.tier}: ${Object.entries(d.packages)
+						.map(
+							([t, ps]) =>
+								`${t} ${ps.map((p) => (typeof p === "string" ? p : `${p.pkg}{part=${p.part[0]}/${p.part[1]}}`)).join("+")}`,
+						)
+						.join(", ")}`
 				: d.command
 					? `${d.command.cmd} ${d.command.args.join(" ")}${d.barrier ? "  [BARRIER]" : ""}`
 					: "placeholder (WP3b)"

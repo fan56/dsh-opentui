@@ -164,7 +164,7 @@ resize、空转录、dock 隐藏、错误态）、按键路由 6 case（`key-rou
   | tier | 选中的域 | 对应 npm 入口 |
   |---|---|---|
   | `unit` | 4 个 unit 域（bridge/shell/tui-base/misc） | `test:unit` |
-  | `ft` | 2 个 ft 域（tui-base、shell+panel-kit） | `test:ft` |
+  | `ft` | 4 个 ft 域（tui-base 三个 part 子域 `ft-tui-base-1/2/3`（issue #73 拆分，原单域即并行墙钟上限约 56-58s）、shell+panel-kit） | `test:ft` |
   | `ui` | `ui-matrix`、`ui-text-leak`、`ui-agents-mount` | `test:ui` |
   | `e2e` | `e2e-flows`、`e2e-steer-queue`（老 e2e 层的默认离线两域） | `test:e2e` |
   | `families` | `e2e-family-00pack` / `10capdomains` / `20model` / `30account` / `40exitcode` / `80keymap` 六个族（无 verifygate） | `test:families` |
@@ -184,12 +184,16 @@ resize、空转录、dock 隐藏、错误态）、按键路由 6 case（`key-rou
   收场，整批不是全绿。③ 上表即 tier 语义与各入口对应关系；verifygate 没有专属具名入口，
   默认选择（含 `test:parallel`）包含它；需要单独跑时用 `scripts/real-client-gate.sh`
   或 `--only e2e-family-verifygate`。
-- **域表（24 域，三类）**：bun-test 类 6 域（`unit-bridge` / `unit-shell` /
-  `unit-tui-base` / `unit-misc`（i18n+panel-kit 内部两进程）/ `ft-tui-base` /
-  `ft-shell-panelkit`（shell+panel-kit 内部两进程））；real-host 互斥类 12 域
+- **域表（26 域，三类）**：bun-test 类 8 域（`unit-bridge` / `unit-shell` /
+  `unit-tui-base` / `unit-misc`（i18n+panel-kit 内部两进程）/ `ft-tui-base-1/2/3`
+  （issue #73：原单域 `ft-tui-base` 按排序后文件索引 `i%3==k` 拆成三个 part 子域，
+  完备划分、无显式文件清单）/ `ft-shell-panelkit`（shell+panel-kit 内部两进程））；
+  real-host 互斥类 12 域
   （e2e-family-00pack / 10capdomains / 20model / 30account / 40exitcode / 80keymap /
   verifygate，`ui-matrix` / `ui-text-leak` / `ui-agents-mount`，`e2e-flows` /
   `e2e-steer-queue`）；comp 类 6 域（`comp-L1` / `comp-L2-b1..b4` / `comp-L3`）。
+  拆分使下游 ordinal +2、各端口 band 计算值平移，但 band 间距 ≥200 且端口域全部在
+  real-host+comp 串行互斥链内（彼此不并发），无冲突。
 - **类模型**：bun-test 类 worker 池 N=min(CPU,8)，每包一个子进程、cwd=包根（bun 只读
   cwd 的 `bunfig.toml`，缺 `[test].preload` 时响应式测试静默空转且照常绿——逐包 cwd 是
   结构性防线）；real-host 类（spawn 真 dsh 客户端 / mock-llm / 命名 tmux 会话的域）类内

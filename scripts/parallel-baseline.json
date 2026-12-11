@@ -1,14 +1,16 @@
 {
   "comment": "Per-layer/per-domain serial case-count baseline for scripts/test-parallel.mjs (issue #74). The runner reconciles every non-serial run against it and exits 1 on case-count drift; resolution priority is --baseline <path> > this file > the newest run-dir baseline. Update flow: run 'node scripts/test-parallel.mjs --serial-baseline --tier unit,ft', verify the numbers, then update this file via PR with the serial-run evidence cited in the commit message (docs/testing.md §1.4). Numbers are 'Ran N tests' totals; bun counts skipped tests in N, so skipIf flips on another machine do not shift totals.",
-  "generatedAt": "2026-12-11T16:24:43.219Z",
-  "source": "serial run (mode=serial, N=1) of 'node scripts/test-parallel.mjs --serial-baseline --tier unit,ft' on darwin/arm64, bun 1.4.4, branch feat/runner-ci-74-75 (base fix/runner-entry-66-67-76 @ bec4339), worktree run .proof/testpar-01/run-20261211T162443Z",
+  "generatedAt": "2026-12-11T17:13:46.259Z",
+  "source": "serial run (mode=serial, N=1) of 'node scripts/test-parallel.mjs --serial-baseline --tier unit,ft' on darwin/arm64, bun 1.4.4, branch feat/runner-split-ft-tui-base (base feat/runner-ci-74-75 @ 1d5d2b3), worktree run .proof/testpar-01/run-20261211T171346Z, exit 0, totals 3904 cases (pass 3902 / skip 2). Issue #73: ft-tui-base split into file-part sub-domains ft-tui-base-1/2/3 (164+121+154=439 cases, 19+19+18=56 files — unchanged vs the old single domain).",
   "selection": { "tiers": ["unit", "ft"], "only": [] },
   "domains": {
     "unit-bridge": { "files": 48, "cases": 585 },
     "unit-shell": { "files": 69, "cases": 1161 },
     "unit-tui-base": { "files": 81, "cases": 1472 },
     "unit-misc": { "files": 8, "cases": 96 },
-    "ft-tui-base": { "files": 56, "cases": 439 },
+    "ft-tui-base-1": { "files": 19, "cases": 164 },
+    "ft-tui-base-2": { "files": 19, "cases": 121 },
+    "ft-tui-base-3": { "files": 18, "cases": 154 },
     "ft-shell-panelkit": { "files": 16, "cases": 151 }
   },
   "totals": {
