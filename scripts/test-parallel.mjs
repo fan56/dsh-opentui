@@ -334,14 +334,32 @@ const runBunDomain = async (domain, { classified }) => {
 			`  ${domain.name}/${g.pkgName}: ${parsed.pass} pass, ${parsed.fail} fail, ${parsed.skip} skip` +
 				` (exit ${exit}, ${Math.round((now() - gStarted) / 100) / 10}s)${sentinelOk ? "" : " — SENTINEL MISSING"}`,
 		)
-		if (exit !== 0 && result.status === "OK") {
-			result.status = "FAIL"
-			result.exit = exit === 2 ? 2 : 1
+		// Repo-wide exit-code convention (test-tier.mjs, issue #66): a bun
+		// child exiting 2 means environment missing -> NOT RUN (exit 2), the
+		// same contract as comp/real-host legs — not a product failure. Any
+		// other nonzero exit stays FAIL (exit 1); FAIL wins over NOT RUN when
+		// a later group hard-fails.
+		if (exit !== 0) {
+			if (exit === 2) {
+				if (result.status === "OK") {
+					result.status = "NOT RUN"
+					result.exit = 2
+				}
+			} else if (result.status !== "FAIL") {
+				result.status = "FAIL"
+				result.exit = 1
+			}
 		}
 	}
+	// Sentinel escalation (issue #66 companion): a missing "(pass) verify:"
+	// line only upgrades a GREEN domain — when the bun child already exited
+	// nonzero (FAIL, or NOT RUN on exit 2 with no output at all) the absence
+	// of pass lines is expected evidence, not the bunfig vacuum shape.
 	if (result.sentinel === "missing") {
-		result.status = "FAIL"
-		if (result.exit === 0) result.exit = 1
+		if (result.status === "OK") {
+			result.status = "FAIL"
+			result.exit = 1
+		}
 		result.stderrTail += `${result.stderrTail ? "\n" : ""}sentinel missing: a verify:-named test file produced no "(pass) verify:" line (bunfig preload vacuum check failed)`
 	}
 	// stderrTail: tail of the first failing group's merged log (stdout/stderr
