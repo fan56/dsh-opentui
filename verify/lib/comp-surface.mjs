@@ -80,7 +80,7 @@ const asText = (v) => (typeof v === 'string' ? v : undefined)
  * Projection is defensive on purpose: the matrix must not die on a host shape
  * drift, it must record what the host actually said.
  */
-function projectRows(raw, { nameKeys = ['name', 'id'], ownerKeys = ['plugin', 'pluginName', 'owner', 'bundle', 'source'] } = {}) {
+export function projectRows(raw, { nameKeys = ['name', 'id'], ownerKeys = ['plugin', 'pluginName', 'owner', 'bundle', 'source'] } = {}) {
   return asArray(unwrap(asRecord(raw).result)).map((row) => {
     const rec = asRecord(row)
     const name = nameKeys.map((k) => asText(rec[k])).find(Boolean)
@@ -125,18 +125,22 @@ export function extractSessionId(openReply, listReply) {
  *      `short-` (feishu -> feishu-onboard), the comp-l2-b4 projection;
  *   4. reverse convention: `short` startsWith `name-` (topics ->
  *      topics-memory, mcp -> mcp-adapter, registry -> registry-config).
- * Ambiguity inside a rule resolves to the first pinned floor; rows matching
- * nothing (host built-ins, unattributable) are dropped here but stay visible
- * under `probes["commands.list"]` for re-projection.
+ * Rules 2-4 can match SEVERAL floors on prefix pairs (web-search vs
+ * web-search-tavily): the LONGEST matching short wins — the most specific
+ * pin. Rows matching nothing (host built-ins, unattributable) are dropped
+ * here but stay visible under `probes["commands.list"]` for re-projection.
  */
 export function groupCommandRows(rawCommandRows, floors) {
-  const grouped = new Map((floors ?? []).map((f) => [f.pkg, []]))
+  const mostSpecific = (matches) => matches.reduce((best, f) => (f.short.length > best.short.length ? f : best))
+  const pick = (matches) => (matches.length > 0 ? mostSpecific(matches) : undefined)
+  const table = floors ?? []
+  const grouped = new Map(table.map((f) => [f.pkg, []]))
   for (const row of projectRows(rawCommandRows)) {
     const hit =
-      floors?.find((f) => row.owner === f.pkg || row.owner === f.short || row.owner === `dsh-${f.short}`)
-      ?? floors?.find((f) => row.definitionId === f.pkg || row.definitionId === `@aiwayds/dsh-${f.short}`)
-      ?? floors?.find((f) => row.name === f.short || row.name.startsWith(`${f.short}-`))
-      ?? floors?.find((f) => f.short.startsWith(`${row.name}-`))
+      table.find((f) => row.owner === f.pkg || row.owner === f.short || row.owner === `dsh-${f.short}`)
+      ?? pick(table.filter((f) => row.definitionId === f.pkg || row.definitionId === `@aiwayds/dsh-${f.short}`))
+      ?? pick(table.filter((f) => row.name === f.short || row.name.startsWith(`${f.short}-`)))
+      ?? pick(table.filter((f) => f.short.startsWith(`${row.name}-`)))
     if (hit) grouped.get(hit.pkg).push(row.name)
   }
   return grouped

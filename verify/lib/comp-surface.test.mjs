@@ -127,4 +127,26 @@ describe('comp-surface groupCommandRows (issue #68 per-plugin command lists)', (
     const grouped = groupCommandRows(raw, FLOORS)
     expect(grouped.get('@aiwayds/dsh-feishu')).toEqual(['feishu-onboard'])
   })
+
+  test('U4h: cross-floor prefix pairs resolve to the LONGEST short, order-independent (review P2)', () => {
+    // web-search-tavily-sync startsWith BOTH "web-search-" and
+    // "web-search-tavily-" — the genuine ambiguity the old first-hit find
+    // resolved by table order.
+    const raw = { id: 5, ok: true, result: [
+      { name: 'web-search-tavily-sync', description: 'x' },
+      { name: 'web-search', description: 'x' },
+      { name: 'topics-memory-config', description: 'x' },
+    ] }
+    const grouped = groupCommandRows(raw, [
+      // tavily FIRST on purpose: resolution must not depend on table order
+      { pkg: '@aiwayds/dsh-web-search-tavily', short: 'web-search-tavily', floor: '0.1.0' },
+      { pkg: '@aiwayds/dsh-web-search', short: 'web-search', floor: '0.1.0' },
+      { pkg: '@aiwayds/dsh-topics', short: 'topics', floor: '0.1.0' },
+      { pkg: '@aiwayds/dsh-topics-memory', short: 'topics-memory', floor: '0.1.0' },
+    ])
+    expect(grouped.get('@aiwayds/dsh-web-search-tavily')).toEqual(['web-search-tavily-sync'])
+    expect(grouped.get('@aiwayds/dsh-web-search')).toEqual(['web-search'])
+    expect(grouped.get('@aiwayds/dsh-topics-memory')).toEqual(['topics-memory-config'])
+    expect(grouped.get('@aiwayds/dsh-topics')).toEqual([])
+  })
 })
