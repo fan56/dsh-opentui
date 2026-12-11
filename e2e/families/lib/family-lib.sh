@@ -71,6 +71,52 @@ make_cap_smoke_home() {
   printf '%s\n' "$h"
 }
 
+# Issue #69 teardown helpers: kill-session only signals the tmux pane; a host
+# spawned for the scratch home can outlive the session by a beat, and its
+# final session_projcache flush re-creates an empty storages/ dir inside an
+# already-removed scratch. Closing that race means waiting for the host to
+# ACTUALLY exit before `rm -rf`. Flaky law §1/§2 compliant: bounded poll on a
+# real signal (the recorded pids' liveness in fresh `ps` snapshots), never an
+# elapsed timeout, and the pid set is captured BEFORE the kill so the wait is
+# reparenting-safe (a dying parent pushes survivors onto init/launchd, but
+# their pids stay in the recorded set).
+capture_tree_pids() {
+  local root="$1"
+  ps -eo pid=,ppid= 2>/dev/null | awk -v root="$root" '
+    { pid[NR]=$1; ppid[NR]=$2; n=NR }
+    END {
+      seen[root]=1; print root
+      changed=1
+      while (changed) {
+        changed=0
+        for (i=1; i<=n; i++) {
+          p=pid[i]
+          if (!(p in seen) && (ppid[i] in seen)) { seen[p]=1; print p; changed=1 }
+        }
+      }
+    }'
+}
+
+# Bounded wait until every pid in $1 (whitespace-separated capture_tree_pids
+# output) has exited. Cadence/budget come from the single E2E_TICK /
+# E2E_EXIT_TICKS constants. Returns 0 when the tree is fully gone, 1 if the
+# budget elapsed with survivors (caller decides how to proceed).
+wait_pids_exit() {
+  local pids="$1" w p alive
+  for ((w=0; w<E2E_EXIT_TICKS; w++)); do
+    alive=0
+    for p in $pids; do
+      kill -0 "$p" 2>/dev/null && alive=1
+    done
+    [ "$alive" -eq 0 ] && return 0
+    sleep "$E2E_TICK"
+  done
+  for p in $pids; do
+    kill -0 "$p" 2>/dev/null && return 1
+  done
+  return 0
+}
+
 family_summary() {
   printf 'summary: PASS=%d/%d\n' "$FAMILY_PASS" $((FAMILY_PASS + FAMILY_FAIL))
   [ "$FAMILY_FAIL" -eq 0 ]

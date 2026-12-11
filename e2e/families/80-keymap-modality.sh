@@ -33,10 +33,20 @@ fi
 # numeric-only discipline (no PNG, no visual model).
 SCRATCH="$(make_scratch_home)" || { ffail "keymap: scratch provision"; family_summary; exit 1; }
 SESS="keymap-family-$$"
-cleanup() { tmux kill-session -t "$SESS" 2>/dev/null || true; rm -rf "$SCRATCH" 2>/dev/null || true; }
+TREE_PIDS=""
+# Issue #69: record the pane's pid tree BEFORE any teardown signal so cleanup
+# can wait for the scratch host to actually exit (its final session_projcache
+# flush must not race the rm -rf below).
+cleanup() {
+  [ -z "$TREE_PIDS" ] && [ -n "${PANE_PID:-}" ] && TREE_PIDS="$(capture_tree_pids "$PANE_PID")"
+  tmux kill-session -t "$SESS" 2>/dev/null || true
+  wait_pids_exit "${TREE_PIDS:-}" || true
+  rm -rf "$SCRATCH" 2>/dev/null || true
+}
 trap cleanup EXIT
 tmux new-session -d -x 120 -y 34 -s "$SESS" -c "$REPO" \
   "DSH_HOME=$SCRATCH $LAUNCHER --client 2>$OUT/client.err.log"
+PANE_PID="$(tmux display-message -p -t "$SESS" -F '#{pane_pid}' 2>/dev/null || true)"
 booted=0
 for ((i=0; i<E2E_BOOT_TICKS; i++)); do
   pane="$(tmux capture-pane -p -t "$SESS" 2>/dev/null)"
