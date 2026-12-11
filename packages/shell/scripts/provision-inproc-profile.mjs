@@ -539,7 +539,7 @@ const PATCH_TEMPLATE = `# model route (managed by provision-inproc-profile.mjs �
       name: '@deepseek-ai/dsh-tool-ask-user'
 # Web search restore (webtool 2026-11-10, issue #62). The dsh-web-app bundle
 # disables the ambient tool-web row; this row is the last patch layer and wins
-# per id. \`search: true\` explicit — never rely on the tool-web schema default.
+# per id. \`search: true\` explicit — registration only; model-step visibility additionally depends on the web searchReady gate.
 - id: tool-web
   name: '@deepseek-ai/dsh-tool-web'
   disabled: false

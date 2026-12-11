@@ -12,6 +12,10 @@
  *   - provider cannot authenticate → web_search is filtered OUT of the model
  *     step while STILL present in the registry, and web_fetch (fetchReady)
  *     stays admitted — the exact "only web_fetch" signature of issue #62.
+ *
+ * Boundary: the host's per-step filter call shape and real provider readiness
+ * live outside this repo and outside these assertions — this file pins only
+ * the mechanical conclusions above (gate wiring + searchReady semantics).
  */
 import { afterEach, describe, expect, test } from 'bun:test'
 import { Context } from '@deepseek-ai/cordis'

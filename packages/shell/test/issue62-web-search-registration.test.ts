@@ -73,6 +73,17 @@ describe('issue #62 — tool-web restore row states the search switch explicitly
     expect(result.value.fetch).toBe(true)
   })
 
+  test('negative control: the pre-fix omitted search key still resolves true via the schema default (pinned probe)', () => {
+    // The pre-fix restore-row config. The schema default itself is NOT broken —
+    // this turns the manual probe behind the PR narrative into a permanent CI
+    // nail: an omitted key resolves search===true, so the fix's explicit
+    // search:true is about config-layer determinism, not a broken default.
+    const result = ToolWebConfig['~standard'].validate({ fetch: true, searchTimeoutMs: 60000 })
+    expect(result.value.search).toBe(true)
+    expect(result.value.fetch).toBe(true)
+    expect(result.value.searchTimeoutMs).toBe(60000)
+  })
+
   test('real plugin apply() registers web_search AND web_fetch in the tool registry (registration layer)', () => {
     const row = rowsById(extractRealTemplate()).get('tool-web')
     const resolved = ToolWebConfig['~standard'].validate(row.config).value
