@@ -536,6 +536,9 @@ function excludePluginFromClone(profileDir, pkg) {
 // ---------------------------------------------------------------------------
 async function ensureCompBase(floors, onLog = log) {
   const profileDir = compBaseProfileDir(BASE_HOME)
+  // Empty floor table (catalog drift) would make the predicate vacuously
+  // reusable — caller exits 2 on !ok (NOT RUN), never reuse.
+  if (floors.length === 0) return { ok: false, built: { stage: 'floor-table-empty' } }
   if (existsSync(profileDir)) {
     const missing = offFloorCompanions(profileDir, floors)
     if (missing.length === 0) {

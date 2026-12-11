@@ -92,6 +92,7 @@ if (!commandExists('npm')) finish(2, 'npm not on PATH — environment missing (N
 // --- 1. floor preflight (preregistered #7: any absent release -> exit 2 +
 // absent list; run even when the base is reused, it is the domain contract) --
 const floors = companionFloorTable()
+if (floors.length === 0) finish(2, 'companion floor table is empty — catalog drift; refusing reuse/build (NOT RUN)')
 result.expected = floors.length
 log(`floor preflight: ${floors.length} pinned floors against the registry`)
 const pre = await preflightFloors(floors)
@@ -108,7 +109,7 @@ const profileDir = compBaseProfileDir(home)
 const baseComplete = offFloorCompanions(profileDir, floors).length === 0
 if (baseComplete) {
   result.baseReused = true
-  log(`comp-base: reusing existing pinned profile at ${profileDir} (18/18 floors already installed)`)
+  log(`comp-base: reusing existing pinned profile at ${profileDir} (${floors.length}/${floors.length} floors already installed)`)
 } else {
   log(`comp-base: building pinned profile in ${profileDir}`)
   let built

@@ -570,6 +570,9 @@ async function stubObserve(stub, pred, { timeoutMs = 30_000 } = {}) {
 // ---------------------------------------------------------------------------
 async function ensureCompBase() {
   const floors = companionFloorTable()
+  // Empty floor table (catalog drift) would make the predicate vacuously
+  // reusable — caller exits 2 on !ok (NOT RUN), never reuse.
+  if (floors.length === 0) return { ok: false, stage: 'floor-table-empty' }
   log(`preflight: ${floors.length} floors against the registry`)
   let pre = await preflightFloors(floors)
   if (pre.absent.length > 0) {

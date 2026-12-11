@@ -81,6 +81,9 @@ async function ensureCompBase() {
   // head-count (>= 18) could silently reuse a base built against an older
   // floor table after the floors moved.
   const floors = companionFloorTable()
+  // Empty floor table (catalog drift) would make the predicate vacuously
+  // reusable — refuse the base entirely (NOT RUN), never reuse.
+  if (floors.length === 0) exit2('companion floor table is empty — catalog drift; refusing reuse/build')
   const stale = offFloorCompanions(profileDir, floors)
   if (stale.length === 0) {
     log(`comp-base reuse: ${profileDir} (${floors.length}/${floors.length} pinned companions at floor by readback)`)

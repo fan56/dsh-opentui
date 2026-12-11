@@ -701,6 +701,12 @@ async function legFeishu({ legProfileDir, legHome, floor }) {
 // ---------------------------------------------------------------------------
 async function ensureBase() {
   const floors = companionFloorTable()
+  // Empty floor table (catalog drift) would make the predicate vacuously
+  // reusable — environment exit (NOT RUN), never reuse.
+  if (floors.length === 0) {
+    log('companion floor table is empty — catalog drift; refusing reuse/build')
+    process.exit(2)
+  }
   if (existsSync(BASE_MARKER)) {
     try {
       const marker = JSON.parse(readFileSync(BASE_MARKER, 'utf8'))
