@@ -85,8 +85,61 @@ function projectRows(raw, { nameKeys = ['name', 'id'], ownerKeys = ['plugin', 'p
     const rec = asRecord(row)
     const name = nameKeys.map((k) => asText(rec[k])).find(Boolean)
     const owner = ownerKeys.map((k) => asText(rec[k])).find(Boolean)
-    return { name, owner }
+    const definitionId = asText(rec.definitionId)
+    return { name, owner, definitionId }
   }).filter((row) => row.name !== undefined)
+}
+
+/**
+ * Session id for the agent-scoped command faces — the L2-proven call shape
+ * (verify/comp-l2-b1.mjs openSession / comp-l2-b4.mjs openAgentSession):
+ * `session.open {mode:'new'}` carries `sessionId` (bare or `{session:{id}}`);
+ * fall back to session.list rows (bare array or `{items:[...]}`). This host's
+ * stdio face exposes NO separate agent binding (issue #68: session rows carry
+ * no agentId; agent.* candidates all answer UNSUPPORTED) — the cap-generic
+ * arm takes the SESSION id as `agentId`.
+ * Returns [sessionId, openedNew]: openedNew is true only when the id came
+ * from OUR session.open, so only then is the session closed after probes.
+ */
+export function extractSessionId(openReply, listReply) {
+  const openRec = asRecord(unwrap(openReply?.result) ?? openReply?.result)
+  const openId = asText(openRec.sessionId) ?? asText(asRecord(openRec.session).id)
+  if (openId !== undefined) return [openId, true]
+  const listRec = unwrap(asRecord(listReply).result) ?? asRecord(listReply).result
+  const rows = asArray(asRecord(listRec).items ?? listRec).map(asRecord)
+  const row = rows.find((r) => asText(r.sessionId) !== undefined || asText(r.id) !== undefined)
+  if (row === undefined) return [undefined, false]
+  return [asText(row.sessionId) ?? asText(row.id), false]
+}
+
+/**
+ * Group command row names under their owning companion (issue #68: the L1
+ * matrix must carry per-plugin command lists, not 0 rows). The live face
+ * (observed 2026-12-12) carries NO per-row plugin owner: plugin rows are
+ * `{name, description}` and host built-ins add `definitionId`
+ * (`@deepseek-ai/dsh-command-*` / `@aiwayds/dsh-<short>`). Attribution is
+ * therefore best-effort, strongest evidence first:
+ *   1. explicit owner keys (defensive: other hosts may carry plugin/owner);
+ *   2. definitionId equal to the pinned pkg or `@aiwayds/dsh-<short>`;
+ *   3. command name convention: `name === short` or `name` startsWith
+ *      `short-` (feishu -> feishu-onboard), the comp-l2-b4 projection;
+ *   4. reverse convention: `short` startsWith `name-` (topics ->
+ *      topics-memory, mcp -> mcp-adapter, registry -> registry-config).
+ * Ambiguity inside a rule resolves to the first pinned floor; rows matching
+ * nothing (host built-ins, unattributable) are dropped here but stay visible
+ * under `probes["commands.list"]` for re-projection.
+ */
+export function groupCommandRows(rawCommandRows, floors) {
+  const grouped = new Map((floors ?? []).map((f) => [f.pkg, []]))
+  for (const row of projectRows(rawCommandRows)) {
+    const hit =
+      floors?.find((f) => row.owner === f.pkg || row.owner === f.short || row.owner === `dsh-${f.short}`)
+      ?? floors?.find((f) => row.definitionId === f.pkg || row.definitionId === `@aiwayds/dsh-${f.short}`)
+      ?? floors?.find((f) => row.name === f.short || row.name.startsWith(`${f.short}-`))
+      ?? floors?.find((f) => f.short.startsWith(`${row.name}-`))
+    if (hit) grouped.get(hit.pkg).push(row.name)
+  }
+  return grouped
 }
 
 /**
@@ -109,25 +162,17 @@ export async function inventorySurface({
     const pluginRows = await request('pluginManager.listPlugins', {})
     probes['pluginManager.listPlugins'] = pluginRows
 
-    // Session-scoped command face: commands.list REQUIRES an agentId
-    // (observed: "BAD_PARAMS: commands/list agentId required"). Look it up on
-    // the session face first; fall back to session.open's reply.
+    // Session-scoped command face: commands.list REQUIRES an agentId and the
+    // L2-proven shape passes the SESSION id (issue #68: no agent binding on
+    // this host's stdio face — see extractSessionId).
     const sessionList = await request('session.list', {})
     probes['session.list'] = sessionList
-    const listRow = asArray(unwrap(asRecord(sessionList).result)).map(asRecord)
-      .find((r) => asText(r.agentId) !== undefined)
-    let agentId = listRow === undefined ? undefined : asText(listRow.agentId)
-    let sessionId
-    if (agentId === undefined) {
-      const open = await request('session.open', { mode: 'new' })
-      probes['session.open'] = open
-      const openRec = asRecord(unwrap(open?.result) ?? open?.result)
-      sessionId = asText(openRec.sessionId) ?? asText(asRecord(openRec.session).id)
-      agentId = asText(openRec.agentId) ?? asText(asRecord(openRec.session).agentId)
-    }
-    const commandRows = await request('commands.list', { ...(agentId ? { agentId } : {}) })
+    const open = await request('session.open', { mode: 'new' })
+    probes['session.open'] = open
+    const [sessionId, openedNew] = extractSessionId(open, sessionList)
+    const commandRows = await request('commands.list', { ...(sessionId !== undefined ? { agentId: sessionId } : {}) })
     probes['commands.list'] = commandRows
-    if (sessionId !== undefined) {
+    if (openedNew) {
       await request('session.close', { id: sessionId })
     }
 
@@ -150,12 +195,11 @@ export async function inventorySurface({
         byPlugin[hit.pkg].entryId = asText(rec.entryId) ?? null
       }
     }
-    // Command rows carry `plugin`/`owner` on the 027 face; group what we can,
-    // keep per-plugin unknown rows visible in probes for re-projection.
-    for (const row of projectRows(commandRows)) {
-      const owner = row.owner
-      const hit = floors?.find((f) => owner === f.pkg || owner === f.short || owner === `dsh-${f.short}`)
-      if (hit) byPlugin[hit.pkg].commands.push(row.name)
+    // Command rows: attribution is best-effort (see groupCommandRows — the
+    // live face carries no per-row plugin owner); unattributed rows stay
+    // visible in probes for re-projection.
+    for (const [pkg, names] of groupCommandRows(commandRows, floors)) {
+      byPlugin[pkg].commands = names
     }
 
     const mounted = Object.entries(byPlugin).filter(([, v]) => v.mounted).length
