@@ -6,7 +6,7 @@
 #   scripts/real-client-gate.sh [--out DIR] [--boot-timeout SEC]
 #                               [--keep] [--only smoke|frames|verify70|all]
 #                               [--skip-env-check]
-#                               [--self-test=precheck|helpers]
+#                               [--self-test=precheck|precheck-scenarios|helpers]
 #
 # Environment self-check (025 wave3 batch1, W5-CE clause 5): before ANY probe
 # or tmux boot, scan for orphan dsh/mock-llm hosts and named tmux sessions
@@ -52,6 +52,21 @@
 # basis=mock-daemon / basis=gate-session). mock-llm daemons are port racers
 # whoever owns them and stay hard blockers regardless of TTY. This is NOT the
 # `--skip-env-check` escape: real detached orphans still hard-red (025-w1a).
+# INVARIANT (re-review before changing): the IN-USE pass-through rests on the
+# gate's TOTAL isolation argument — scratch DSH_HOME is a unique `mktemp -d`
+# directory, the bridge runs over stdio (binds no port), the cross-worktree
+# lock serializes gate runs, and any leftover of a gate lives in an
+# rc-gate-*/agents-mount-* tmux session that the named-session check hard-reds.
+# A tty-attached session therefore shares NO resource the gate touches. If a
+# future gate change introduces a fixed-path artifact (config, cache, port,
+# socket outside the scratch home), this invariant breaks and the IN-USE
+# classification must be re-audited line by line.
+# `--self-test=precheck-scenarios` fixture-locks the four issue-63 verdicts
+# (attached dsh -> IN-USE, detached dsh -> ORPHAN basis=no-tty, mock daemon ->
+# ORPHAN basis=mock-daemon, rc-gate-* tmux session -> ORPHAN basis=gate-session)
+# with self-spawned helpers, exit 0 = every assertion held. It spawns a REAL
+# detached-orphan fixture for a few seconds: never run it concurrently with a
+# real gate on the same host.
 # --keep retains an owned host past this run
 # and is therefore incompatible with a concurrent gate (run gates serially). The
 # mutex is released on EXIT/INT/TERM/HUP via an idempotent cleanup that disarms
@@ -107,12 +122,12 @@ while [ "$#" -gt 0 ]; do
     --self-test=*)
       SELF_TEST="${1#--self-test=}"
       case "$SELF_TEST" in
-        precheck|helpers) ;;
-        *) echo "unknown --self-test mode: $SELF_TEST (expected precheck|helpers)" >&2; exit 2 ;;
+        precheck|precheck-scenarios|helpers) ;;
+        *) echo "unknown --self-test mode: $SELF_TEST (expected precheck|precheck-scenarios|helpers)" >&2; exit 2 ;;
       esac
       shift
       ;;
-    -h|--help) sed -n '2,62p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,95p' "$0"; exit 0 ;;
     *) echo "unknown arg: $1" >&2; exit 2 ;;
   esac
 done
@@ -801,6 +816,279 @@ env_probe() {
   fi
 }
 
+# --- issue-63 scenario fixtures self-test (P2-1 follow-up) -----------------
+# `--self-test=precheck-scenarios`: fixture-lock the four issue-63 verdicts
+# with self-spawned helpers so the classification (env_orphan_pids /
+# env_pid_tty) is guarded by ONE command instead of a hand repro:
+#   S1  dsh --profile $PROFILE WITH a controlling tty   -> IN-USE(tty), no ORPHAN
+#   S2  same argv, NO controlling tty                   -> ORPHAN basis=no-tty
+#   S3  node mock-llm.mjs --port N, tty-attached        -> ORPHAN basis=mock-daemon
+#   S4  tmux session rc-gate-scen-<pid>                 -> ORPHAN tmux:<s> basis=gate-session
+# Exit contract: 0 = every assertion held; 1 = an assertion failed (a verdict
+# regression); 2 = environmental inability (no attach mechanism / tmux missing /
+# fixture never appeared). Fixture self-checks first: a fixture that did not
+# reach its intended tty state is a HARD 2, never a silently-green assertion.
+# Uses the existing ENV_PS_SNAPSHOT injection (env_snapshot) so the detectors
+# consume ONE deterministic ps snapshot, exactly like the real pre/postcheck.
+# Cleanup: ONLY this mode's own fixture PIDs (TERM -> bounded wait -> KILL),
+# its own tmux session, and its own mktemp dir; after cleanup the fixture
+# markers must be GONE from ps or the run fails (never leave orphans behind).
+# CAVEAT: the detached fixture IS a real orphan for a few seconds — never run
+# this mode concurrently with a real gate on the same host.
+SCEN_POLL_TICKS=20             # 20 × 0.25s = 5s ceiling per fixture-wait poll
+SCEN_POLL_TICK_SEC="0.25"
+
+# Discover a helper PID from a FRESH ps snapshot by its unique argv marker:
+# the fixture path must sit at argv[1] ($3) and the next flag at $4 — true for
+# every spawn path (`node marker ...`, setsid, and node's execPath-spawned
+# `<full-path-to-node> marker ...`). Wrapper rows never match: `script -q
+# /dev/null node marker ...` has /dev/null at $3, and the `node -e <script>`
+# spawner embeds the marker deep inside its inline script text. So the
+# assertion always names the real helper, not a wrapper.
+scen_find_helper_pid() {
+  local marker="$1" flag="$2" out
+  out="$(ps -axo pid=,args= 2>/dev/null | awk -v m="$marker" -v f="$flag" '$3 == m && $4 == f {print $1; exit}')"
+  case "$out" in ''|*[!0-9]*) printf '' ;; *) printf '%s' "$out" ;; esac
+}
+
+scen_wait_helper_pid() {  # $1 marker, $2 flag -> echoes pid once present
+  local marker="$1" flag="$2" tick=0 pid
+  while [ "$tick" -lt "$SCEN_POLL_TICKS" ]; do
+    pid="$(scen_find_helper_pid "$marker" "$flag")"
+    [ -n "$pid" ] && { printf '%s' "$pid"; return 0; }
+    sleep "$SCEN_POLL_TICK_SEC"
+    tick=$((tick + 1))
+  done
+  return 1
+}
+
+scen_wait_tty_state() {  # $1 pid, $2 expected: attached|detached
+  local pid="$1" want="$2" tick=0
+  while [ "$tick" -lt "$SCEN_POLL_TICKS" ]; do
+    if env_pid_tty_attached "$pid"; then
+      [ "$want" = attached ] && return 0
+    else
+      [ "$want" = detached ] && return 0
+    fi
+    sleep "$SCEN_POLL_TICK_SEC"
+    tick=$((tick + 1))
+  done
+  return 1
+}
+
+# TERM every fixture PID, bounded wait, escalate to KILL, bounded reap wait.
+scen_kill_helpers() {
+  local pid alive waited
+  for pid in "$@"; do
+    [ -n "$pid" ] && kill -TERM "$pid" 2>/dev/null || true
+  done
+  waited=0
+  while [ "$waited" -lt 50 ]; do   # 50 × 0.1s = 5s graceful ceiling
+    alive=0
+    for pid in "$@"; do
+      { [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; } && alive=1
+    done
+    [ "$alive" -eq 0 ] && return 0
+    sleep "0.1"
+    waited=$((waited + 1))
+  done
+  for pid in "$@"; do
+    [ -n "$pid" ] && kill -KILL "$pid" 2>/dev/null || true
+  done
+  return 0
+}
+
+gate_scenarios_self_test() {
+  local rc=0 fails=0 tick=0 gone=0 alive marker
+  local scen_dir scen_attach scen_detach scen_mock
+  local att_pid="" det_pid="" mock_pid="" tmux_pid=""
+  local dsh_out mock_out tmux_out snap_ok
+  SCEN_SESS="rc-gate-scen-$$"
+  SCEN_FIXTURES=""
+
+  scen_cleanup() {
+    # Idempotent; only ever touches this mode's own fixtures/session/dir.
+    [ -n "${SCEN_FIXTURES:-}" ] && scen_kill_helpers $SCEN_FIXTURES
+    if [ -n "${SCEN_SESS:-}" ]; then tmux kill-session -t "$SCEN_SESS" 2>/dev/null || true; fi
+    if [ -n "${scen_dir:-}" ] && [ -d "$scen_dir" ]; then rm -rf "$scen_dir" 2>/dev/null || true; fi
+  }
+  trap 'scen_cleanup' EXIT
+  trap 'scen_cleanup; exit 130' INT
+  trap 'scen_cleanup; exit 143' TERM
+
+  command -v tmux >/dev/null 2>&1 || { printf '%s\n' "SCEN-ENV-FAIL: tmux missing (required for S4); refusing a partial green" >&2; return 2; }
+  command -v node >/dev/null 2>&1 || { printf '%s\n' "SCEN-ENV-FAIL: node missing" >&2; return 2; }
+
+  # Fixture programs: node keepalives. argv[1] basename must be exactly
+  # `dsh` / `mock-llm.mjs` (product classifyProcess shapes, see matchers).
+  scen_dir="$(mktemp -d "${TMPDIR:-/tmp}/rc-gate-scen-XXXXXX")" || { printf '%s\n' "SCEN-ENV-FAIL: mktemp failed" >&2; return 2; }
+  scen_attach="$scen_dir/attach"; scen_detach="$scen_dir/detach"; scen_mock="$scen_dir/mock"
+  mkdir -p "$scen_attach" "$scen_detach" "$scen_mock"
+  printf 'setInterval(() => {}, 1000)\n' > "$scen_attach/dsh"
+  printf 'setInterval(() => {}, 1000)\n' > "$scen_detach/dsh"
+  printf 'setInterval(() => {}, 1000)\n' > "$scen_mock/mock-llm.mjs"
+
+  # S1 spawn: prefer OUR OWN controlling tty (zero extra tools); otherwise a
+  # `script` pty. No controlling tty anywhere and no script tool = env fail.
+  # macOS script: `script -q FILE cmd args...`; util-linux: `script -q -c CMD FILE`.
+  # Every spawn records its wrapper/background job pid into SCEN_FIXTURES
+  # IMMEDIATELY, so cleanup reaches every helper even on an env-fail path.
+  if env_pid_tty_attached "$$"; then
+    scen_own_tty=1
+  else
+    scen_own_tty=0
+  fi
+  if [ "$scen_own_tty" -eq 1 ]; then
+    node "$scen_attach/dsh" --profile "$PROFILE" >/dev/null 2>&1 &
+    SCEN_FIXTURES="$SCEN_FIXTURES $!"
+  elif command -v script >/dev/null 2>&1; then
+    case "$(uname -s)" in
+      Darwin) script -q /dev/null node "$scen_attach/dsh" --profile "$PROFILE" >/dev/null 2>&1 & ;;
+      *) script -qfc "node '$scen_attach/dsh' --profile '$PROFILE'" /dev/null >/dev/null 2>&1 & ;;
+    esac
+    SCEN_FIXTURES="$SCEN_FIXTURES $!"
+  else
+    printf '%s\n' "SCEN-ENV-FAIL: no controlling tty and no script(1) to allocate one; cannot build S1/S3 fixtures" >&2
+    scen_cleanup
+    trap - EXIT INT TERM
+    return 2
+  fi
+  # S2 spawn: nohup+setsid where setsid exists (new session -> no ctty).
+  # macOS ships no setsid; fall back to node's detached spawn (libuv performs
+  # the equivalent setsid), so the fixture is platform-independent.
+  if command -v setsid >/dev/null 2>&1; then
+    nohup setsid node "$scen_detach/dsh" --profile "$PROFILE" >/dev/null 2>&1 &
+    SCEN_FIXTURES="$SCEN_FIXTURES $!"
+  else
+    # macOS ships no setsid; libuv's detached spawn performs the equivalent
+    # setsid. The spawner execs `node` itself (process.execPath) so the fixture
+    # needs no +x bit, and exits immediately (unref'd child, empty loop) so the
+    # only surviving process is the fixture.
+    node -e 'const {spawn}=require("node:child_process");const c=spawn(process.execPath,process.argv.slice(1),{detached:true,stdio:["ignore","ignore","ignore"]});c.unref()' \
+      "$scen_detach/dsh" --profile "$PROFILE" >/dev/null 2>&1 &
+    SCEN_FIXTURES="$SCEN_FIXTURES $!"
+  fi
+  # S3 spawn: mock daemon fixture, tty-attached like S1 (proves the daemon
+  # verdict is TTY-independent). Port is never bound: the fixture only idles.
+  if [ "$scen_own_tty" -eq 1 ]; then
+    node "$scen_mock/mock-llm.mjs" --port 18777 >/dev/null 2>&1 &
+    SCEN_FIXTURES="$SCEN_FIXTURES $!"
+  else
+    case "$(uname -s)" in
+      Darwin) script -q /dev/null node "$scen_mock/mock-llm.mjs" --port 18777 >/dev/null 2>&1 & ;;
+      *) script -qfc "node '$scen_mock/mock-llm.mjs' --port 18777" /dev/null >/dev/null 2>&1 & ;;
+    esac
+    SCEN_FIXTURES="$SCEN_FIXTURES $!"
+  fi
+  # S4 spawn: a leftover-shaped gate tmux session (sleep keeps it alive).
+  tmux new-session -d -s "$SCEN_SESS" 'sleep 120' >/dev/null 2>&1 || { printf '%s\n' "SCEN-ENV-FAIL: tmux new-session failed" >&2; return 2; }
+
+  # Fixture discovery + self-check: every fixture must REACH its intended tty
+  # state before any assertion. A fixture that cannot is environmental, exit 2.
+  # Discovered helper pids join SCEN_FIXTURES as they are found, so any later
+  # env-fail path still cleans up everything spawned so far.
+  att_pid="$(scen_wait_helper_pid "$scen_attach/dsh" --profile)" || { printf '%s\n' "SCEN-ENV-FAIL: S1 attach fixture never appeared" >&2; return 2; }
+  SCEN_FIXTURES="$SCEN_FIXTURES $att_pid"
+  det_pid="$(scen_wait_helper_pid "$scen_detach/dsh" --profile)" || { printf '%s\n' "SCEN-ENV-FAIL: S2 detach fixture never appeared" >&2; return 2; }
+  SCEN_FIXTURES="$SCEN_FIXTURES $det_pid"
+  mock_pid="$(scen_wait_helper_pid "$scen_mock/mock-llm.mjs" --port)" || { printf '%s\n' "SCEN-ENV-FAIL: S3 mock fixture never appeared" >&2; return 2; }
+  SCEN_FIXTURES="$SCEN_FIXTURES $mock_pid"
+  scen_wait_tty_state "$att_pid" attached  || { printf '%s\n' "SCEN-ENV-FAIL: S1 fixture never got a controlling tty (pid $att_pid)" >&2; return 2; }
+  scen_wait_tty_state "$det_pid" detached  || { printf '%s\n' "SCEN-ENV-FAIL: S2 fixture still has a controlling tty (pid $det_pid)" >&2; return 2; }
+  scen_wait_tty_state "$mock_pid" attached || { printf '%s\n' "SCEN-ENV-FAIL: S3 fixture never got a controlling tty (pid $mock_pid)" >&2; return 2; }
+
+  # Existing ENV_PS_SNAPSHOT injection: ONE snapshot feeds all detectors, and
+  # every fixture PID must be IN it (else the assertions below would be
+  # evaluating a stale/partial world — fail loud instead).
+  env_snapshot || { printf '%s\n' "SCEN-ENV-FAIL: ps snapshot failed" >&2; return 2; }
+  snap_ok=1
+  for pid in "$att_pid" "$det_pid" "$mock_pid"; do
+    case "$(printf '%s\n' "$ENV_PS_SNAPSHOT" | grep -cE "^[[:space:]]*$pid[[:space:]]")" in
+      0) snap_ok=0 ;;
+    esac
+  done
+  [ "$snap_ok" -eq 1 ] || { printf '%s\n' "SCEN-ENV-FAIL: fixture pid(s) missing from ENV_PS_SNAPSHOT (injection contract broken)" >&2; return 2; }
+
+  # The four assertions. grep -F needles always include the PID (or unique
+  # session name) and the NEXT token, so a different pid sharing digits can
+  # never satisfy a needle.
+  dsh_out="$(env_orphan_pids dsh)"
+  mock_out="$(env_orphan_pids mock)"
+  tmux_out="$(env_tmux_orphans)"
+
+  if printf '%s\n' "$dsh_out" | grep -qF "IN-USE(tty) $att_pid " \
+     && ! printf '%s\n' "$dsh_out" | grep -qF "ORPHAN $att_pid "; then
+    printf '%s\n' "SCEN-PASS S1: tty-attached dsh -> IN-USE(tty), no ORPHAN (pid $att_pid)"
+  else
+    printf '%s\n' "SCEN-FAIL S1: tty-attached dsh not classified IN-USE (pid $att_pid)"; printf '%s\n' "$dsh_out"; fails=$((fails + 1))
+  fi
+
+  if printf '%s\n' "$dsh_out" | grep -qF "ORPHAN $det_pid basis=no-tty " \
+     && ! printf '%s\n' "$dsh_out" | grep -qF "IN-USE(tty) $det_pid "; then
+    printf '%s\n' "SCEN-PASS S2: detached dsh -> ORPHAN basis=no-tty (pid $det_pid)"
+  else
+    printf '%s\n' "SCEN-FAIL S2: detached dsh not ORPHAN basis=no-tty (pid $det_pid)"; printf '%s\n' "$dsh_out"; fails=$((fails + 1))
+  fi
+
+  if printf '%s\n' "$mock_out" | grep -qF "ORPHAN $mock_pid basis=mock-daemon "; then
+    printf '%s\n' "SCEN-PASS S3: tty-attached mock daemon -> ORPHAN basis=mock-daemon (pid $mock_pid)"
+  else
+    printf '%s\n' "SCEN-FAIL S3: mock daemon not ORPHAN basis=mock-daemon (pid $mock_pid)"; printf '%s\n' "$mock_out"; fails=$((fails + 1))
+  fi
+
+  if printf '%s\n' "$tmux_out" | grep -qF "ORPHAN tmux:$SCEN_SESS basis=gate-session"; then
+    printf '%s\n' "SCEN-PASS S4: gate-named tmux session -> ORPHAN tmux:<name> basis=gate-session ($SCEN_SESS)"
+  else
+    printf '%s\n' "SCEN-FAIL S4: rc-gate-scen session not ORPHAN basis=gate-session ($SCEN_SESS)"; printf '%s\n' "$tmux_out"; fails=$((fails + 1))
+  fi
+
+  # Cleanup + leak assertion: fixture markers and the session must be GONE.
+  scen_kill_helpers $SCEN_FIXTURES
+  tmux kill-session -t "$SCEN_SESS" 2>/dev/null || true
+  gone=0
+  tick=0
+  while [ "$tick" -lt "$SCEN_POLL_TICKS" ]; do
+    gone=1
+    for marker in "$scen_attach/dsh" "$scen_detach/dsh" "$scen_mock/mock-llm.mjs"; do
+      if ps -axo args= 2>/dev/null | grep -qF "$marker"; then gone=0; break; fi
+    done
+    [ "$gone" -eq 1 ] && break
+    sleep "$SCEN_POLL_TICK_SEC"
+    tick=$((tick + 1))
+  done
+  if [ "$gone" -eq 1 ] && ! tmux has-session -t "$SCEN_SESS" 2>/dev/null; then
+    printf '%s\n' "SCEN-PASS cleanup: fixtures, session and scratch dir gone (no orphans left)"
+  else
+    printf '%s\n' "SCEN-FAIL cleanup: fixture/session leftovers detected (never leave orphans)"; fails=$((fails + 1))
+  fi
+  rm -rf "$scen_dir" 2>/dev/null || true
+
+  # Prove the verdict counter is untouched by audit lines: the counter reads
+  # `grep -c '^ORPHAN '` + `^BLOCK ` (env_probe), so the dsh verdict count must
+  # equal the ORPHAN line count exactly — an IN-USE line that leaked into the
+  # counter would push it past the ORPHAN lines. Machine-independent (works
+  # even if unrelated detached dsh orphans exist alongside the fixtures).
+  orphan_count="$(printf '%s\n' "$dsh_out" | grep -c '^ORPHAN ' || true)"
+  inuse_count="$(printf '%s\n' "$dsh_out" | grep -c '^IN-USE' || true)"
+  verdict_count="$(printf '%s\n' "$dsh_out" | grep -cE '^(ORPHAN|BLOCK) ' || true)"
+  if [ "$verdict_count" -eq "$orphan_count" ] && [ "$inuse_count" -ge 1 ]; then
+    printf '%s\n' "SCEN-PASS counter: dsh verdict count == ORPHAN lines ($verdict_count), IN-USE lines ($inuse_count) add nothing"
+  else
+    printf '%s\n' "SCEN-FAIL counter: verdict count $verdict_count != ORPHAN lines $orphan_count or no IN-USE lines (audit leaked into verdict)"; fails=$((fails + 1))
+  fi
+
+  if [ "$fails" -eq 0 ]; then
+    printf '%s\n' "PRECHECK-SCENARIOS: PASS (4 scenario assertions + cleanup + counter contract)"
+    rc=0
+  else
+    printf '%s\n' "PRECHECK-SCENARIOS: FAIL ($fails assertion(s) failed)" >&2
+    rc=1
+  fi
+  scen_cleanup
+  trap - EXIT INT TERM
+  return "$rc"
+}
+
 # --- bounded idle-out poll (025 wave3 final C-4) ---------------------------
 # The detached bridge host idles out ~5s after its client exits. A fixed
 # `sleep 6` both over-waits on a fast host and under-waits under load (which
@@ -903,6 +1191,15 @@ fi
 if [ "$SELF_TEST" = helpers ]; then
   printf '%s\n' "ERROR: --self-test=helpers must be sourced (source $0 --self-test=helpers); direct execution runs no gate and exits 2" >&2
   exit 2
+fi
+
+# P2-1 (issue 63 follow-up): scenario-fixture self-test. Self-contained: no
+# lock, no OUT writes, no probe/tmux boot of the real gate. It spawns its own
+# short-lived fixtures (see gate_scenarios_self_test) — exit code 0 = every
+# issue-63 classification assertion held.
+if [ "$SELF_TEST" = precheck-scenarios ]; then
+  gate_scenarios_self_test
+  exit "$?"
 fi
 
 mkdir -p "$OUT"
