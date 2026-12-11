@@ -40,7 +40,19 @@
 # GATE_LOCK_FILE env override applies ONLY to --self-test=* — a real gate always
 # uses the shared default lock. No new orphan is whitelisted and NO EXTERNAL PROCESS OR ORPHAN IS EVER KILLED: the only termination is `tmux kill-session`
 # for this gate's own session; `kill -0` is only a liveness probe. Orphans are
-# reported and refused, never killed. --keep retains an owned host past this run
+# reported and refused, never killed.
+# Issue 63: an exact-match `dsh --profile <DEFAULT_PROFILE>` process WITH a
+# controlling TTY is an IN-USE interactive session (the operator's own TUI),
+# never an orphan — printed as `IN-USE(tty) <pid> <tty> <cmd>` audit lines that
+# do NOT count toward the verdict. The gate's world is a fresh scratch
+# DSH_HOME with a stdio bridge, so a TTY-attached session cannot race it; the
+# gate's own orphan shapes (detached handshake hosts, leftovers of killed
+# rc-gate-*/agents-mount-* sessions) have no controlling TTY and stay hard
+# blockers, each ORPHAN line carrying its basis (basis=no-tty /
+# basis=mock-daemon / basis=gate-session). mock-llm daemons are port racers
+# whoever owns them and stay hard blockers regardless of TTY. This is NOT the
+# `--skip-env-check` escape: real detached orphans still hard-red (025-w1a).
+# --keep retains an owned host past this run
 # and is therefore incompatible with a concurrent gate (run gates serially). The
 # mutex is released on EXIT/INT/TERM/HUP via an idempotent cleanup that disarms
 # signal traps on its first line (a second signal cannot skip the release).
@@ -225,8 +237,29 @@ env_ps_rows() {
   if [ -n "$ENV_PS_SNAPSHOT" ]; then printf '%s\n' "$ENV_PS_SNAPSHOT"; else ps -axo pid=,args= 2>/dev/null || true; fi
 }
 
-# Print "ORPHAN <pid> <cmd>" per live exact match after self + protected-PID
-# filters and an explicit per-PID `ps` re-check (not a bare grep count).
+# Controlling TTY of a live PID (macOS prints `??`, Linux `?`, both with
+# padding — strip whitespace and treat empty/`?`/`??` as "no controlling TTY").
+# Issue 63: this is the one durable signal separating an interactive session a
+# human is using from a detached gate host; env/cwd of another process is not
+# readable on macOS and PIDs/duration are volatile heuristics.
+env_pid_tty() {
+  ps -p "$1" -o tty= 2>/dev/null | tr -d '[:space:]'
+}
+env_pid_tty_attached() {
+  local tty
+  tty="$(env_pid_tty "$1")"
+  case "$tty" in ''|'?'|'??') return 1 ;; *) return 0 ;; esac
+}
+
+# Issue 63: an exact-match dsh host on a controlling TTY is an IN-USE
+# interactive session (e.g. the operator's own TUI), NOT an orphan — it never
+# races the gate (the gate's world is a fresh scratch DSH_HOME + stdio bridge;
+# its own leftovers are detached or inside rc-gate-*/agents-mount-* sessions,
+# which the named-session check still catches). Emit an auditable
+# `IN-USE(tty) <pid> <tty> <cmd>` line; it is NEVER a verdict blocker.
+# mock-llm stays strict: a mock daemon is a port racer whoever owns it, and a
+# daemon is never an interactive session. Every ORPHAN line carries its basis
+# (issue 63: report WHY each candidate was judged an orphan).
 env_orphan_pids() {
   local kind="$1" p rest exe
   while IFS=' ' read -r p rest; do
@@ -251,7 +284,14 @@ env_orphan_pids() {
     fi
     [ -n "$PROTECTED_PID" ] && [ "$p" = "$PROTECTED_PID" ] && continue
     ps -p "$p" -o pid= >/dev/null 2>&1 || continue
-    printf 'ORPHAN %s %s\n' "$p" "$(ps -p "$p" -o command= 2>/dev/null | cut -c1-160)"
+    if [ "$kind" = dsh ] && env_pid_tty_attached "$p"; then
+      printf 'IN-USE(tty) %s %s %s\n' "$p" "$(env_pid_tty "$p")" "$(ps -p "$p" -o command= 2>/dev/null | cut -c1-160)"
+      continue
+    fi
+    case "$kind" in
+      mock) printf 'ORPHAN %s basis=mock-daemon %s\n' "$p" "$(ps -p "$p" -o command= 2>/dev/null | cut -c1-160)" ;;
+      dsh)  printf 'ORPHAN %s basis=no-tty %s\n' "$p" "$(ps -p "$p" -o command= 2>/dev/null | cut -c1-160)" ;;
+    esac
   done < <(env_ps_rows)
 }
 
@@ -679,6 +719,7 @@ gate_lock_release() {
 # R2a: named gate/mount sessions are REAL orphans. Emit canonical
 # `ORPHAN tmux:<name>` lines so the same verdict counter (grep '^ORPHAN ')
 # sees them; raw names written to the log were audit-only and never blocked.
+# Issue 63: each verdict line carries its basis — a gate-prefixed session name.
 # Our own $SESS is excluded unconditionally — including `--keep`, where the
 # session deliberately survives into postcheck and must not self-report.
 env_tmux_orphans() {
@@ -688,7 +729,7 @@ env_tmux_orphans() {
   while IFS= read -r name; do
     [ -n "$name" ] || continue
     [ -n "${SESS:-}" ] && [ "$name" = "$SESS" ] && continue
-    printf 'ORPHAN tmux:%s\n' "$name"
+    printf 'ORPHAN tmux:%s basis=gate-session\n' "$name"
   done <<< "$names"
 }
 
@@ -723,13 +764,13 @@ env_probe() {
     printf '%s\n' "--- dsh-jev-mcp (excluded, untouched; pattern-based) ---"
     jev_lines="$(pgrep -fl 'dsh-jev-mcp' 2>/dev/null | sed 's/^/EXCLUDED /')"
     if [ -n "$jev_lines" ]; then printf '%s\n' "$jev_lines"; else printf '%s\n' "(none)"; fi
-    printf '%s\n' "--- orphan dsh --profile $PROFILE (exact comm+argv, PID-verified, self-filtered) ---"
+    printf '%s\n' "--- dsh --profile $PROFILE (exact comm+argv, PID-verified, self-filtered; TTY-attached = IN-USE audit, detached = ORPHAN verdict) ---"
     orphans="$(env_orphan_pids dsh)"
     [ -n "$orphans" ] && printf '%s\n' "$orphans" || printf '%s\n' "none"
-    printf '%s\n' "--- orphan mock-llm.mjs (exact comm+argv, PID-verified, self-filtered) ---"
+    printf '%s\n' "--- orphan mock-llm.mjs (exact comm+argv, PID-verified, self-filtered; daemon = ORPHAN verdict regardless of TTY) ---"
     orphans="$(env_orphan_pids mock)"
     [ -n "$orphans" ] && printf '%s\n' "$orphans" || printf '%s\n' "none"
-    printf '%s\n' "--- named tmux sessions (rc-gate-* / agents-mount-*; ORPHAN tmux:<name> = verdict) ---"
+    printf '%s\n' "--- named tmux sessions (rc-gate-* / agents-mount-*; ORPHAN tmux:<name> basis=gate-session = verdict) ---"
     tmux_orphans="$(env_tmux_orphans)"
     [ -n "$tmux_orphans" ] && printf '%s\n' "$tmux_orphans" || printf '%s\n' "none"
     printf '%s\n' "--- near-miss (WARN, audit) / unknown-shape (BLOCK, verdict) host-like processes ---"
@@ -783,8 +824,9 @@ wait_host_idle_out() {
       return 1
     fi
     # Same PID-verified detectors the postcheck uses. EXCLUDED(self-ancestor)
-    # lines are audit output, not orphan candidates.
-    orphans="$(env_orphan_pids dsh | grep -v '^EXCLUDED')$(env_orphan_pids mock | grep -v '^EXCLUDED')"
+    # and IN-USE(tty) lines are audit output, not orphan candidates (issue 63:
+    # the operator's TTY-attached session must not stall our own idle-out poll).
+    orphans="$(env_orphan_pids dsh | grep -vE '^(EXCLUDED|IN-USE)')$(env_orphan_pids mock | grep -vE '^(EXCLUDED|IN-USE)')"
     [ -z "$orphans" ] && return 0
     tick=$((tick + 1))
     sleep "$IDLE_OUT_TICK_SEC"
