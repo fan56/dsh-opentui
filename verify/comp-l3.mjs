@@ -79,7 +79,15 @@ const ASK_OVERLAY = /Question\s*\(|Review answers|Submit answers|Type something\
 // The numbered option rows and the navigation footer exist only in the overlay.
 const ASK_PANEL_NAV = '1-9 pick'
 const askPanelRow = (n, opt) => `${n}. ${opt}`
-const ASK_SOCK_DIR = '/private/tmp/tmux-501'
+// (issue #77) The tmux socket dir is platform-dependent (Linux: /tmp/tmux-<uid>,
+// macOS: /private/tmp/tmux-<uid>) and must never be hardcoded with a uid. The
+// live dir is resolved from tmux itself (`#{socket_path}`) once our private
+// server is up; these uid-derived candidates are the fallback for a cleanup
+// that runs before any server ever existed.
+const askSockDirCandidates = () => {
+  const uid = process.getuid?.()
+  return uid === undefined ? [] : [`/tmp/tmux-${uid}`, `/private/tmp/tmux-${uid}`]
+}
 const ASK_STUB_LOG = join(SCRATCH_ROOT, 'comp-l3-ask-tui-stub-requests.jsonl')
 // Set by the ask-tui leg only; consumed by makeFlow for per-step timing and by
 // main to turn a missing preflight dependency into NOT RUN (exit 2).
@@ -1369,6 +1377,15 @@ async function flowAskTui(stub, flow) {
     const r = tmux(...a)
     return r.status === 0 ? r.stdout : ''
   }
+  // Socket dir straight from tmux (issue #77): only valid while our private
+  // server is alive, so it is consulted once right after boot and cached.
+  // `display-message` on a dead server would START one — never call it from
+  // the cleanup paths; they use the cache or the uid-derived candidates.
+  let askSockDir = ''
+  const resolveSockDir = () => {
+    const p = tmuxOut('display-message', '-p', '#{socket_path}').trim()
+    if (p !== '' && p.includes('/')) askSockDir = dirname(p)
+  }
   const capture = (ansi = false) => {
     const args = ['capture-pane', '-p', '-t', ASK_SESSION]
     if (ansi) args.push('-e')
@@ -1411,14 +1428,16 @@ async function flowAskTui(stub, flow) {
   let journalHit = null
   let reaped = false
 
-  // Leftover private socket files from earlier rounds are ours to remove;
-  // nothing else in the tmux socket dir is touched.
+  // Leftover private socket files from earlier rounds are ours to remove —
+  // exactly THIS process's socket only (the name carries our pid). A
+  // concurrent ask-tui round on the same host keeps its socket (issue #77).
+  // The dir comes from tmux itself (cached at boot); uid-derived candidates
+  // cover a cleanup that runs before any server existed, on either layout
+  // (Linux /tmp/tmux-<uid>, macOS /private/tmp/tmux-<uid>).
   const cleanupSockets = () => {
-    try {
-      for (const f of readdirSync(ASK_SOCK_DIR)) {
-        if (f.startsWith('testpar-ask-')) rmSync(join(ASK_SOCK_DIR, f), { force: true })
-      }
-    } catch { /* no socket dir on this host */ }
+    for (const dir of [...new Set([askSockDir, ...askSockDirCandidates()].filter(Boolean))]) {
+      try { rmSync(join(dir, ASK_SOCK), { force: true }) } catch { /* not ours / no dir */ }
+    }
   }
   const alive = (pid) => {
     if (!(pid > 0)) return false
@@ -1499,6 +1518,7 @@ async function flowAskTui(stub, flow) {
     flow.evidence.workspace = workspace
     flow.evidence.stubPort = stub.port
     flow.evidence.socket = ASK_SOCK
+    flow.evidence.socketDir = askSockDir !== '' ? askSockDir : (askSockDirCandidates()[0] ?? '')
     flow.evidence.reviewKeys = reviewKeys
     flow.evidence.renderCapture = join(SCRATCH_ROOT, `comp-l3-${legName}-render.txt`)
     flow.evidence.closingCapture = join(SCRATCH_ROOT, `comp-l3-${legName}-closing.txt`)
@@ -1545,6 +1565,7 @@ async function flowAskTui(stub, flow) {
       booted.ok ? `socket=${ASK_SOCK} session=${ASK_SESSION} home=${legHome}`
         : `boot failed (${booted.out.slice(0, 200)}); stderr=${readFileSafe(errLog).slice(-400)}`)
     if (!booted.ok) return
+    resolveSockDir() // server is alive right now — cache the real socket dir
 
     // Composer submit: type the marker one grapheme at a time, read it back,
     // then send a real Enter. Bounded: no fixed sleep beyond the poll interval.
