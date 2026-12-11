@@ -9,7 +9,7 @@
 
 **默认入口（2026-12-11 起）**：`test:unit` / `test:ft` / `test:ui` / `test:e2e` / `test:families`
 / `test:all` 指向并行 runner `scripts/test-parallel.mjs`（见 §1.4 的 tier 语义表）；`test:parallel`
-保持不带 `--tier`（默认 unit+ft+realhost 共 18 域）。`scripts/test-tier.mjs` 保留为逃生口
+保持不带 `--tier`（默认 unit+ft+realhost 共 18 域，env 未设 opt-in 腿不选入——issue #75）。`scripts/test-tier.mjs` 保留为逃生口
 （别名 `test:tier:*`，含 `test:tier:e2e` 的两条 live opt-in 腿），文件未删除、行为未改。
 
 ---
@@ -168,13 +168,17 @@ resize、空转录、dock 隐藏、错误态）、按键路由 6 case（`key-rou
   | `ui` | `ui-matrix`、`ui-text-leak`、`ui-agents-mount` | `test:ui` |
   | `e2e` | `e2e-flows`、`e2e-steer-queue`（老 e2e 层的默认离线两域） | `test:e2e` |
   | `families` | `e2e-family-00pack` / `10capdomains` / `20model` / `30account` / `40exitcode` / `80keymap` 六个族（无 verifygate） | `test:families` |
-  | `realhost` | 全部 12 个真宿主域（含 verifygate） | 无单独 npm 入口 |
+  | `realhost` | 全部 12 个真宿主域（含 verifygate）+ 3 个 opt-in 门控腿（见下） | 无单独 npm 入口 |
   | `comp` | 6 个 comp 域 | 无单独 npm 入口 |
-  | 不带 `--tier`（默认） | `unit` + `ft` + `realhost` = 18 域 | `test:parallel` |
-  | `unit,ft,ui,e2e` | 四层口径 = 11 域（无 families / verifygate） | `test:all` |
+  | 不带 `--tier`（默认） | `unit` + `ft` + `realhost` = 18 域（env 未设时；opt-in 腿另计） | `test:parallel` |
+  | `unit,ft,ui,e2e` | 四层口径 = 11 域（无 families / verifygate；opt-in 腿另计） | `test:all` |
 
-- **三条写实说明**：① `test:e2e` 不响应 `DSH_E2E_LIVE=1` / `DSH_AGENTS_E2E=1`，需要
-  `remote-live-smoke`、`queue-flush-repro` 或 agents 门时用 `test:tier:e2e`。
+- **三条写实说明**：① `test:e2e`（并行 runner）响应 opt-in 门控域（issue #75）：
+  `DSH_E2E_LIVE=1` 时 `e2e`/`realhost` 选择额外选入 `e2e-live-smoke`（remote-live-smoke）与
+  `e2e-queue-flush`（queue-flush-repro），`DSH_AGENTS_E2E=1` 时选入 `e2e-agents-gate`
+  （`packages/shell/test/agents-mount-client.test.ts`）。**env 未设时这些域不选入**——不是
+  NOT RUN、不影响退出码，runner 只打一行提示；显式 `--only` 一个未开门的腿是用法错误
+  （exit 2）。live 腿需要真实 provider 凭据，**暂本地专用**（CI 凭据接线范围外）。
   ② 不带 `--tier` 的默认（含 `test:parallel`）包含 families 六族与 `e2e-family-verifygate`；
   机器上有其他 dsh 在用会话时，verifygate 的孤儿进程预检会令该域以 **NOT RUN（退出码 2）**
   收场，整批不是全绿。③ 上表即 tier 语义与各入口对应关系；verifygate 没有专属具名入口，
@@ -276,9 +280,10 @@ resize、空转录、dock 隐藏、错误态）、按键路由 6 case（`key-rou
 3. **ft 覆盖集中 tui-base**：`packages/shell` 没有 renderer 级测试，客户端协议的"真帧"路径
    只由 e2e 覆盖。
 4. **e2e 的 live 腿依赖真实模型**：输出受模型/网络影响，断言以回执行文本为主，存在 flake 风险。
-   具名入口 `bun run test:e2e` 只跑本地 flows（17 场景、本地假模型）+ steer-queue-repro
-   （本地 mock LLM）两个离线腿，不读 `DSH_E2E_LIVE` / `DSH_AGENTS_E2E`；要跑 live 腿
-   （`remote-live-smoke` / `queue-flush-repro`）或 agents 门用 `bun run test:tier:e2e`。
+   具名入口 `bun run test:e2e` 默认只跑本地 flows（17 场景、本地假模型）+ steer-queue-repro
+   （本地 mock LLM）两个离线腿；`DSH_E2E_LIVE=1` / `DSH_AGENTS_E2E=1` 时并行 runner 选入
+   对应 opt-in 腿（issue #75），live 腿暂本地专用（CI 凭据接线范围外），逃生口
+   `bun run test:tier:e2e` 同样可用。
    旧 podman 容器套件已于 025-w3-2 下线（ADR-0013），容器槽记 NOT RUN、不计绿；现行 e2e 覆盖
    由 host families（`e2e/families/`）+ verify70 真机配方（实 64 项）+ 单测 / CI pack gate 接管
    （同 §1.2 与 §5）。逃生口里 key 失效（401/429/5xx/timeout）记为 ENV / `NOT RUN` —— 默认不把整层打红，

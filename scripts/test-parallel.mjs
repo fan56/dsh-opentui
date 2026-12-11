@@ -441,9 +441,12 @@ const runHostDomain = async (domain, { shard }) => {
 	}
 	console.log(`  ${domain.name}: start (out: ${relative(ROOT, outDir)})`)
 	tl("domain-start", { domain: domain.name, class: domain.class, outDir: relative(ROOT, outDir) })
+	// Optional leg-level cwd (issue #75 e2e-agents-gate): bun must run inside
+	// packages/shell for its bunfig [test].preload; everything else runs at ROOT.
+	const cwd = domain.command.cwd ? join(ROOT, domain.command.cwd) : ROOT
 	let stdout = ""
 	let stderr = ""
-	const child = spawn(domain.command.cmd, args, { cwd: ROOT, env, stdio: ["ignore", "pipe", "pipe"] })
+	const child = spawn(domain.command.cmd, args, { cwd, env, stdio: ["ignore", "pipe", "pipe"] })
 	child.stdout.on("data", (d) => {
 		stdout += d
 	})
@@ -629,7 +632,10 @@ Options:
   --tier <list>      select tiers: unit,ft,ui,e2e,families,realhost,comp (default unit,ft,realhost)
                      --tier and --only are mutually exclusive (issue #76)
                      ui/e2e/families are explicit domain sets within realhost;
-                     e2e = e2e-flows + e2e-steer-queue (no live/opt-in legs);
+                     e2e = e2e-flows + e2e-steer-queue, plus the opt-in legs
+                     e2e-live-smoke / e2e-queue-flush (DSH_E2E_LIVE=1) and
+                     e2e-agents-gate (DSH_AGENTS_E2E=1) when their env var is
+                     set — unset gates are not selected (issue #75);
                      families = 6 host family gates (no verifygate)
   --serial-baseline  run the selection strictly serially, write baseline.json
   --baseline <path>  reconcile against this baseline file instead of the
@@ -651,7 +657,10 @@ const listDomains = () => {
 				: d.command
 					? `${d.command.cmd} ${d.command.args.join(" ")}${d.barrier ? "  [BARRIER]" : ""}`
 					: "placeholder (WP3b)"
-		console.log(`  ${d.name.padEnd(26)} ${d.class.padEnd(10)} ${detail}`)
+		const gate = d.gatedBy
+			? `  [opt-in: ${d.gatedBy}=1 — ${process.env[d.gatedBy] === "1" ? "ON" : "off"}]`
+			: ""
+		console.log(`  ${d.name.padEnd(26)} ${d.class.padEnd(10)} ${detail}${gate}`)
 	}
 }
 
@@ -791,7 +800,7 @@ const main = async () => {
 	const opts = parseArgs(process.argv.slice(2))
 	if (opts.help) return usage(), 0
 	if (opts.list) return listDomains(), 0
-	const { errors, domains } = selectDomains({ tiers: opts.tiers, only: opts.only })
+	const { errors, domains, gatedSkipped = [] } = selectDomains({ tiers: opts.tiers, only: opts.only })
 	if (errors.length) {
 		for (const e of errors) console.error(`test-parallel: ${e}`)
 		return 2
@@ -800,6 +809,14 @@ const main = async () => {
 		console.error("test-parallel: no domains selected")
 		return 2
 	}
+	// Issue #75: gated legs left out because their env var is unset are NOT
+	// RUN and do not touch the exit code (a default NOT RUN would make
+	// `bun run test:e2e` exit 2 forever) — one hint line is the whole trace.
+	if (gatedSkipped.length)
+		console.log(
+			`opt-in legs not enabled (not selected — exit code unaffected): ` +
+				gatedSkipped.map((g) => `${g.name} (set ${g.env}=1)`).join(", "),
+		)
 
 	// Run dir FIRST (issue #67): every artifact this run writes — report,
 	// baseline, timeline, guard evidence — lands here; nothing at the fixed

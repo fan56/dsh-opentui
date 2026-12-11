@@ -259,6 +259,51 @@ export const DOMAINS = [
 	compDomain("comp-L2-b3", "comp-l2-b3.mjs"),
 	compDomain("comp-L2-b4", "comp-l2-b4.mjs"),
 	compDomain("comp-L3", "comp-l3.mjs"),
+
+	// ---- opt-in env-gated legs (issue #75) ----------------------------------
+	// The legs test-tier.mjs runs behind DSH_E2E_LIVE=1 (real-model live legs,
+	// `test:tier:e2e`) and DSH_AGENTS_E2E=1 (the /agents mount bun gate,
+	// test-tier.mjs:225-248), wired as runner domains. Semantics copied from
+	// the old entry (test-tier.mjs is the frozen taxonomy source — read, not
+	// modified): offline legs are NOT gated; these three are.
+	// Gate semantics: with the env var unset the domain is NOT SELECTED — not
+	// NOT RUN, no exit-code impact (a default NOT RUN would make `bun run
+	// test:e2e` exit 2 forever); the runner prints one hint line instead. With
+	// the env var set the leg runs like any real-host domain.
+	// LIVE LEGS ARE LOCAL-ONLY for now: they need real provider credentials
+	// and CI wiring for those secrets is out of scope (needs an owner decision
+	// on secret transport) — do not assume they can run on hosted CI.
+	// Appended at the registry END: shardOf() ordinals of the existing domains
+	// (and their computed port bands) must not shift.
+	{
+		name: "e2e-live-smoke",
+		class: CLASSES.REAL_HOST,
+		gatedBy: "DSH_E2E_LIVE",
+		// Same invocation as test-tier.mjs:227 — no env injected (the leg reads
+		// provider credentials from the environment itself).
+		command: nodeLeg("verify/remote-live-smoke.mjs", {}),
+	},
+	{
+		name: "e2e-queue-flush",
+		class: CLASSES.REAL_HOST,
+		gatedBy: "DSH_E2E_LIVE",
+		// Same invocation as test-tier.mjs:228 (queue-flush-repro stays on the
+		// live leg there; the offline steer-queue domain already carries the
+		// QUEUE_FLUSH_OUT injection per the WP2 contract above).
+		command: nodeLeg("verify/queue-flush-repro.mjs", {}),
+	},
+	{
+		name: "e2e-agents-gate",
+		class: CLASSES.REAL_HOST,
+		gatedBy: "DSH_AGENTS_E2E",
+		// Same invocation as test-tier.mjs:239: bun test in packages/shell (the
+		// bunfig [test].preload cwd rule — hence the leg-level cwd) for
+		// test/agents-mount-client.test.ts. That file stays in E2E_GATED_TESTS,
+		// so the unit/ft classifier keeps excluding it. real-host class: it
+		// exercises the resident-host mount machinery and must not race the
+		// other mutex legs.
+		command: { cmd: "bun", args: ["test", "test/agents-mount-client.test.ts"], cwd: "packages/shell" },
+	},
 ]
 
 function compDomain(name, script) {
@@ -275,15 +320,18 @@ function compDomain(name, script) {
 
 // Tier membership. Explicit domain names, NOT name prefixes: tier names here
 // mean the same as scripts/test-tier.mjs. `e2e` is the two OFFLINE legs that
-// layer runs by default; the live legs (remote-live-smoke, queue-flush-repro)
-// and the agents bun gate are opt-in via DSH_E2E_LIVE=1 / DSH_AGENTS_E2E=1 in
-// test-tier.mjs (`test:tier:e2e`), so they are deliberately NOT in this tier.
+// layer runs by default; the live legs and the agents bun gate select into it
+// only when their opt-in env var is set (issue #75 — see the gated domains at
+// the end of DOMAINS; in test-tier.mjs `test:tier:e2e` they ride the same
+// DSH_E2E_LIVE=1 / DSH_AGENTS_E2E=1 gates).
 // `families` is the six host family gates, without verifygate. verifygate has
 // no dedicated named entry: the default selection (including test:parallel)
 // includes it; to run it alone use scripts/real-client-gate.sh or
 // --only e2e-family-verifygate.
 const UI_TIER = new Set(["ui-matrix", "ui-text-leak", "ui-agents-mount"])
 const E2E_TIER = new Set(["e2e-flows", "e2e-steer-queue"])
+// Opt-in gated domains that belong to the e2e tier when their env var is set.
+const GATED_E2E = new Set(["e2e-live-smoke", "e2e-queue-flush", "e2e-agents-gate"])
 const FAMILIES_TIER = new Set([
 	"e2e-family-00pack",
 	"e2e-family-10capdomains",
@@ -303,17 +351,28 @@ export const shardOf = (name) => DOMAINS.findIndex((d) => d.name === name)
 // Resolve a domain selection: tier list ("unit,ft,realhost,comp") OR explicit
 // --only names — never both (issue #76: --only used to silently override
 // --tier; now the combination is a usage error).
+// Env-gated domains (issue #75): `gatedBy` names an env var that must be "1".
+// Tier-path selection silently skips them when the gate is off and reports
+// them in `gatedSkipped` (the runner prints one hint line — not NOT RUN, no
+// exit-code impact). An EXPLICIT --only of a gated domain with the gate off
+// is a usage error: an explicit request must never silently do nothing.
 export const selectDomains = ({ tiers = [], only = [] } = {}) => {
 	const errors = []
+	const gatedSkipped = []
 	if (tiers.length && only.length) errors.push(`--tier and --only are mutually exclusive (got tiers [${tiers.join(",")}] and only [${only.join(",")}]; pass exactly one)`)
-	for (const name of only) if (!domainByName(name)) errors.push(`unknown domain: ${name} (see --list)`)
-	if (errors.length) return { errors, domains: [] }
+	for (const name of only) {
+		const d = domainByName(name)
+		if (!d) errors.push(`unknown domain: ${name} (see --list)`)
+		else if (d.gatedBy && process.env[d.gatedBy] !== "1")
+			errors.push(`domain ${name} is opt-in: set ${d.gatedBy}=1 to run it (unset gates are not selected, see --list)`)
+	}
+	if (errors.length) return { errors, domains: [], gatedSkipped }
 	// ui / e2e / families are explicit NAME SETS from the real-host class;
 	// "realhost" still selects the whole class. They exist so the package.json
 	// test:ui / test:e2e / test:families entries route through this runner.
 	const validTiers = ["unit", "ft", "realhost", "ui", "e2e", "families", "comp"]
 	for (const t of tiers) if (!validTiers.includes(t)) errors.push(`unknown tier: ${t} (${validTiers.join("|")})`)
-	if (errors.length) return { errors, domains: [] }
+	if (errors.length) return { errors, domains: [], gatedSkipped }
 	let selected
 	if (only.length) selected = only.map((n) => domainByName(n))
 	else {
@@ -321,16 +380,22 @@ export const selectDomains = ({ tiers = [], only = [] } = {}) => {
 		selected = DOMAINS.filter((d) => {
 			if (d.class === CLASSES.BUN_TEST) return want.has(d.tier)
 			if (d.class === CLASSES.REAL_HOST) {
-				if (want.has("realhost")) return true
-				if (want.has("ui") && UI_TIER.has(d.name)) return true
-				if (want.has("e2e") && E2E_TIER.has(d.name)) return true
-				if (want.has("families") && FAMILIES_TIER.has(d.name)) return true
-				return false
+				const tierMatch =
+					want.has("realhost") ||
+					(want.has("ui") && UI_TIER.has(d.name)) ||
+					(want.has("e2e") && (E2E_TIER.has(d.name) || GATED_E2E.has(d.name))) ||
+					(want.has("families") && FAMILIES_TIER.has(d.name))
+				if (!tierMatch) return false
+				if (d.gatedBy && process.env[d.gatedBy] !== "1") {
+					gatedSkipped.push({ name: d.name, env: d.gatedBy })
+					return false
+				}
+				return true
 			}
 			return want.has("comp")
 		})
 	}
 	// Dedupe, keep registry order.
 	const seen = new Set()
-	return { errors: [], domains: selected.filter((d) => (seen.has(d.name) ? false : (seen.add(d.name), true))) }
+	return { errors: [], domains: selected.filter((d) => (seen.has(d.name) ? false : (seen.add(d.name), true))), gatedSkipped }
 }
