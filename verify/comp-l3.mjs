@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-// WP5 (testpar-01 §3.3) — comp-L3 flow-level legs, five representative companions.
+// WP5 (testpar-01 §3.3) — comp-L3 flow-level legs, six representative companions.
 //
-//   node verify/comp-l3.mjs [--flow orchestrator|cron|workflow|dcp|model-sync] [--no-seed]
+//   node verify/comp-l3.mjs [--flow orchestrator|cron|workflow|dcp|model-sync|ask-tui] [--no-seed]
 //
 // Unified contract (same shape as the L2 batches):
 //   floor preflight -> comp-base profile at /tmp/comp-l3-base -> per-leg
@@ -33,7 +33,7 @@ import {
   rmSync, statSync, writeFileSync,
 } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { dirname } from 'node:path'
+import { basename, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { randomUUID } from 'node:crypto'
 import { DEFAULT_PROFILE } from '../packages/shell/scripts/lib/profile-name.mjs'
@@ -55,6 +55,36 @@ const COMMAND_MS = 120_000
 const FIRE_WAIT_MS = 120_000
 const REAP_WAIT_MS = 5_000
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+
+// ---- ask-tui leg: private tmux socket + bounded TUI polling (U2/U3/U4) ----
+const ASK_COLS = 120
+const ASK_ROWS = 34
+const ASK_SOCK = `testpar-ask-${process.pid}`
+const ASK_SESSION = `ask-tui-${process.pid}`
+const ASK_POLL_MS = 250
+const ASK_BOOT_MS = 60_000
+const ASK_RENDER_MS = 45_000
+const ASK_KEY_MS = 12_000
+const ASK_CLOSE_MS = 15_000
+const ASK_LOOP_MS = 30_000
+const ASK_JOURNAL_MS = 20_000
+const ASK_PROMPT = 'E2E_ASK_TUI_PROMPT_9F3A pick a route for the scratch probe'
+const ASK_QUESTION = 'E2E_ASK_TUI_QUESTION_7C21 which route should the probe use'
+const ASK_OPT_A = 'E2E_ASK_TUI_OPT_ALPHA_4D8B'
+const ASK_OPT_B = 'E2E_ASK_TUI_OPT_BETA_6E2F'
+const ASK_DONE = 'E2E_ASK_TUI_DONE_1A9C'
+const ASK_OVERLAY = /Question\s*\(|Review answers|Submit answers|Type something\./
+// Panel-only anchors: the transcript echoes the tool arguments (and 120 cols
+// truncates that echo), so a bare marker is NOT proof the ask panel was drawn.
+// The numbered option rows and the navigation footer exist only in the overlay.
+const ASK_PANEL_NAV = '1-9 pick'
+const askPanelRow = (n, opt) => `${n}. ${opt}`
+const ASK_SOCK_DIR = '/private/tmp/tmux-501'
+const ASK_STUB_LOG = join(SCRATCH_ROOT, 'comp-l3-ask-tui-stub-requests.jsonl')
+// Set by the ask-tui leg only; consumed by makeFlow for per-step timing and by
+// main to turn a missing preflight dependency into NOT RUN (exit 2).
+let askLegStartMs = 0
+let askNotRun = ''
 
 const arg = (name, def) => {
   const i = process.argv.indexOf(`--${name}`)
@@ -675,6 +705,7 @@ function injectWorkspace(legName, legHome, modelLine = 'model:\n  provider: fake
 function makeFlow(plugin, level) {
   const steps = []
   const evidence = {}
+  let prevStepAt = 0
   return {
     plugin,
     level,
@@ -682,6 +713,12 @@ function makeFlow(plugin, level) {
     evidence,
     passed: false,
     step(name, ok, detail) {
+      if (plugin === 'ask-tui') {
+        const now = Date.now()
+        const since = prevStepAt === 0 ? (askLegStartMs > 0 ? now - askLegStartMs : 0) : now - prevStepAt
+        prevStepAt = now
+        ;(evidence.stepMs ??= []).push({ step: name, ms: since })
+      }
       steps.push({ step: name, ok: ok === true, detail: String(detail).slice(0, 600) })
       log(`${plugin}: ${ok === true ? 'PASS' : 'FAIL'} — ${name} (${String(detail).slice(0, 160)})`)
       return ok === true
@@ -1098,6 +1135,577 @@ async function flowModelSync(stub, flow) {
 }
 
 // ---------------------------------------------------------------------------
+// ask-tui (U2/U3/U4) — the sixth flow: a REAL client on a private tmux socket,
+// driven by keystrokes, with the same offline scripted-model discipline.
+//
+// This stub is deliberately separate from createStubLlm above: the five
+// existing flows keep their phase table and wire behaviour byte-for-byte. The
+// stub streams a single ask_user_question tool call on the driver marker, then
+// closes the turn with text once the host replays the tool result. Every
+// request the real host sends is observable on /_obs (tool calls AND results).
+// ---------------------------------------------------------------------------
+async function createAskStubLlm() {
+  const requests = []
+  // Durable request log in this leg's scratch dir: /_obs is in-memory only,
+  // the file survives for post-mortem inspection of both wire directions.
+  writeFileSync(ASK_STUB_LOG, '')
+  const sseChunk = (delta, finish) => JSON.stringify({
+    id: `chatcmpl-asktui-${requests.length + 1}`,
+    object: 'chat.completion.chunk',
+    created: Math.floor(Date.now() / 1000),
+    model: 'comp-l3-ask-stub',
+    choices: [{ index: 0, delta, finish_reason: finish ?? null }],
+  })
+
+  const server = http.createServer((req, res) => {
+    if (req.method === 'GET' && req.url === '/healthz') {
+      res.writeHead(200, { 'Content-Type': 'text/plain' })
+      res.end('ok')
+      return
+    }
+    if (req.method === 'GET' && req.url === '/_obs') {
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify(requests))
+      return
+    }
+    const isChat = req.method === 'POST'
+      && (req.url === '/v1/chat/completions' || req.url === '/chat/completions')
+    if (!isChat) {
+      res.writeHead(404, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify({ error: { message: `no route ${req.method} ${req.url}` } }))
+      return
+    }
+    const chunks = []
+    req.on('data', (c) => chunks.push(c))
+    req.on('end', () => {
+      let body
+      try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')) } catch {
+        res.writeHead(400, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ error: { message: 'bad json' } }))
+        return
+      }
+      const messages = Array.isArray(body?.messages) ? body.messages : []
+      const lastUserText = (() => {
+        for (let i = messages.length - 1; i >= 0; i -= 1) {
+          const m = messages[i]
+          if (m?.role !== 'user') continue
+          const c = m.content
+          return typeof c === 'string' ? c
+            : Array.isArray(c) ? c.map((b) => (typeof b?.text === 'string' ? b.text : '')).join('\n') : ''
+        }
+        return ''
+      })()
+      const toolCalls = []
+      const toolResults = []
+      for (const m of messages) {
+        if (m?.role === 'assistant' && Array.isArray(m.tool_calls)) {
+          for (const c of m.tool_calls) {
+            toolCalls.push({ name: c?.function?.name ?? '', arguments: typeof c?.function?.arguments === 'string' ? c.function.arguments : '' })
+          }
+        }
+        if (m?.role === 'tool') {
+          const c = m.content
+          toolResults.push(typeof c === 'string' ? c
+            : Array.isArray(c) ? c.map((b) => (typeof b?.text === 'string' ? b.text : '')).join('\n') : '')
+        }
+      }
+      // The host's session-title auxiliary request carries the same user text
+      // but must close in plain text (a tool call there would break boot).
+      const isTitle = /generate the session title/i.test(lastUserText)
+      const hasPrompt = JSON.stringify(messages).includes(ASK_PROMPT)
+      const phase = isTitle ? 'title'
+        : hasPrompt && toolResults.length > 0 ? 'ask-loop'
+          : hasPrompt ? 'ask-call' : 'ignore'
+      const row = { at: new Date().toISOString(), phase, model: body?.model ?? '', stream: body?.stream ?? null, toolCalls, toolResults, emitted: [] }
+      requests.push(row)
+      const logRow = () => { try { appendFileSync(ASK_STUB_LOG, `${JSON.stringify(row)}\n`) } catch { /* defensive */ } }
+      if (phase !== 'ask-call') logRow()
+
+      const askArgs = JSON.stringify({
+        questions: [{
+          id: 'ask-tui-q1',
+          question: ASK_QUESTION,
+          options: [{ label: ASK_OPT_A }, { label: ASK_OPT_B }],
+        }],
+      })
+      // Read the request-body field instead of guessing from a serialized
+      // substring (whitespace/spacing made the old check fragile).
+      const stream = body?.stream === true || body?.stream === 'true'
+      if (phase === 'ask-call') {
+        // What THIS server emitted to the host (the following host request
+        // replays it on the wire; recording both sides makes the round trip
+        // observable without waiting for the user to answer first).
+        row.emitted.push({ name: 'ask_user_question', arguments: askArgs })
+        logRow()
+        const id = `call-asktui-${requests.length}`
+        const parts = [
+          { delta: { tool_calls: [{ index: 0, id, type: 'function', function: { name: 'ask_user_question', arguments: '' } }] } },
+        ]
+        for (let at = 0; at < askArgs.length; at += 24) {
+          parts.push({ delta: { tool_calls: [{ index: 0, function: { arguments: askArgs.slice(at, at + 24) } }] } })
+        }
+        if (!stream) {
+          res.writeHead(200, { 'Content-Type': 'application/json' })
+          res.end(JSON.stringify({
+            id: `chatcmpl-asktui-${requests.length}`,
+            object: 'chat.completion',
+            created: Math.floor(Date.now() / 1000),
+            model: 'comp-l3-ask-stub',
+            choices: [{ index: 0, message: { role: 'assistant', tool_calls: [{ id, type: 'function', function: { name: 'ask_user_question', arguments: askArgs } }] }, finish_reason: 'tool_calls' }],
+          }))
+          return
+        }
+        res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache' })
+        for (const p of parts) res.write(`data: ${sseChunk(p.delta)}\n\n`)
+        res.write(`data: ${sseChunk({}, 'tool_calls')}\n\n`)
+        res.write('data: [DONE]\n\n')
+        res.end()
+        return
+      }
+      const text = phase === 'ask-loop' ? ASK_DONE : `comp-l3 ask stub: ${phase} acknowledged.`
+      if (!stream) {
+        res.writeHead(200, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({
+          id: `chatcmpl-asktui-${requests.length}`,
+          object: 'chat.completion',
+          created: Math.floor(Date.now() / 1000),
+          model: 'comp-l3-ask-stub',
+          choices: [{ index: 0, message: { role: 'assistant', content: text }, finish_reason: 'stop' }],
+        }))
+        return
+      }
+      res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache' })
+      res.write(`data: ${sseChunk({ content: text }, 'stop')}\n\n`)
+      res.write('data: [DONE]\n\n')
+      res.end()
+    })
+    req.on('error', () => res.destroy())
+  })
+  const port = await new Promise((resolvePort, rejectPort) => {
+    server.once('error', rejectPort)
+    server.listen(0, '127.0.0.1', () => resolvePort(server.address().port))
+  })
+  return { server, port, requests, close: () => new Promise((r) => server.close(() => r())) }
+}
+
+/** Every file below a root (journal stores compress each session as zstd). */
+function walkFiles(dir) {
+  const out = []
+  let entries = []
+  try { entries = readdirSync(dir, { withFileTypes: true }) } catch { return out }
+  for (const e of entries) {
+    const p = join(dir, e.name)
+    if (e.isDirectory()) out.push(...walkFiles(p))
+    else out.push(p)
+  }
+  return out
+}
+
+async function flowAskTui(stub, flow) {
+  const legName = 'ask-tui'
+  askLegStartMs = Date.now()
+  flow.evidence.roundStartedAt = new Date(askLegStartMs).toISOString()
+
+  // Preflight (item 11): this leg decompresses zstd journals and launches the
+  // client through bun. A missing binary is an environment NOT RUN (exit 2),
+  // never a red "no audit row" assertion after 20s of polling.
+  const missingBins = []
+  for (const bin of ['zstd', 'bun']) {
+    const r = spawnSync(bin, ['--version'], { encoding: 'utf8', timeout: 10_000 })
+    if (r.error !== undefined || r.status !== 0) missingBins.push(bin)
+  }
+  if (missingBins.length > 0) {
+    askNotRun = `ask-tui preflight: missing ${missingBins.join(', ')} — NOT RUN`
+    flow.evidence.notRun = askNotRun
+    log(askNotRun)
+    return
+  }
+
+  const { legHome, legProfileDir } = cloneLegHome(legName)
+
+  // P0: cloneLegHome only wipes the profile dir; sessions/ survives across
+  // rounds. Purge it here (inside the leg, never the shared lib) so a journal
+  // hit can only come from a file created by THIS round.
+  const journalRoot = join(legHome, 'sessions')
+  rmSync(journalRoot, { recursive: true, force: true })
+  const sessionsPurged = !existsSync(journalRoot)
+  flow.step('prior-round sessions/ purged before the real client starts (no inherited journal files)',
+    sessionsPurged, `root=${journalRoot}; exists=${existsSync(journalRoot)}`)
+  flow.evidence.sessionsPurged = sessionsPurged
+  if (!sessionsPurged) return
+
+  // Deterministic en copy and offline route, both confined to the scratch
+  // clone. The 18-plugin pinned base already carries ask-router (package.json)
+  // and the tool-ask-user patch row; assert both before driving the client.
+  const cfgPath = join(legProfileDir, 'config.json')
+  try {
+    const cfg = JSON.parse(readFileSync(cfgPath, 'utf8'))
+    cfg.lang = 'en'
+    writeFileSync(cfgPath, JSON.stringify(cfg, null, 2) + '\n')
+  } catch { /* defensive: default locale still paints the markers */ }
+  injectLegPatch(legProfileDir, stub.port, [])
+  injectModelsStore(legHome)
+  const storePath = join(legHome, 'models-store.json')
+  writeFileSync(storePath, readFileSync(storePath, 'utf8').replace(/127\.0\.0\.1:0\/v1/g, `127.0.0.1:${stub.port}/v1`))
+  const workspace = injectWorkspace(legName, legHome)
+
+  let pinned = {}
+  try { pinned = JSON.parse(readFileSync(join(legProfileDir, 'package.json'), 'utf8')) } catch { /* defensive */ }
+  const pinnedDeps = { ...(pinned.dependencies ?? {}), ...(pinned.devDependencies ?? {}) }
+  const patchText = readFileSync(join(legProfileDir, 'cordis.patch.yml'), 'utf8')
+  const pinnedOk = typeof pinnedDeps['@aiwayds/dsh-ask-router'] === 'string'
+    && patchText.includes('- id: tool-ask-user')
+    && patchText.includes(`baseURL: http://127.0.0.1:${stub.port}/v1`)
+    && storeTextOf(storePath).includes(`${stub.port}`)
+  flow.step('pinned comp-base clone carries ask-router + tool-ask-user and points both route faces at the leg stub',
+    pinnedOk,
+    `home=${legHome}; askRouter=${pinnedDeps['@aiwayds/dsh-ask-router'] ?? 'absent'}; toolAskUserRow=${patchText.includes('- id: tool-ask-user')}; stubPort=${stub.port}`)
+  if (!pinnedOk) return
+
+  // tmux on a PRIVATE socket: every call below carries -L ASK_SOCK. The
+  // operator's default server and its sessions are never touched.
+  const tmux = (...a) => spawnSync('tmux', ['-L', ASK_SOCK, ...a], { encoding: 'utf8' })
+  const tmuxOut = (...a) => {
+    const r = tmux(...a)
+    return r.status === 0 ? r.stdout : ''
+  }
+  const capture = (ansi = false) => {
+    const args = ['capture-pane', '-p', '-t', ASK_SESSION]
+    if (ansi) args.push('-e')
+    return tmuxOut(...args)
+  }
+  const sendKeys = (...keys) => tmux('send-keys', '-t', ASK_SESSION, ...keys)
+  const waitPane = async (pred, timeoutMs) => {
+    const deadline = Date.now() + timeoutMs
+    let last = ''
+    while (Date.now() < deadline) {
+      const frame = capture()
+      if (frame.trim() !== '') last = frame
+      if (last !== '' && pred(last)) return { ok: true, out: last }
+      await sleep(ASK_POLL_MS)
+    }
+    return { ok: false, out: last }
+  }
+  const defaultSessionsBefore = spawnSync('tmux', ['list-sessions'], { encoding: 'utf8' }).stdout // default server, read-only
+  const sessionNames = (txt) => new Set((txt ?? '').split('\n')
+    .map((l) => { const m = /^([^\s:]+):/.exec(l); return m ? m[1] : '' })
+    .filter((n) => n !== ''))
+  const beforeNames = sessionNames(defaultSessionsBefore)
+  // P1 item 5: the real client must not inherit the driver's full environment.
+  // legEnv is the sanitized contract the other five legs use; TERM is lifted
+  // from legEnv's 'dumb' to a real type so the TUI paints on a tmux pane.
+  const clientEnv = {
+    ...legEnv(legHome),
+    TERM: 'xterm-256color',
+    DSH_OPENTUI_DEBUG: '1',
+    DSH_FAKE_API_KEY: 'comp-l3-placeholder-not-a-secret',
+    DSH_OPENTUI_BRIDGE_STDIO: '',
+  }
+
+  let clientLaunched = false
+  let hostPid = 0
+  let reviewKeys = ''
+  let closedFrame = ''
+  let renderFrame = ''
+  let closingFrame = ''
+  let journalHit = null
+  let reaped = false
+
+  // Leftover private socket files from earlier rounds are ours to remove;
+  // nothing else in the tmux socket dir is touched.
+  const cleanupSockets = () => {
+    try {
+      for (const f of readdirSync(ASK_SOCK_DIR)) {
+        if (f.startsWith('testpar-ask-')) rmSync(join(ASK_SOCK_DIR, f), { force: true })
+      }
+    } catch { /* no socket dir on this host */ }
+  }
+  const alive = (pid) => {
+    if (!(pid > 0)) return false
+    try { process.kill(pid, 0); return true } catch { return false }
+  }
+  // Ownership gate: no negative-pid process-group kill; never signal a pid
+  // whose parent chain does not lead back to this driver process.
+  const ownedBySelf = (pid) => {
+    if (!(pid > 0)) return false
+    let cur = pid
+    const seen = new Set()
+    while (cur > 0 && cur !== process.pid) {
+      if (seen.has(cur)) return false
+      seen.add(cur)
+      const out = spawnSync('ps', ['-o', 'ppid=', '-p', String(cur)], { encoding: 'utf8' })
+      const ppid = Number((out.stdout ?? '').trim()) || 0
+      if (ppid <= 0) return false
+      cur = ppid
+    }
+    return cur === process.pid
+  }
+  const hostAlive = () => alive(hostPid)
+  const killOwned = (s) => {
+    if (hostAlive() && ownedBySelf(hostPid)) {
+      try { process.kill(hostPid, s) } catch { /* dead */ }
+    }
+  }
+  const lingeringWithHome = () => {
+    const out = spawnSync('ps', ['-ax', '-o', 'pid=,command='], { encoding: 'utf8' })
+    return (out.stdout ?? '').split('\n').filter((l) => l.includes(legHome))
+  }
+  const syncCleanup = () => {
+    tmux('kill-server')
+    cleanupSockets()
+    if (!reaped) killOwned('SIGKILL')
+  }
+
+  // One reap implementation shared by the normal path, SIGINT/SIGTERM and the
+  // process-exit fallback (the latter uses syncCleanup for the tmux server).
+  async function reap() {
+    if (reaped) return
+    reaped = true
+    let clientGone = true
+    if (clientLaunched) {
+      for (const ch of '/quit') { sendKeys('-l', ch); await sleep(30) }
+      sendKeys('Enter')
+      let quit = await waitPane(() => tmux('has-session', '-t', ASK_SESSION).status !== 0, 8_000)
+      if (!quit.ok) {
+        sendKeys('C-c')
+        quit = await waitPane(() => tmux('has-session', '-t', ASK_SESSION).status !== 0, 5_000)
+      }
+      clientGone = quit.ok
+      if (!clientGone) {
+        tmux('kill-session', '-t', ASK_SESSION)
+        clientGone = tmux('has-session', '-t', ASK_SESSION).status !== 0
+      }
+    }
+    // The host can be in-process behind the client; read its lock only now.
+    const lockPath = join(legHome, `opentui-host.${DEFAULT_PROFILE}.json`)
+    try { hostPid = Number(JSON.parse(readFileSafe(lockPath)).pid) || 0 } catch { hostPid = 0 }
+    const hostMode = hostPid > 0 ? `pid=${hostPid}` : 'in-process (no lock; exits with the client)'
+    killOwned('SIGTERM')
+    for (let i = 0; i < 20 && hostAlive(); i += 1) await sleep(250)
+    killOwned('SIGKILL')
+    // Positive check instead of an inference: no live process may carry home.
+    const lingering = lingeringWithHome()
+    const hostGone = lingering.length === 0
+    tmux('kill-server') // PRIVATE socket only — never the operator's server
+    cleanupSockets()
+    const privateServerDown = spawnSync('tmux', ['-L', ASK_SOCK, 'list-sessions'], { encoding: 'utf8' }).status !== 0
+    const defaultSessionsAfter = spawnSync('tmux', ['list-sessions'], { encoding: 'utf8' }).stdout
+    const afterNames = sessionNames(defaultSessionsAfter)
+    const untouched = [...beforeNames].every((n) => afterNames.has(n))
+    flow.step('reap: client gone, no live process carries this leg home, private server exited; the operator default tmux server still has all its original sessions',
+      clientGone && hostGone && privateServerDown && untouched,
+      `clientGone=${clientGone} host=${hostMode} lingering=${JSON.stringify(lingering).slice(0, 200)} privateServerDown=${privateServerDown} defaultSessionsPreserved=${untouched}`)
+    flow.evidence.home = legHome
+    flow.evidence.workspace = workspace
+    flow.evidence.stubPort = stub.port
+    flow.evidence.socket = ASK_SOCK
+    flow.evidence.reviewKeys = reviewKeys
+    flow.evidence.renderCapture = join(SCRATCH_ROOT, `comp-l3-${legName}-render.txt`)
+    flow.evidence.closingCapture = join(SCRATCH_ROOT, `comp-l3-${legName}-closing.txt`)
+    flow.evidence.stubLog = ASK_STUB_LOG
+    flow.evidence.journal = journalHit
+    flow.evidence.stubPhases = stub.requests.slice(0, 20).map((r) => ({
+      phase: r.phase, stream: r.stream, tools: r.toolCalls.map((c) => c.name), results: r.toolResults.map((t) => t.slice(0, 90)),
+    }))
+    flow.evidence.defaultSessionsBefore = [...beforeNames]
+    flow.evidence.defaultSessionsAfter = [...afterNames]
+    flow.evidence.privateServerDown = privateServerDown
+    flow.evidence.lingeringWithHome = lingering
+    flow.evidence.levelNote = 'A: real launcher + real TUI keystrokes; offline sanitized env + bounded polling; private server exited'
+  }
+
+  const onSignal = (s) => {
+    if (reaped) return
+    log(`ask-tui: ${s} received — reaping private tmux server`)
+    Promise.resolve(reap()).finally(() => process.exit(s === 'SIGINT' ? 130 : 143))
+  }
+  process.once('SIGINT', () => onSignal('SIGINT'))
+  process.once('SIGTERM', () => onSignal('SIGTERM'))
+  process.once('exit', syncCleanup)
+
+  try {
+    const env = [
+      `HOME=${legHome}`,
+      `DSH_HOME=${legHome}`,
+      'DSH_OPENTUI_DEBUG=1',
+      `DSH_FAKE_API_KEY=comp-l3-placeholder-not-a-secret`,
+      'DSH_OPENTUI_BRIDGE_STDIO=',
+    ].join(' ')
+    const errLog = join(SCRATCH_ROOT, `comp-l3-${legName}-client.err.log`)
+    writeFileSync(errLog, '')
+    const launched = spawnSync('tmux', ['-L', ASK_SOCK, 'new-session', '-d', '-x', String(ASK_COLS), '-y', String(ASK_ROWS),
+      '-s', ASK_SESSION, '-c', workspace,
+      `${env} ${join(REPO, 'dsh-opentui')} --client 2>${errLog}`], { encoding: 'utf8', env: clientEnv })
+    clientLaunched = launched.status === 0
+    const booted = clientLaunched
+      ? await waitPane((o) => o.includes('Type a message') || o.includes('提问，回车发送') || o.includes('🧠'), ASK_BOOT_MS)
+      : { ok: false, out: `tmux boot failed: ${launched.stderr}` }
+    flow.step('real worktree client boots on the private tmux socket (no default-server session used)',
+      booted.ok,
+      booted.ok ? `socket=${ASK_SOCK} session=${ASK_SESSION} home=${legHome}`
+        : `boot failed (${booted.out.slice(0, 200)}); stderr=${readFileSafe(errLog).slice(-400)}`)
+    if (!booted.ok) return
+
+    // Composer submit: type the marker one grapheme at a time, read it back,
+    // then send a real Enter. Bounded: no fixed sleep beyond the poll interval.
+    for (const ch of ASK_PROMPT) { sendKeys('-l', ch); await sleep(35) }
+    const typed = await waitPane((o) => o.includes(ASK_PROMPT), 10_000)
+    flow.step('composer accepts the driver prompt (unique marker visible before submit)', typed.ok,
+      typed.ok ? `marker=${ASK_PROMPT}` : `composer frame=${typed.out.slice(-400)}`)
+    if (!typed.ok) return
+    sendKeys('Enter')
+
+    // Ring: after composer submit the host sends its FIRST model request. The
+    // stub's own emitted record on that request shows the ask_user_question
+    // call it answered with. Direction: host -> stub first request here;
+    // "host received the result" is the separate wire-replay step below.
+    const firstReq = await stubObserve(stub, (obs) => obs.find((r) => r.phase === 'ask-call'), { timeoutMs: ASK_RENDER_MS })
+    const emittedAsk = (firstReq?.emitted ?? []).find((c) => c.name === 'ask_user_question')
+    flow.step('host sent its first request after composer submit; the stub answered it with ask_user_question carrying the unique question and both option markers',
+      firstReq !== undefined && emittedAsk !== undefined
+        && emittedAsk.arguments.includes(ASK_QUESTION)
+        && emittedAsk.arguments.includes(ASK_OPT_A) && emittedAsk.arguments.includes(ASK_OPT_B),
+      `phase=${firstReq?.phase ?? 'unreached'}; emittedCall=${(emittedAsk?.arguments ?? 'none').slice(0, 300)}`)
+    if (firstReq === undefined) return
+    flow.evidence.firstRequest = { phase: firstReq.phase, stream: firstReq.stream }
+
+    // Ring: the REAL TUI panel paints the question and both numbered option
+    // rows. A bare marker is not proof: the transcript echoes the tool args,
+    // and 120 columns truncate that echo before the options. Require the
+    // panel overlay anchor + both numbered rows + the navigation footer.
+    const rendered = await waitPane((o) =>
+      o.includes(ASK_QUESTION)
+        && o.includes(askPanelRow(1, ASK_OPT_A))
+        && o.includes(askPanelRow(2, ASK_OPT_B))
+        && ASK_OVERLAY.test(o) && o.includes(ASK_PANEL_NAV),
+    ASK_RENDER_MS)
+    renderFrame = rendered.out
+    writeFileSync(join(SCRATCH_ROOT, `comp-l3-${legName}-render.txt`), renderFrame)
+    flow.step('real TUI renders the ask overlay with the full question and both numbered option rows',
+      rendered.ok,
+      rendered.ok
+        ? `question=${ASK_QUESTION}; rows=[${askPanelRow(1, ASK_OPT_A)}, ${askPanelRow(2, ASK_OPT_B)}]; nav=${ASK_PANEL_NAV}`
+        : `panel anchors missing; frame tail=${rendered.out.slice(-500)}`)
+    if (!rendered.ok) return
+
+    // Ring: real keys. Single-select contract: Enter on the options phase
+    // picks the highlighted FIRST option and opens review, then Enter submits.
+    // One path only (no digit fallback) — if it does not settle, the leg is red.
+    const reviewBaseline = await capture()
+    const baselineClean = !reviewBaseline.includes('Submit answers') && !reviewBaseline.includes('Review answers')
+    flow.step('baseline before the select key: the review page is not already open (Submit answers absent)',
+      baselineClean,
+      `baselineHasSubmit=${reviewBaseline.includes('Submit answers')}; frameTail=${reviewBaseline.slice(-200)}`)
+    if (!baselineClean) return
+    reviewKeys = 'Enter'
+    sendKeys('Enter')
+    const review = await waitPane((o) => o.includes('Submit answers') || o.includes('Review answers'), ASK_KEY_MS)
+    flow.step('real Enter selects the first option and opens the review page (Submit answers visible)',
+      review.ok,
+      `keys=${reviewKeys}; frame=${review.ok ? 'Submit answers visible' : review.out.slice(-400)}`)
+    if (!review.ok) return
+
+    // Timing: the answer is not replayed to the model until the user submits.
+    const preSubmitCounts = stub.requests.map((r) => (r.toolResults ?? []).length)
+    const noResultBeforeSubmit = preSubmitCounts.every((n) => n === 0)
+    flow.step('before the answer was submitted no tool result existed on the wire (the pick is not replayed early)',
+      noResultBeforeSubmit,
+      `requests=${stub.requests.length}; resultCounts=${JSON.stringify(preSubmitCounts)}; phases=${stub.requests.map((r) => r.phase).join(',')}`)
+    if (!noResultBeforeSubmit) return
+
+    sendKeys('Enter')
+    const clean = (o) => !ASK_OVERLAY.test(o)
+    const closed1 = await waitPane(clean, ASK_CLOSE_MS)
+    await sleep(ASK_POLL_MS)
+    const closed2 = closed1.ok ? await waitPane(clean, ASK_POLL_MS * 4) : { ok: false, out: closed1.out }
+    const closed = { ok: closed1.ok && closed2.ok, out: closed2.ok ? closed2.out : closed1.out }
+    closedFrame = closed.out
+    flow.step('real Enter submits the answers and the overlay stays closed across two consecutive clean samples',
+      closed.ok,
+      closed.ok ? 'no Question(/Review answers/Submit answers/Type something.) in either sample'
+        : `overlay still open; frame tail=${closed.out.slice(-500)}`)
+    if (!closed.ok) return
+
+    // Ring: the host's REAL tool result (not a driver stub) carries the pick
+    // into the next model request.
+    const looped = await stubObserve(stub, (obs) => {
+      for (const r of obs) {
+        for (const t of r.toolResults ?? []) if (t.includes(ASK_OPT_A)) return r
+      }
+      return undefined
+    }, { timeoutMs: ASK_LOOP_MS })
+    const noBeta = looped !== undefined && !(looped.toolResults ?? []).some((t) => t.includes(ASK_OPT_B))
+    const replayed = looped !== undefined && (looped.toolCalls ?? []).some((c) =>
+      c.name === 'ask_user_question' && c.arguments.includes(ASK_QUESTION)
+        && c.arguments.includes(ASK_OPT_A) && c.arguments.includes(ASK_OPT_B))
+    flow.step('host replayed the ask_user_question call on the wire AND sent the selected option back as a real tool result',
+      looped !== undefined && noBeta && replayed,
+      `phase=${looped?.phase ?? 'unreached'}; replayed=${replayed}; toolResult=${JSON.stringify(looped?.toolResults ?? []).slice(0, 300)}; betaAbsent=${noBeta}`)
+    const closedTurn = await stubObserve(stub, (obs) => obs.some((r) => r.phase === 'ask-loop'), { timeoutMs: ASK_LOOP_MS })
+    flow.step('model turn closed after the answer (the host replayed the tool result and got the closing text)',
+      closedTurn !== undefined,
+      `askLoopRequests=${stub.requests.filter((r) => r.phase === 'ask-loop').length}; totalRequests=${stub.requests.length}; closingText=${ASK_DONE}`)
+    if (closedTurn === undefined) return
+
+    // The closing text must be painted into the TUI, not merely present in a
+    // stub request record (which is the same source as the previous step).
+    const closing = await waitPane((o) => o.includes(ASK_DONE), ASK_CLOSE_MS)
+    closingFrame = closing.out
+    writeFileSync(join(SCRATCH_ROOT, `comp-l3-${legName}-closing.txt`), closing.out)
+    flow.step('closing text is actually painted into the TUI transcript after the tool result',
+      closing.ok,
+      closing.ok ? `done=${ASK_DONE}` : `frame tail=${closing.out.slice(-500)}`)
+    if (!closing.ok) return
+
+    // Ring: durable journal. Each session is a multi-frame zstd jsonl under
+    // $DSH_HOME/sessions. A hit must be in a file WITH A MTIME NOT EARLIER
+    // THAN THIS ROUND'S START (sessions/ was purged at leg entry).
+    const deadline = Date.now() + ASK_JOURNAL_MS
+    while (Date.now() < deadline && journalHit === null) {
+      for (const file of walkFiles(journalRoot)) {
+        if (!file.endsWith('.jsonl.zstd')) continue
+        let st
+        try { st = statSync(file) } catch { continue }
+        if (!(st.mtimeMs >= askLegStartMs)) continue
+        const r = spawnSync('zstd', ['-dc', file], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
+        if (r.status !== 0) continue
+        for (const line of r.stdout.split('\n')) {
+          if (!line.includes('ask')) continue
+          let row
+          try { row = JSON.parse(line) } catch { continue }
+          const p = row?.payload ?? row?.data ?? {}
+          if (String(row?.type ?? '').includes('ask/responded') || p.kind === 'ask.responded') {
+            if (p.outcome === 'approved' || p.settleReason === 'answered') {
+              journalHit = {
+                file: basename(file), path: file, sessionId: basename(dirname(file)),
+                mtimeMs: st.mtimeMs, mtime: new Date(st.mtimeMs).toISOString(),
+                roundStartedAt: new Date(askLegStartMs).toISOString(),
+                type: row.type, kind: p.kind, askKind: p.askKind, outcome: p.outcome, settleReason: p.settleReason,
+              }
+              break
+            }
+          }
+        }
+        if (journalHit !== null) break
+      }
+      if (journalHit === null) await sleep(ASK_POLL_MS)
+    }
+    flow.step('host journal records the ask as responded/approved in a file written this round (mtime >= round start, sessions/ purged)',
+      journalHit !== null,
+      journalHit !== null ? JSON.stringify(journalHit) : `no responded/approved row with mtime >= ${new Date(askLegStartMs).toISOString()} under ${journalRoot}`)
+  } finally {
+    await reap()
+  }
+}
+
+const storeTextOf = (p) => {
+  try { return readFileSync(p, 'utf8') } catch { return '' }
+}
+const readFileSafe = (p) => {
+  try { return readFileSync(p, 'utf8') } catch { return '' }
+}
+
+// ---------------------------------------------------------------------------
 // Main.
 // ---------------------------------------------------------------------------
 async function main() {
@@ -1130,6 +1738,7 @@ async function main() {
     ['workflow', 'A', flowWorkflow],
     ['dcp', 'A', flowDcp],
     ['model-sync', 'B', flowModelSync],
+    ['ask-tui', 'A', flowAskTui],
   ]
   const selected = ONLY_FLOW !== '' ? defs.filter(([name]) => name === ONLY_FLOW) : defs
   if (selected.length === 0) {
@@ -1142,7 +1751,7 @@ async function main() {
     const flow = makeFlow(name, level)
     flows.push(flow)
     log(`=== leg ${name} (level ${level}) ===`)
-    const stub = await createStubLlm({ label: name })
+    const stub = name === 'ask-tui' ? await createAskStubLlm() : await createStubLlm({ label: name })
     try {
       await fn(stub, flow)
     } catch (error) {
@@ -1152,6 +1761,20 @@ async function main() {
     }
     flow.passed = flow.steps.length > 0 && flow.steps.every((s) => s.ok)
     flow.evidence.stubRequests = stub.requests.length
+  }
+
+  if (askNotRun !== '') {
+    const result = {
+      generatedAt: new Date().toISOString(),
+      base: { home: BASE_HOME, provenance: base.provenance, profileDir: base.profileDir, installed: base.installed },
+      flows: flows.map((f) => ({ plugin: f.plugin, level: f.level, steps: f.steps, passed: f.passed, evidence: f.evidence })),
+      pass: 0,
+      fail: 0,
+      notRun: askNotRun,
+    }
+    writeFileSync(RESULT_PATH, JSON.stringify(result, null, 2) + '\n')
+    process.stdout.write(`comp-l3: NOT RUN — ${askNotRun}\n`)
+    process.exit(2)
   }
 
   const pass = flows.filter((f) => f.passed).length
