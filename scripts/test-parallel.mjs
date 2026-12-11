@@ -783,9 +783,21 @@ const reconcile = (results, { baselinePath, enforce, selected }) => {
 	// Per-domain rows (baseline.domains ∩ this run). Domains outside the
 	// intersection are skipped: partial --only runs and run-dir baselines that
 	// cover other classes must not red against a unit/ft repo baseline.
+	// Reverse check (review of #90, P3-1a): the mirror direction — a run's
+	// bun-test domain with NO baseline key — must not degrade silently either
+	// (a renamed/split domain would otherwise skip reconciliation forever).
+	// WARN, not red: the --serial-baseline run that PRODUCES the updated
+	// baseline is exactly the run whose domains are missing from the old
+	// baseline, and serial-baseline mode must stay exit 0 (docs/testing.md §1.4).
 	for (const r of results) {
 		const exp = baseline.domains?.[r.name]?.cases
-		if (exp === undefined) continue
+		if (exp === undefined) {
+			if (r.class === CLASSES.BUN_TEST)
+				console.log(
+					`  WARN: domain ${r.name} missing from baseline — renamed/split? Reconcile skipped for it; update via --serial-baseline + PR (docs/testing.md §1.4)`,
+				)
+			continue
+		}
 		row(r.name, exp, r.cases || 0)
 	}
 	// Per-tier rows ("按层" numbers, issue #74): enforced only when the

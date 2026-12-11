@@ -192,8 +192,11 @@ resize、空转录、dock 隐藏、错误态）、按键路由 6 case（`key-rou
   （e2e-family-00pack / 10capdomains / 20model / 30account / 40exitcode / 80keymap /
   verifygate，`ui-matrix` / `ui-text-leak` / `ui-agents-mount`，`e2e-flows` /
   `e2e-steer-queue`）；comp 类 6 域（`comp-L1` / `comp-L2-b1..b4` / `comp-L3`）。
-  拆分使下游 ordinal +2、各端口 band 计算值平移，但 band 间距 ≥200 且端口域全部在
-  real-host+comp 串行互斥链内（彼此不并发），无冲突。
+  拆分使下游 ordinal +2、各端口 band 计算值平移；端口安全的**唯一论据**是所有绑端口
+  域都在 real-host+comp 单串行互斥链内、彼此永不并发（runner 单链执行，无第二条并发
+  循环）。band 基距 200 **不构成保证**——当前序数下 comp 最高端口（18850）与
+  agents-mount 端口（18922）实际间距仅 72；往互斥链之外加绑端口域时，不得以 band
+  算术作安全性论据。
 - **类模型**：bun-test 类 worker 池 N=min(CPU,8)，每包一个子进程、cwd=包根（bun 只读
   cwd 的 `bunfig.toml`，缺 `[test].preload` 时响应式测试静默空转且照常绿——逐包 cwd 是
   结构性防线）；real-host 类（spawn 真 dsh 客户端 / mock-llm / 命名 tmux 会话的域）类内
