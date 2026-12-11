@@ -56,23 +56,26 @@ round log（NOT_WIRED 计数文案）：025 波1（28/28，手写集口径）→
 **通用 arm（W2-0 底座建、W2-1 首个真实消费者）**：`packages/bridge/src/cap-generic.ts` 的 `invokeGenericCap` 表驱动分发——查 `CAP_GENERIC_ADAPTERS` 白名单 → deny-list（先于白名单）→ BAD_KIND 闸（stream 禁入 unary）→（W2-3 起）confirm 闸（`CAP_WRITE_CONFIRM_IDS` 写 id 须 `__confirm===true`，R6 桥侧第一道闸）→ 包裹式 `ctx.get(service)` → 按 `CAP_PARAMS_TABLE` 粗校验（BAD_PARAMS）→ 依表序位置调用（R3 保槽不左移）→ `cancel:'signal'` 追加 owned AbortSignal。零手抄 `methodId ===`（C5）。放行是逐 id 显式白名单制（非 expected-75 全放），每批切片把自己收割的 id 加入放行集 + ledger provenance 走 gen-ledger 正门。W2-1 放行 session/create|prompt|wait 三 id 兑现 `/btw`，seam 侧封装 create→prompt→wait side-session 生命周期（域分离于绑定主会话）。W2-2 放行 7 个 pluginManager 读 id 兑现 `/plugins` 真数据面（listBundles/listPlugins 填 state 列、readBundleDetail 供 detail 视图、registries/listVersions/listVersionExemptions/inspect 供安装前置信息）；seam 侧手写 `pluginsManager` face + 二次白名单投影。W2-3 放行 8 个 pluginManager 写 id（install/update/remove/setEnabled×2/setVersionExemption/cancelInstall/waitForInstall）；全部过 confirm 闸 + TUI 确认模态（seam 侧第二道闸），进度走 waitForInstall 轮询（不扩 ADR-0010 帧面）。W2-4 放行 5 个只读目录 id（llm/listProviders、llm/listConfigurableProviders、llm/discoverModels、web/listProviders、permissionPresets/catalog）；消费点（/login provider picker、/settings permission 行）从静态/空壳转真数据，seam 手写白名单投影。llm/discoverModels 在 `CAP_PROJECTED_BY_HAND`（result.jsonSchema 命中 `maxTokens`→`/token/`），其 wire 默认投影被禁（`HAND_PROJECTION_REQUIRED`，AMEND-2 终稿条款）——首次真正触发 wire 层 SENTINEL 负例义务。评审移交把 PROJECTED id 误记为 llm/listProviders / web/listProviders，系一手扫描勘误（见 `.proof/025-w2-4/00-preregistered-expected.md §1 E5`）。W2-5 放行 7 个 goals id（create/get/edit/complete/pause/resume/clear，全 unary/service=goals，scope `{context:agent,wire:agentId}`：wire 侧收 agentId 字符串，arm 在 host 调用边界按 `CAP_SCOPE_TABLE` 原位解析为活体对象——data-driven scope 代入已实现（d94161a），表驱动，非「通用 arm 不做 scope 代入」；AMEND-5 勘误）；消费点新建 `/goal` 命令 + 手写 `goals` face（GoalView/GoalRef 逐字段二次白名单投影）。7 id 无一在 `CAP_PROJECTED_BY_HAND`，但 result schema 为 null（get）或 `additionalProperties:true`（其余 6）使 AMEND-2 静态扫描对未声明键失明——盲区家族逐 id 默认投影假设登记于 `.proof/025-w2-5/00-preregistered-expected.md §1 E5.b`，load-bearing 防线为 seam 手写二次白名单投影（封闭枚举 + 自由文本封顶 + 敌意键零过）。
 - **波3 收尾终态（54836a4）**：discoverModels 的手写 face 已接 `/model discover` 入口，其 wire 方法名由生成表 `CAP_GENERIC_WIRE_METHODS` + `CAP_PROJECTED_BY_HAND` 解析（不手抄字符串）——否则 check #8a 会把手抄名判为 ledger `wired_protocol` 之外的 extra 而红；w3-2 修复后 PASS（`.proof/025-w3-2/05-closure/summary.md` 逐项结果 4b）。`CAP_PROJECTED_BY_HAND.size=10`、`CAP_WRITE_CONFIRM_IDS.size=8`、`CAP_GENERIC_ADAPTERS.size=30`（本刀 `bun` 一手读生成表）。
 
-**四张手写 `CAP_*_WIRE_METHODS` 表 + 一张生成通用表**（wire 名 → CapIR id 的表查找，**不是**手抄 `req.method ===` 分支）：
+**七张手写 `CAP_*_WIRE_METHODS` 表 + 一张生成通用表**（wire 名 → CapIR id 的表查找，**不是**手抄 `req.method ===` 分支）：
 
 | 表 | 行 | 覆盖 |
 |---|---|---|
 | `CAP_MODEL_WIRE_METHODS` | `index.ts:1507-1512` | model.currentSelection / modelCatalog / selectModel / initializeDefaultModel |
 | `CAP_SESSION_WIRE_METHODS` | `:1526-1528` | session.list（0.24 final knife 迁生成链，wire 名不变、client/seam 零改） |
+| `CAP_SESSION_QUERY_WIRE_METHODS` | `:1538-1541` | session.search / session.fork（025-w1b B/C；与 session.list 分表因 reply 形状不同——search→{items}、fork→{sessionId}，handleLine 内投影） |
 | `CAP_SETTINGS_WIRE_METHODS` | `:1549-1552` | settings.describe / settings.mutate |
-| `CAP_ACCOUNT_WIRE_METHODS` | `index.ts` | 10 个 unary account 方法；2 个 stream 方法不在此表 |
+| `CAP_CREDENTIALS_WIRE_METHODS` | `:1557-1561` | credentials.describe / set / unset（Issue #29 /credentials） |
+| `CAP_ACCOUNT_WIRE_METHODS` | `:1598-1609` | 10 个 unary account 方法；2 个 stream 方法不在此表 |
+| `CAP_SUBAGENT_WIRE_METHODS` | `:1626-1629` | subagents.prompt / subagents.interruptByUser（025-w1b D；区别于 ADR-0010 协议帧 subagents.interrupt / subagents.stopChildren） |
 | `CAP_GENERIC_WIRE_METHODS`（生成） | `capcontract/types.ts` | 237 行非 deny 族通用 wire 名（`<ns>.<name>`），双向表；W2-1 经此把 `session.create/prompt/wait` 路由到通用 arm |
 
-表的作用是让客户端 wire 名保持稳定的同时，1:1 宿主调用走生成链。手写 wire 名一律不迁（client/seam 兼容），通用表分支位于 6 张手写表之后（LAST on purpose，零遮蔽）。`model.currentSelection` 的回复形状投影（`CAP_SELECTION_READ_METHOD`）是生成 dispatch 内的 reply-shape 投影，不进 @manual 布线清单。通用分支回复默认 `sanitizeFrameForWire` + record 包装，`CAP_PROJECTED_BY_HAND` id 拒绝通用投影（无值帧）。
+表的作用是让客户端 wire 名保持稳定的同时，1:1 宿主调用走生成链。手写 wire 名一律不迁（client/seam 兼容），通用表分支位于 7 张手写表之后（LAST on purpose，零遮蔽；判定顺序 `index.ts:6020`-`:6252` 全部手写表先于通用分支 `:6300`）。`model.currentSelection` 的回复形状投影（`CAP_SELECTION_READ_METHOD`）是生成 dispatch 内的 reply-shape 投影，不进 @manual 布线清单。通用分支回复默认 `sanitizeFrameForWire` + record 包装，`CAP_PROJECTED_BY_HAND` id 拒绝通用投影（无值帧）。
 
 **wire 命名三层规则**（issue #64 的直接诱因：同一能力在不同臂上 wire 名不同形）：
 
-1. **手写臂 = 冻结裸名**：四张 `CAP_*_WIRE_METHODS` 表把裸名（`selectModel` / `modelCatalog` / `model.currentSelection` / `initializeDefaultModel` / `settings.describe` / `session.list` 等）映射到 CapIR id。手写 wire 名是冻结兼容面（`index.ts:1518-1525` 注释：client-facing wire frame name preserved, seam/client zero change）——裸名是当年 seam 内部方法名的延续，刻意不迁移。
+1. **手写臂 = 冻结裸名**：各 `CAP_*_WIRE_METHODS` 表（共 7 张，声明位于 `index.ts:1507-1629`）把裸名（`selectModel` / `modelCatalog` / `model.currentSelection` / `initializeDefaultModel` / `settings.describe` / `session.list` 等）映射到 CapIR id。手写 wire 名是冻结兼容面（`index.ts:1518-1525` 注释：client-facing wire frame name preserved, seam/client zero change）——裸名是当年 seam 内部方法名的延续，刻意不迁移。
 2. **通用臂 = 生成点名**：`<ns>.<name>` 形（`session.create` / `commands.execute` 等 237 行非 deny 族），由生成表 `CAP_GENERIC_WIRE_METHODS` 解析，且必须 id ∈ `CAP_GENERIC_ADAPTERS` 放行集。
-3. **宿主 / remote 面 = 斜杠名**：CapIR id 与手写集 `CAP_HOST_WIRED_IDS` 用 `<ns>/<name>` 形（`session/selectModel`，`index.ts:734-736`），是宿主调用臂的内部 id，不出现在客户端 wire 帧名上。
+3. **宿主 / remote 面 = 斜杠名**：CapIR id 的 `<ns>/<name>` 局部（完整形如 `@deepseek-ai/dsh-api-session-controller#session/selectModel`）与手写集 `CAP_HOST_WIRED_IDS` 均用斜杠形（`session/selectModel`，`index.ts:734-736`），是宿主调用臂的内部 id，不出现在客户端 wire 帧名上。
 
 点形名 `session.selectModel` / `session.modelCatalog` 返回 UNSUPPORTED 是**闸门行为，不是能力缺失**：生成表确有这两个点形条目（`capcontract/types.ts:1856`），但通用分支（`index.ts:6300` 起，LAST on purpose、零遮蔽）要求 id 在 `CAP_GENERIC_ADAPTERS` 放行集内，而这两个模型 id 由手写臂服务、刻意不进通用放行集（避免同一 id 双路由；08-frozen-surfaces.md:31 裁定手写 28 + 通用 30 = 58 **终态**）。未命中即落 `index.ts:6333` 显式 `UNSUPPORTED`。选模型能力本身一直在 wire 上：**客户端直接用裸名走真实路径**（产品 seam 即如此——`bridge-session-seam.ts:3052` `this.#transport.request("selectModel", …)`、`:6448` `this.#transport.request("modelCatalog")`），选后经 `model.currentSelection`（同表 `index.ts:1508`）读回生效项。流级测试无须以 profile 钉模型等等效面替代。
 
