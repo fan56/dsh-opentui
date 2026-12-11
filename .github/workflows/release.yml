@@ -155,21 +155,19 @@ jobs:
               "export const installConnection = () => { throw new Error(\"CI stub: @deepseek-ai/dsh-client-connection needs a global dsh install\"); };\n");
           '
 
-      # Gate = the same named checks as ci.yml (ubuntu leg), in the same order
-      # and with the same per-package cwd (bun reads bunfig.toml from the cwd
-      # and only honors the [test] preload there). The macos matrix leg and the
-      # opt-in real-client job stay in ci.yml: they need tmux, a global dsh and
-      # a provider key, none of which exist on hosted runners.
+      # Gate = the same named checks as ci.yml (ubuntu leg), in the same order.
+      # The default test entry is now the domain-parallel runner on the unit+ft
+      # bun-test domains (per-package cwd so the bunfig preload still resolves).
+      # The macos matrix leg and the opt-in real-client job stay in ci.yml:
+      # they need tmux, a global dsh and a provider key, none of which exist on
+      # hosted runners.
       # host-compat.test.ts spawns the real provisioner, which reads the built
       # dist/bridge artifact. dist/ is gitignored, so a fresh tag checkout has
       # none; build it here (same step as ci.yml) before the suite runs.
       - name: Build bridge bundle
         run: bun scripts/build-bridge.mjs
-      - name: Test suite (per package)
-        run: for p in packages/*/; do (cd "$p" && bun test); done
-
-      - name: Test tier ft (real renderer + real assembly)
-        run: bun run test:ft
+      - name: Parallel tests (bun-test domains, unit + ft)
+        run: node scripts/test-parallel.mjs --tier unit,ft
 
       - name: Typecheck the entry assembly chain
         run: cd packages/tui-base && bun run typecheck:entry

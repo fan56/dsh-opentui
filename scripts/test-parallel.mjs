@@ -37,6 +37,7 @@ import {
 	classifyFiles,
 	selectDomains,
 	shardOf,
+	uncoveredUnitFtPackages,
 } from "./lib/parallel-domains.mjs"
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..")
@@ -572,7 +573,10 @@ Usage:
 
 Options:
   --only <domain>    run only these domains (repeatable, comma-separated)
-  --tier <list>      select classes: unit,ft,realhost,comp (default unit,ft,realhost)
+  --tier <list>      select tiers: unit,ft,ui,e2e,families,realhost,comp (default unit,ft,realhost)
+                     ui/e2e/families are explicit domain sets within realhost;
+                     e2e = e2e-flows + e2e-steer-queue (no live/opt-in legs);
+                     families = 6 host family gates (no verifygate)
   --serial-baseline  run the selection strictly serially, write baseline.json
   --list             print the domain registry and exit
   -h, --help         this help
@@ -691,6 +695,33 @@ const main = async () => {
 	if (!domains.length) {
 		console.error("test-parallel: no domains selected")
 		return 2
+	}
+
+	// Coverage drift guard: the old per-package `bun test` loop could not miss
+	// a package; this registry can. Red before any domain executes if a package
+	// carrying unit/ft tests is not named in any bun-test domain.
+	const uncovered = uncoveredUnitFtPackages(ROOT)
+	if (uncovered.length) {
+		console.error(`test-parallel: coverage drift — package(s) with unit/ft tests not registered in any bun-test domain: ${uncovered.join(", ")}`)
+		// Leave artifact evidence even on this pre-execution failure so CI's
+		// parallel-report.json upload still explains why no domains ran.
+		mkdirSync(PROOF, { recursive: true })
+		writeFileSync(
+			REPORT_PATH,
+			`${JSON.stringify(
+				{
+					ts: iso(now()),
+					mode: opts.serialBaseline ? "serial-baseline" : "parallel",
+					selection: { tiers: opts.tiers, only: opts.only },
+					guard: "coverage-drift",
+					driftPackages: uncovered,
+					exit: 1,
+				},
+				null,
+				2,
+			)}\n`,
+		)
+		return 1
 	}
 
 	const started = now()

@@ -3,7 +3,8 @@
 //
 //   node verify/comp-l2-b3.mjs [--leg registry,ask-router,...]
 //
-// Five legs, one per plugin, all grade A (companion-seams.md 批 3):
+// Eight legs (5 original + 3 SUPP-1 approval-policy sub-legs), all grade A
+// (companion-seams.md 批 3; SUPP-1 / preregistered U1/U3):
 //   registry        agentsDir seam + a REAL use_agent dispatch (mock LLM calls
 //                   the tool, the child session answers, the parent transcript
 //                   carries the child result, the child session lands on disk)
@@ -30,7 +31,13 @@
 //   cpSync clone → boot the REAL host over the stdio bridge → drive → assert →
 //   reap; legs are independent; `--leg` filters.
 // Result JSON: .proof/testpar-01/comp-l2-b3-result.json
-//   { batch:'b3', legs:[{plugin,grade,drove,mode,passed,evidence}], pass, fail }
+//   { batch:'b3', legs:[{plugin,leg,grade,drove,mode,passed,evidence}], pass, fail }
+//   leg field = result name: registry / ask-router / deny / allow / window-reject /
+//   window-unavailable / orchestrator / mcp-adapter.
+// `--leg` accepts either that leg field name or its LEGS registry key:
+//   registry / ask-router / approval-policy(deny) / approval-policy-allow(allow) /
+//   approval-policy-window-reject(window-reject) /
+//   approval-policy-window-unavailable(window-unavailable) / orchestrator / mcp-adapter.
 // Exit: 0 all green / 1 any leg failed / 2 environment missing.
 //
 // 纪律：不改插件源码/provisioner/既有测试；不跑 git；scratch 在 /tmp；凭据零
@@ -55,6 +62,13 @@ const SLEEP = (ms) => new Promise((r) => setTimeout(r, ms))
 const FAKE_KEY = 'dsh-b3-fake-key' // placeholder literal, never a real secret
 const PLANNER_MODEL = 'b3-planner'
 const EXECUTOR_MODEL = 'b3-executor'
+// SUPP-1 approval coverage. Pinned companion = 0.3.0 (comp-floor ^0.3.0);
+// verified in lib/index.js: windowSeconds is WHOLE SECONDS (raceGate multiplies
+// by 1000), 0 = instant deny without calling downstream, and defaultOutcome is
+// {rejected|unavailable} ONLY — an "approved" default does not exist (fail-closed
+// schema). A positive window delegates via next() and races the answerer.
+const APPROVAL_WINDOW_S = 4
+const APPROVAL_MARKER = 'b3-approval-run'
 
 const log = (msg) => console.log(`[b3] ${msg}`)
 const legs = []
@@ -294,6 +308,114 @@ async function openSession({ request }) {
   return sessionId
 }
 
+// ---------------------------------------------------- approval-policy extras
+/**
+ * SUPP-1: build an approval-policy leg that drives the SAME real host + mock
+ * LLM rig, with a different (windowSeconds, defaultOutcome, in-window verdict).
+ * `verdict` undefined = nobody answers, so the window expires into the injected
+ * default; a verdict is delivered through the bridge ask face inside the window.
+ */
+function approvalLeg(leg, { windowSeconds, defaultOutcome, verdict }) {
+  const windowMs = windowSeconds * 1000
+  const answered = verdict !== undefined
+  const expectOutcome = answered ? 'allowed-once' : defaultOutcome
+  const patch = `- insert:
+    - id: dsh-approval-policy
+      name: '@aiwayds/dsh-approval-policy'
+      config:
+        sessions:
+          - '*'
+        origins:
+          - all
+        windowSeconds: ${windowSeconds}
+        defaultOutcome: ${defaultOutcome}`
+  return {
+    plugin: 'dsh-approval-policy',
+    leg,
+    patch: { append: [patch] },
+    mock({ toolNames, toolResults }) {
+      if (toolResults.length > 0) return { text: answered ? 'B3-APPROVAL-ALLOW-DONE tool ran after approval.' : 'B3-APPROVAL-TURN-END' }
+      const bash = toolNames.find((n) => /bash|shell|command|exec/i.test(n))
+      if (bash) {
+        // the lowercased form appears ONLY if bash actually ran; the uppercase
+        // command text legitimately appears in the tool call / approval records
+        return { toolCall: { name: bash, args: { description: 'b3 approval probe', command: "echo B3-APPROVAL-RUN | tr '[:upper:]' '[:lower:]'" } } }
+      }
+      return { text: 'B3-ACK' }
+    },
+    async drive({ home, ws, env }) {
+      return withHost({ home, ws, env }, async ({ request, eventsWait }) => {
+        await request('bridge.hello', { protocolVersion: 1 }, BOOT_MS)
+        const sessionId = await openSession({ request })
+        await request('session.send', { text: 'B3_APPROVAL run the prepared echo probe' }, 20_000)
+        // the policy attaches to the SAME approval/request waterfall; the
+        // bridge answerer projects it as an approval ask.request inside the
+        // window. Answer it AS that bound surface when this leg is an allow leg.
+        const askReq = await eventsWait((f) => f.type === 'ask.request' && f.payload?.kind === 'approval', 30_000)
+        let response = null
+        if (answered && askReq !== null) {
+          try {
+            response = unwrap(await request('ask.response', {
+              eventId: askReq.payload.eventId,
+              kind: 'approval',
+              verdict,
+              behavior: 'once',
+            }, 20_000))
+          } catch (e) { response = { error: String(e?.message ?? e).slice(0, 200) } }
+        }
+        const turnEnd = await eventsWait((f) => f.type === 'turn.end' || f.type === 'turn.error', TURN_MS)
+        const journal = unwrap(await request('journal.replay', { sessionId }, 20_000))
+        return {
+          rows: Array.isArray(journal?.rows) ? journal.rows : [],
+          turnEnd, askReq, response, windowMs, sessionId,
+        }
+      })
+    },
+    assert({ res, requests }) {
+      const rowsJson = JSON.stringify(res.rows)
+      const asked = res.rows.filter((r) => r?.type === 'approval/asked')
+      const decided = res.rows.filter((r) => r?.type === 'approval/decided')
+      const askedRow = asked[0]
+      const decidedRow = decided[0]
+      const delta = Number.isFinite(askedRow?.time) && Number.isFinite(decidedRow?.time)
+        ? decidedRow.time - askedRow.time
+        : -1
+      const outcomeOk = asked.length > 0 && decided.length > 0
+        && JSON.stringify(decided).includes(`"outcome":"${expectOutcome}"`)
+      const bashOffered = requests.some((r) => r.toolNames.some((n) => /bash/i.test(n)))
+      const checks = [
+        [`approval/asked + approval/decided with real outcome ${expectOutcome} in the journal`, outcomeOk],
+        ['approval card surfaced on the bridge ask face (ask.request kind=approval)', res.askReq !== null],
+        ['mock saw the bash tool offered', bashOffered],
+        ['turn completed after the approval path', res.turnEnd !== null],
+        ['journal carries a timed approval pair (approval/asked and approval/decided have time)', delta >= 0],
+      ]
+      if (answered) {
+        checks.push(
+          ['ask.response allowed-once accepted by the bridge (outcome approved)', res.response !== null && res.response?.outcome === 'approved'],
+          ['bash really ran - lowercased output marker in the transcript/journal (only a real run produces it)', rowsJson.includes(APPROVAL_MARKER)],
+          // mock-side proof of real execution: the follow-up request the stub
+          // LLM received carries the tool result with the lowercased marker.
+          ['mock LLM received the tool result with the lowercased execution marker', requests.some((r) => r.toolResults.includes(APPROVAL_MARKER))],
+        )
+        // No harness-timing assertion here: this greatly reduces the chance that
+        // harness latency becomes a product FAIL, but does not eliminate it — an
+        // answer landing outside the 30s window still goes red. Judge only the
+        // STRUCTURAL result (approval/decided=allowed-once + real execution
+        // marker on both sides).
+      } else {
+        checks.push(
+          ['nobody answered - no ask.response settlement recorded on the ask face', !res.rows.some((r) => { const t = String(r?.type ?? ''); return t.endsWith('ask/responded') || t.endsWith('ask.responded') })],
+          [`settle happened near window expiry (decided-asked=${delta}ms >= ${windowMs / 2}ms, half-window floor)`, delta >= windowMs / 2],
+          [`settle happened at the window, not much later (decided-asked=${delta}ms < ${windowMs + 15000}ms)`, delta >= 0 && delta < windowMs + 15000],
+          ['bash tool did NOT run (lowercased output marker absent - only an actual run produces it)', !rowsJson.includes(APPROVAL_MARKER)],
+        )
+      }
+      return checks
+    },
+  }
+}
+
 // ---------------------------------------------------------------- legs
 const LEGS = {
   // ---- 1. registry (dsh-subagent-registry) --------------------------------
@@ -406,6 +528,7 @@ const LEGS = {
   // ---- 3. approval-policy (dsh-approval-policy) ---------------------------
   'approval-policy': {
     plugin: 'dsh-approval-policy',
+    leg: 'deny',
     patch: {
       append: [`- insert:
     - id: dsh-approval-policy
@@ -451,6 +574,15 @@ const LEGS = {
       ]
     },
   },
+
+  // ---- 3b. approval-policy SUPP-1 extra legs ------------------------------
+  // allow: long positive window + a real allow/once answer on the bridge ask
+  //        face -> bash really executes -> lowercased marker in the transcript
+  'approval-policy-allow': approvalLeg('allow', { windowSeconds: 30, defaultOutcome: 'rejected', verdict: 'allowed-once' }),
+  // window-reject: SHORT window + nobody answers -> rejected default at expiry
+  'approval-policy-window-reject': approvalLeg('window-reject', { windowSeconds: APPROVAL_WINDOW_S, defaultOutcome: 'rejected' }),
+  // window-unavailable: the second (and last) supported default, fail-closed
+  'approval-policy-window-unavailable': approvalLeg('window-unavailable', { windowSeconds: APPROVAL_WINDOW_S, defaultOutcome: 'unavailable' }),
 
   // ---- 4. orchestrator (dsh-orchestrator) ---------------------------------
   orchestrator: {
@@ -705,7 +837,7 @@ async function runLeg(name, base) {
   rmSync(legDir, { recursive: true, force: true })
   mkdirSync(home, { recursive: true })
   mkdirSync(ws, { recursive: true })
-  const entry = { plugin: leg.plugin, grade: 'A', drove: true, mode: 'real-host stdio bridge + local mock LLM', passed: false, evidence: [], durationMs: 0 }
+  const entry = { plugin: leg.plugin, leg: leg.leg ?? name, grade: 'A', drove: true, mode: 'real-host stdio bridge + local mock LLM', passed: false, evidence: [], durationMs: 0 }
   let mock = null
   try {
     // per-leg clone of the pinned base profile (clone fidelity verified inside)
@@ -734,10 +866,11 @@ async function runLeg(name, base) {
     mkdirSync(join(ws, '.dsh'), { recursive: true })
     writeFileSync(join(ws, '.dsh', 'config.yml'), 'model:\n  provider: fake-gw\n  model: demo-1\n')
 
-    // approval gate (template patch `tools: bash ask`) ON only for the
-    // approval-policy leg; every other leg boots with it off.
+    // approval gate (template patch `tools: bash ask`) is ON for all four
+    // approval-policy legs (deny / allow / window-reject / window-unavailable);
+    // every other leg boots with it off.
     const env = { ...(leg.env ?? {}) }
-    if (name !== 'approval-policy') env.DSH_OPENTUI_APPROVAL_GATE = 'off'
+    if (leg.plugin !== 'dsh-approval-policy') env.DSH_OPENTUI_APPROVAL_GATE = 'off'
     const res = await leg.drive({ home, ws, env, legExtra, port })
     const checks = leg.assert({ res, requests: mock.requests, legExtra, home, ws })
     entry.evidence = checks.map(([label, ok]) => `${ok ? 'PASS' : 'FAIL'}: ${label}`)
@@ -763,7 +896,13 @@ async function main() {
   const t0 = Date.now()
   const argIdx = process.argv.indexOf('--leg')
   const only = argIdx >= 0 ? String(process.argv[argIdx + 1] ?? '').split(',').filter(Boolean) : null
-  const names = Object.keys(LEGS).filter((n) => only === null || only.includes(n))
+  // `--leg` accepts either a LEGS registry key or the `leg` field name the
+  // result JSON exposes (deny / allow / window-reject / window-unavailable).
+  const keys = Object.keys(LEGS)
+  const keyByLegName = new Map(keys.map((k) => [LEGS[k].leg ?? k, k]))
+  const names = only === null
+    ? keys
+    : [...new Set(only.map((n) => (keys.includes(n) ? n : keyByLegName.get(n))).filter(Boolean))]
   if (names.length === 0) { console.error('no legs selected'); process.exit(2) }
 
   // comp requireEnv preflight: the real dsh CLI must be runnable
