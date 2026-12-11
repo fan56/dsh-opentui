@@ -23,8 +23,8 @@
 //     e2e-family-verifygate = real-client-gate, whose env precheck hard-reds
 //     on orphan dsh processes).
 //
-// Exit codes: 0 all green / 1 product failure / 2 environment missing
-// (including NOT RUN domains and the build-bridge preflight).
+// Exit codes: 0 all green / 1 product failure / 2 usage error or environment
+// missing (including NOT RUN domains and the build-bridge preflight).
 import { spawn, spawnSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import { cpus } from "node:os"
@@ -645,7 +645,7 @@ Options:
   --list             print the domain registry and exit
   -h, --help         this help
 
-Exit codes: 0 all green / 1 failure / 2 environment missing (NOT RUN is not a pass)`)
+Exit codes: 0 all green / 1 failure / 2 usage error or environment missing (NOT RUN is not a pass)`)
 }
 
 const listDomains = () => {
@@ -760,8 +760,10 @@ const reconcile = (results, { baselinePath, enforce, selected }) => {
 	}
 	console.log(`\n== case reconciliation vs ${relative(ROOT, baselinePath)} ==`)
 	let drift = 0
+	let rowsCompared = 0
 	const row = (label, exp, act) => {
 		const delta = act - exp
+		rowsCompared++
 		if (delta !== 0) drift++
 		console.log(`  ${label.padEnd(30)} expected ${String(exp).padStart(6)}   actual ${String(act).padStart(6)}   delta ${delta ? (delta > 0 ? "+" : "") + delta : "0"}`)
 	}
@@ -790,6 +792,12 @@ const reconcile = (results, { baselinePath, enforce, selected }) => {
 			return 1
 		}
 		console.log("  (serial-baseline mode: evidence only — exit unchanged)")
+	} else if (rowsCompared === 0) {
+		// Review P2-2: a selection with zero baseline overlap (e.g. --tier
+		// families, --only e2e-flows against the unit/ft baseline) reconciles
+		// NOTHING — printing "no case drift" there would be a false-clean
+		// statement about a comparison that never happened.
+		console.log("  0 baseline rows compared (selection does not overlap baseline)")
 	} else {
 		console.log("  RECONCILIATION: no case drift")
 	}
@@ -800,6 +808,13 @@ const main = async () => {
 	const opts = parseArgs(process.argv.slice(2))
 	if (opts.help) return usage(), 0
 	if (opts.list) return listDomains(), 0
+	// Review P2-1: a nonexistent --baseline used to surface only AFTER the whole
+	// (possibly hour-long) run completed — with no report written. Fail fast
+	// here, before any domain is scheduled.
+	if (opts.baseline && !existsSync(opts.baseline)) {
+		console.error(`test-parallel: --baseline ${opts.baseline}: file not found`)
+		return 2
+	}
 	const { errors, domains, gatedSkipped = [] } = selectDomains({ tiers: opts.tiers, only: opts.only })
 	if (errors.length) {
 		for (const e of errors) console.error(`test-parallel: ${e}`)
@@ -951,7 +966,7 @@ const report = {
 	finishedAt: iso(finished),
 	mode: opts.serialBaseline ? "serial-baseline" : "parallel",
 	runDir: relative(ROOT, runDir),
-	selection: { tiers: opts.tiers, only: opts.only },
+	selection: { tiers: opts.tiers, only: opts.only, gatedSkipped },
 	workers: ctx.workers,
 	domains: results,
 	totals,
