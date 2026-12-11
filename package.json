@@ -16,7 +16,7 @@
     "test:all": "node scripts/test-parallel.mjs --tier unit,ft,ui,e2e",
     "test:families": "node scripts/test-parallel.mjs --tier families",
     "test:parallel": "node scripts/test-parallel.mjs",
-    "test:list": "node scripts/test-tier.mjs list",
+    "test:list": "node scripts/test-parallel.mjs --list",
     "test:tier:unit": "node scripts/test-tier.mjs unit",
     "test:tier:ft": "node scripts/test-tier.mjs ft",
     "test:tier:ui": "node scripts/test-tier.mjs ui",

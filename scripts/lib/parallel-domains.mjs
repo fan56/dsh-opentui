@@ -300,10 +300,12 @@ export const domainByName = (name) => DOMAINS.find((d) => d.name === name)
 // Registry ordinal = shard id used by the port bands.
 export const shardOf = (name) => DOMAINS.findIndex((d) => d.name === name)
 
-// Resolve a domain selection: tier list ("unit,ft,realhost,comp") and/or
-// explicit --only names. Explicit names win and are validated.
+// Resolve a domain selection: tier list ("unit,ft,realhost,comp") OR explicit
+// --only names — never both (issue #76: --only used to silently override
+// --tier; now the combination is a usage error).
 export const selectDomains = ({ tiers = [], only = [] } = {}) => {
 	const errors = []
+	if (tiers.length && only.length) errors.push(`--tier and --only are mutually exclusive (got tiers [${tiers.join(",")}] and only [${only.join(",")}]; pass exactly one)`)
 	for (const name of only) if (!domainByName(name)) errors.push(`unknown domain: ${name} (see --list)`)
 	if (errors.length) return { errors, domains: [] }
 	// ui / e2e / families are explicit NAME SETS from the real-host class;

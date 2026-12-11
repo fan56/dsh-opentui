@@ -4,7 +4,8 @@
 以及哪些改动必须过哪层。它与 [verification-gates.md](./verification-gates.md) 互补：后者讲
 "真机证据为什么不可替代"，本文讲"哪类证据用哪条命令固化下来"。
 
-一条命令看完当前分层：`bun run test:list`（脚本生成，永远是代码的真实归属）。
+一条命令看完当前入口的执行域：`bun run test:list`（并行 runner 的域注册表）；逐文件
+分层清单用 `bun run test:tier:list`（老串行入口的逃生口清单，issue #76 后两者分名）。
 
 **默认入口（2026-12-11 起）**：`test:unit` / `test:ft` / `test:ui` / `test:e2e` / `test:families`
 / `test:all` 指向并行 runner `scripts/test-parallel.mjs`（见 §1.4 的 tier 语义表）；`test:parallel`
@@ -50,7 +51,7 @@ bun 门）这两条腿**不在其中，设了也不会跑**。需要这两条 op
   真 live harness 是 **`verify/remote-live-smoke.mjs`** 脚本腿，由 `DSH_E2E_LIVE=1` 接线；
 - 其余 → **unit**。
 
-当前基线（2026-12-11 实测刷新，`bun run test:list` + `node scripts/test-parallel.mjs --tier unit,ft`
+当前基线（2026-12-11 实测刷新，`bun run test:tier:list` + `node scripts/test-parallel.mjs --tier unit,ft`
 逐域聚合；旧基线 2026-11-14：unit 77 文件 / 1299 用例、ft 32 文件 / 268 用例）：
 
 | 层 | 文件数 | 用例数 | 备注 |
@@ -64,7 +65,7 @@ unit + ft 合计 **278 文件 / 3904 用例**（pass 3902 / skip 2 / fail 0，20
 2 个 skip 均为既有门控用例——shell 的 real-host 装配臂与 widgets-dock 的渐隐时序预算臂，非
 bunfig 空转）。
 
-ft 的 72 个文件分三处（2026-12-11 口径，逐文件清单以 `bun run test:list` 为准）：
+ft 的 72 个文件分三处（2026-12-11 口径，逐文件清单以 `bun run test:tier:list` 为准）：
 tui-base 56 个（composer / pane / powerline / transcript / widgets 等帧测试，加 entry→host
 `verify:` 装配契约与 panel-kit 迁移带来的装配测试）；panel-kit 10 个；shell 6 个
 （shell 渲染测试试点，见下）。

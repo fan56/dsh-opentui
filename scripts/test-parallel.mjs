@@ -623,6 +623,7 @@ Usage:
 Options:
   --only <domain>    run only these domains (repeatable, comma-separated)
   --tier <list>      select tiers: unit,ft,ui,e2e,families,realhost,comp (default unit,ft,realhost)
+                     --tier and --only are mutually exclusive (issue #76)
                      ui/e2e/families are explicit domain sets within realhost;
                      e2e = e2e-flows + e2e-steer-queue (no live/opt-in legs);
                      families = 6 host family gates (no verifygate)
@@ -798,9 +799,17 @@ const main = async () => {
 		tl("run-end", { exit: 2 })
 		return 2
 	}
-	if (!(await preflightBuildClient())) {
-		tl("run-end", { exit: 2 })
-		return 2
+	// Issue #76: dist/client + dist/locales exist for the real-host queue only
+	// (the 00pack family's pack-locales contract). bun-test/comp-only runs —
+	// including CI's --tier unit,ft line — skip this preflight entirely.
+	if (domains.some((d) => d.class === CLASSES.REAL_HOST)) {
+		if (!(await preflightBuildClient())) {
+			tl("run-end", { exit: 2 })
+			return 2
+		}
+	} else {
+		tl("build-client-skip", { reason: "no real-host domain in selection" })
+		console.log("preflight: build-client skipped (no real-host domain in selection)")
 	}
 
 	// Bind classified test files to bun-test domains (one classification pass).
