@@ -76,8 +76,8 @@ make_cap_smoke_home() {
 # final session_projcache flush re-creates an empty storages/ dir inside an
 # already-removed scratch. Closing that race means waiting for the host to
 # ACTUALLY exit before `rm -rf`. Flaky law §1/§2 compliant: bounded poll on a
-# real signal (the recorded pids' liveness in fresh `ps` snapshots), never an
-# elapsed timeout, and the pid set is captured BEFORE the kill so the wait is
+# real signal (kill -0 probes on the recorded pids), never an elapsed
+# timeout, and the pid set is captured BEFORE the kill so the wait is
 # reparenting-safe (a dying parent pushes survivors onto init/launchd, but
 # their pids stay in the recorded set).
 capture_tree_pids() {
@@ -100,9 +100,10 @@ capture_tree_pids() {
 # Bounded wait until every pid in $1 (whitespace-separated capture_tree_pids
 # output) has exited. Cadence/budget come from the single E2E_TICK /
 # E2E_EXIT_TICKS constants. Returns 0 when the tree is fully gone, 1 if the
-# budget elapsed with survivors (caller decides how to proceed).
+# budget elapsed with survivors — logged before returning so `|| true`
+# callers never pass silently (caller still decides how to proceed).
 wait_pids_exit() {
-  local pids="$1" w p alive
+  local pids="$1" w p alive survivors
   for ((w=0; w<E2E_EXIT_TICKS; w++)); do
     alive=0
     for p in $pids; do
@@ -111,9 +112,14 @@ wait_pids_exit() {
     [ "$alive" -eq 0 ] && return 0
     sleep "$E2E_TICK"
   done
+  survivors=""
   for p in $pids; do
-    kill -0 "$p" 2>/dev/null && return 1
+    kill -0 "$p" 2>/dev/null && survivors="$survivors $p"
   done
+  if [ -n "$survivors" ]; then
+    printf 'e2e: teardown wait budget exhausted, pids may linger:%s\n' "$survivors"
+    return 1
+  fi
   return 0
 }
 

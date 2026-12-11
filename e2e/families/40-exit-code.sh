@@ -21,7 +21,17 @@ SESS="exit-family-$$"
 # run, so no probe here can observe (or kill) another session's client.
 SOCK="exit-family-$$"
 tx() { tmux -L "$SOCK" "$@"; }
-cleanup() { tx kill-server 2>/dev/null || true; rm -rf "$SCRATCH" 2>/dev/null || true; }
+TREE_PIDS=""
+# Issue #69 same-shape race: kill-server only signals the panes; a host
+# spawned for this scratch can outlive them by a beat and its final
+# session_projcache flush must not race the rm -rf below. Record the pane's
+# pid tree BEFORE any teardown signal (see lib/family-lib.sh helpers).
+cleanup() {
+  [ -z "$TREE_PIDS" ] && [ -n "${PANE_PID:-}" ] && TREE_PIDS="$(capture_tree_pids "$PANE_PID")"
+  tx kill-server 2>/dev/null || true
+  wait_pids_exit "${TREE_PIDS:-}" || true
+  rm -rf "$SCRATCH" 2>/dev/null || true
+}
 trap cleanup EXIT
 
 # Collect client PIDs DESCENDED FROM THIS PANE ONLY. The launcher child is
@@ -54,6 +64,7 @@ RC_FILE="$OUT/quit.exit-code"
 rm -f "$RC_FILE"
 tx new-session -d -x 120 -y 34 -s "$SESS" -c "$REPO" \
   "DSH_HOME=$SCRATCH $LAUNCHER --client; echo \$? > $RC_FILE"
+PANE_PID="$(tx display-message -p -t "$SESS" -F '#{pane_pid}' 2>/dev/null || true)"
 
 booted=0
 for ((i=0; i<E2E_BOOT_TICKS; i++)); do
