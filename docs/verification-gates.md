@@ -14,7 +14,7 @@
 | | |
 |---|---|
 | 适用面 | 纯逻辑（状态机、命令表、行高计算、补全规则）、装配契约（entry → host 的 deps 传递）、headless 帧测试（`test/*-ft*`，真 renderer，无终端） |
-| 命令 | 分包含跑（根目录 `bunfig.toml` 的 preload 与包内不同）：`for p in packages/*/; do (cd "$p" && bun test); done`；装配门禁单跑：`bun run verify:assembly`（等价 `cd packages/tui-base && bun test -t 'verify:'`） |
+| 命令 | 本表适用面含 headless 帧测试与装配契约，默认入口 `node scripts/test-parallel.mjs --tier unit,ft`（`test:unit` 只跑 unit 类、`test:ft` 只跑 ft 类；runner 按包 cwd 跑，保留 `bunfig.toml` preload）；逃生口 `test:tier:unit` = `node scripts/test-tier.mjs unit`（只 unit 分类）；逐包全量 `for p in packages/*/; do (cd "$p" && bun test); done`（跑包内全部测试，与前两者不等价）；装配门禁单跑：`bun run verify:assembly`（等价 `cd packages/tui-base && bun test -t 'verify:'`） |
 | 通过标准 | `0 fail`；`skip` **不算过**（见 §5） |
 | 失败长什么样 | `(fail) <describe> > <test name>` + `error: expect(received).toEqual(...)` + 堆栈；`N pass / M fail` |
 | 盲区 | 测试自己造的 ctx/依赖只能证明被造的那一段；不经过真实 entry 装配、真实 keymap、真实 host、真实终端 |
@@ -110,10 +110,11 @@ through the slash host so /agents mounts"）。
 
 因此 CI 只跑**不依赖 `~/.dsh`** 的两类证据：
 
-- `.github/workflows/ci.yml` 的 `test` job：
+- `.github/workflows/ci.yml` 的 `test` job（macos+ubuntu 矩阵）：
+  - `node scripts/test-parallel.mjs --tier unit,ft`（默认测试入口，替代原逐包串跑）；
   - `cd packages/tui-base && bun run typecheck:entry`（入口链类型，0 容忍）；
-  - `cd packages/tui-base && bun test -t '^verify:'`（装配契约，锚定前缀）；
-  - 原有的 `for p in packages/*/; do (cd "$p" && bun test); done`。
+  - `cd packages/bridge && bun run typecheck`（bridge 包类型）；
+  - `cd packages/tui-base && bun test -t '^verify:'`（装配契约，锚定前缀）。
 - `real-client` job：需要仓库变量 `DSH_REAL_CLIENT_GATE=true` + 带 `dsh-profile` 标签的
   self-hosted runner（已装 dsh、tmux），且只允许 `workflow_dispatch`
   或**同仓** PR（fork PR 会在 runner 上用真实凭据执行不可信代码，直接不调度）。job 内先跑
@@ -153,7 +154,9 @@ bun run typecheck:entry
 # 装配契约（不依赖 ~/.dsh / tmux）
 bun run verify:assembly
 
-# 两个包的单测（CI 同款）
+# 默认测试入口（CI 同款；unit+ft 并行域）
+node scripts/test-parallel.mjs --tier unit,ft
+# 逃生口（老入口，保留未删）
 for p in packages/*/; do (cd "$p" && bun test); done
 
 # shell 全量类型（0 error 是硬门禁）

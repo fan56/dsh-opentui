@@ -10,7 +10,7 @@
 
 | 层 | 守的结构不变量 | 为什么不能被上一层替代 | 出处 |
 |---|---|---|---|
-| 单测（`bun test packages/*`） | bridge/seam 逻辑、投影字段集、seq 判序、负例（NOT_WIRED/BAD_PARAMS/stream 四件套）；捕获栈矩阵与帧计数 | 纯函数/模块级，无 bundle、无宿主、无终端 | `packages/tui-base/test/focus-router.test.tsx`；`024-s2-credentials-slice.md:109-115`（既有断言零删除） |
+| 单测（默认 `node scripts/test-parallel.mjs --tier unit`；逃生口 `test:tier:unit` = `node scripts/test-tier.mjs unit`，只 unit 分类；逐包全量 `for p in packages/*/; do (cd "$p" && bun test); done` 跑包内全部测试，两者不等价） | bridge/seam 逻辑、投影字段集、seq 判序、负例（NOT_WIRED/BAD_PARAMS/stream 四件套）；捕获栈矩阵与帧计数 | 纯函数/模块级，无 bundle、无宿主、无终端 | `packages/tui-base/test/focus-router.test.tsx`；`024-s2-credentials-slice.md:109-115`（既有断言零删除） |
 | 契约门禁（现 **PASS=22**，0.24 起于 14 项，W2 逐批扩到 22） | CapIR/capcontract 字节级自洽、引用完整、`@deepseek-ai` 扫描零、声明行覆盖、无裸 `ctx.<service>`、`wired_protocol` 名集、`wired_manual==0`、host-face provenance(#9)、dispatch 可执行(#10)、#11–#16 deny/PARAMS/SERVICE/PROJECTED/通用放行/写 confirm 集、#17 写闸、#18 SCOPE 表 | 只跑纯 Node 对已提交文件，不联网、不构建；#9/#10 由臆造 Face 红事件立 | `scripts/check-capcontract.mjs:1-21,250-304,349-411`；`docs/workflows/README.md:61`；`024-base-core-review-oldfox.md:30-49`；本刀复跑 `PASS=22 NOT_RUN=0 FAIL=0` |
 | 真机配方（名 verify70，实 64 项） | 真 TUI 起机、composer、pane-focus、palette、settings/agents、80x24、auto-resume 等**只有真实渲染才暴露**的行为 | keymap 病史全是真渲染才现形的 P0；无需 runner 条件 | `scripts/real-client-gate.sh:4,249-256`；`024-s6-review-oldfox.md:63-73`（「70」为陈旧文案，真实 64）；v3 `:108` |
 | E2E families（**旧 podman 容器层已于 025-w3-2 下线**） | pack 门禁 + CapIR 能力域 + 握手/降级 + sessionId 隔离 + exit code + keymap/modality + verify-gate 的**跨进程/跨会话**行为；旧容器槽现记 **NOT RUN（≠ PASS、不计绿）**，`--skip-container` 保留为 no-op | 单元层看不到进程边界、sessionId 串台与信号退出码；容器环境与本层始终是两套、互不冒充（A.5 接管表 STOP=0） | `e2e/families/run-all.sh:73-82`；`e2e/families/FLAKY-LAWS.md` 顶部状态注（§2/§3/§4/§6 历史、§1/§5 在役）；`docs/adr/0013-legacy-container-e2e-retirement.md`；`.proof/025-w3-2/01-legacy-retirement/takeover-table.md`；`024-e2e-rework.md:22-31,64-74` |
@@ -39,8 +39,10 @@
 
 并行层是**执行编排，不是新的门禁层**：不改变 7.2 阶梯任何一层的职责与判绿口径，
 只把同一批测试按"域"并发跑（`scripts/test-parallel.mjs` + 域表
-`scripts/lib/parallel-domains.mjs`，共 24 域三类）。`scripts/test-tier.mjs` 仍是分类
-唯一事实源（并行层零改动它）；分层定义与入口命令见 `docs/testing.md` §1.4。
+`scripts/lib/parallel-domains.mjs`，共 24 域三类）。**自 2026-12-11 起它是默认测试入口**
+（ci.yml `test` job 与 release.yml `publish` job 均以 `--tier unit,ft` 跑门禁）；
+`scripts/test-tier.mjs` 作为逃生口保留、未删除、零改动（别名 `test:tier:*`），仍是分类
+唯一事实源。分层定义与入口命令见 `docs/testing.md` §1.4。
 
 - **域表三类**：bun-test 类 6 域（worker 池 N=min(CPU,8)，每包子进程、cwd=包根——bun
   只读 cwd 的 bunfig.toml，缺 `[test].preload` 时响应式测试静默空转且照常绿，逐包 cwd

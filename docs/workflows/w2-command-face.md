@@ -46,7 +46,7 @@ run(ctx) {
 
 ## 四、门禁阶梯（复用 W1，逐级）
 
-1. `bun test packages/*` — seam/commands 单测 0 fail；既有断言更新非删除。
+1. `bun run test:unit`（默认=并行 runner `--tier unit`；逃生口 `test:tier:unit` = `node scripts/test-tier.mjs unit`，只 unit 分类；逐包全量另用 `for p in packages/*/; do (cd "$p" && bun test); done`，与逃生口不等价）— seam/commands 单测 0 fail；既有断言更新非删除。
 2. `node scripts/check-capcontract.mjs` — 若新增 wired id：`PASS=20`（W2-0 扩至 20）、#8a/#8b/#10/#14–#16 对账（deny-list/PARAMS/SERVICE/PROJECTED_BY_HAND/通用放行集）；若无能力面变更：确认门禁不回归即可。
 3. **build shipped bundle + fingerprint**（波1 反馈 3，两波重复实证）：先 `bun scripts/build-bridge.mjs` + `bun scripts/build-client.mjs` 并核 `bundle-fingerprint.json`，再跑真机——防 tree-shake 假绿。
 4. `bash scripts/real-client-gate.sh --out ...` — 真机命令项 + `.ans` 数值帧（禁 PNG）；若补的是 account 类，注意 s2-account section 判定（见预防条款）。真机 `.ans` 数值帧断言与面板 grep **必须 locale-complete 或 pin harness scratch 语言**（C4/W5 预防条款 3），否则 locale 切换致 grep 假阴性；裁决人 + 理由入显式豁免区，不静默删。真机前先跑**环境自检 + 孤儿清理 SOP**（`real-client-gate.sh` 默认开 pre/post-check，PID 逐个复核后列 `ORPHAN <pid> <cmd>`，`--skip-env-check` 为显式逃生口）——这是 [W5-CE 条款 5](w5-proof-evidence.md) 的强制步骤，w1a 60→63→37 漂移与 w1b run1 `TUI did not reach composer in 90s` 均由孤儿宿主/mock/tmux 竞争引起，清理后才稳（`025-w1a` §5.4、`025-w1b` §五.2、`025-w1b-review-oldfox.md` §4.2）。孤儿 precheck 命中即 RC=2 fail-loud，勿钓鱼重跑。

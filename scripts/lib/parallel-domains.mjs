@@ -59,11 +59,13 @@ const walk = (dir, out = []) => {
 	return out
 }
 
-const packageDirs = (ROOT) =>
+const allPackageDirs = (ROOT) =>
 	readdirSync(join(ROOT, "packages"), { withFileTypes: true })
-		.filter((d) => d.isDirectory() && existsSync(join(join(ROOT, "packages"), d.name, "package.json")))
+		.filter((d) => d.isDirectory())
 		.map((d) => join(join(ROOT, "packages"), d.name))
 		.sort()
+
+const packageDirs = (ROOT) => allPackageDirs(ROOT).filter((pkg) => existsSync(join(pkg, "package.json")))
 
 const isFt = (file) => {
 	if (FT_NAME.test(file)) return true
@@ -96,6 +98,34 @@ export const classifyFiles = (ROOT) => {
 	}
 	for (const m of Object.values(tiers)) for (const files of m.values()) files.sort((a, b) => a.rel.localeCompare(b.rel))
 	return tiers
+}
+
+// Coverage drift guard: the old per-package `bun test` loop covered EVERY
+// package, but this runner executes only packages named in a bun-test domain.
+// A newly added package with unit/ft tests but no domain entry would be
+// silently skipped. Also cover the blind spot where a new packages/<dir> has
+// tests but NO package.json: classifyFiles only walks manifest-bearing dirs,
+// so such a dir is neither runnable nor otherwise caught. Return the
+// unregistered directory names ([] = in sync).
+export const uncoveredUnitFtPackages = (ROOT) => {
+	const registered = new Set()
+	for (const d of DOMAINS) {
+		if (d.class !== CLASSES.BUN_TEST) continue
+		for (const pkgs of Object.values(d.packages)) for (const pkg of pkgs) registered.add(pkg)
+	}
+	const withManifest = new Set(packageDirs(ROOT))
+	const uncovered = new Set()
+	for (const m of Object.values(classifyFiles(ROOT))) {
+		for (const pkg of m.keys()) {
+			const name = pkg.split("/").pop()
+			if (!registered.has(name)) uncovered.add(name)
+		}
+	}
+	for (const pkg of allPackageDirs(ROOT)) {
+		if (withManifest.has(pkg)) continue
+		if (walk(pkg).some((file) => !E2E_GATED_TESTS.has(file.split("/").pop()))) uncovered.add(pkg.split("/").pop())
+	}
+	return [...uncovered].sort()
 }
 
 // --- registry --------------------------------------------------------------
@@ -243,6 +273,26 @@ function compDomain(name, script) {
 	}
 }
 
+// Tier membership. Explicit domain names, NOT name prefixes: tier names here
+// mean the same as scripts/test-tier.mjs. `e2e` is the two OFFLINE legs that
+// layer runs by default; the live legs (remote-live-smoke, queue-flush-repro)
+// and the agents bun gate are opt-in via DSH_E2E_LIVE=1 / DSH_AGENTS_E2E=1 in
+// test-tier.mjs (`test:tier:e2e`), so they are deliberately NOT in this tier.
+// `families` is the six host family gates, without verifygate. verifygate has
+// no dedicated named entry: the default selection (including test:parallel)
+// includes it; to run it alone use scripts/real-client-gate.sh or
+// --only e2e-family-verifygate.
+const UI_TIER = new Set(["ui-matrix", "ui-text-leak", "ui-agents-mount"])
+const E2E_TIER = new Set(["e2e-flows", "e2e-steer-queue"])
+const FAMILIES_TIER = new Set([
+	"e2e-family-00pack",
+	"e2e-family-10capdomains",
+	"e2e-family-20model",
+	"e2e-family-30account",
+	"e2e-family-40exitcode",
+	"e2e-family-80keymap",
+])
+
 // --- lookup helpers ---------------------------------------------------------
 
 export const domainByName = (name) => DOMAINS.find((d) => d.name === name)
@@ -256,7 +306,10 @@ export const selectDomains = ({ tiers = [], only = [] } = {}) => {
 	const errors = []
 	for (const name of only) if (!domainByName(name)) errors.push(`unknown domain: ${name} (see --list)`)
 	if (errors.length) return { errors, domains: [] }
-	const validTiers = ["unit", "ft", "realhost", "comp"]
+	// ui / e2e / families are explicit NAME SETS from the real-host class;
+	// "realhost" still selects the whole class. They exist so the package.json
+	// test:ui / test:e2e / test:families entries route through this runner.
+	const validTiers = ["unit", "ft", "realhost", "ui", "e2e", "families", "comp"]
 	for (const t of tiers) if (!validTiers.includes(t)) errors.push(`unknown tier: ${t} (${validTiers.join("|")})`)
 	if (errors.length) return { errors, domains: [] }
 	let selected
@@ -265,7 +318,13 @@ export const selectDomains = ({ tiers = [], only = [] } = {}) => {
 		const want = tiers.length ? new Set(tiers) : new Set(["unit", "ft", "realhost"]) // comp is opt-in until WP3b wires it
 		selected = DOMAINS.filter((d) => {
 			if (d.class === CLASSES.BUN_TEST) return want.has(d.tier)
-			if (d.class === CLASSES.REAL_HOST) return want.has("realhost")
+			if (d.class === CLASSES.REAL_HOST) {
+				if (want.has("realhost")) return true
+				if (want.has("ui") && UI_TIER.has(d.name)) return true
+				if (want.has("e2e") && E2E_TIER.has(d.name)) return true
+				if (want.has("families") && FAMILIES_TIER.has(d.name)) return true
+				return false
+			}
 			return want.has("comp")
 		})
 	}

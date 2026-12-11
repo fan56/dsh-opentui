@@ -233,7 +233,7 @@ Note on the @opentui/solid preload and bunfig scope:
   therefore carries both in its `bunfig.toml`; without `[test].preload`,
   `bun test` resolves `"solid-js"` to the SSR build (`dist/server.js`, no-op
   `createEffect`) and reactive tests pass vacuously. Run tests per package
-  (the loop above, same as CI).
+  (the loop above; CI uses the default runner described under Verification gates).
 - A bare `bun test` from the repo root also gets the real runtime (root
   `bunfig.toml` carries `[test].preload`), but it runs all packages in ONE
   process, so cross-package module singletons can contaminate each other
@@ -247,8 +247,9 @@ To rebuild the client bundle that `prepack` ships: `bun scripts/build-client.mjs
 
 CI runs the integrity and test gates: `node scripts/check-capcontract.mjs`
 (22 byte-level/consistency assertions over the generated capability tables),
-per-package `bun test`, `bun run test:ft`, `bun run typecheck:entry` and the
-`^verify:` assembly tests, plus the `pack-cold-start` job (npm pack → fresh
+the default test entry `node scripts/test-parallel.mjs --tier unit,ft`
+(`bun run test:unit` / `test:ft` are its tier aliases), `bun run typecheck:entry`
+and the `^verify:` assembly tests, plus the `pack-cold-start` job (npm pack → fresh
 install → bridge identity → stdio handshake). The real-machine tmux recipe
 (`scripts/real-client-gate.sh`, historically named "verify70") runs **64**
 items against a live TUI; its CI job is opt-in and needs a self-hosted runner

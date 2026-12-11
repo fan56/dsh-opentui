@@ -6,6 +6,11 @@
 
 一条命令看完当前分层：`bun run test:list`（脚本生成，永远是代码的真实归属）。
 
+**默认入口（2026-12-11 起）**：`test:unit` / `test:ft` / `test:ui` / `test:e2e` / `test:families`
+/ `test:all` 指向并行 runner `scripts/test-parallel.mjs`（见 §1.4 的 tier 语义表）；`test:parallel`
+保持不带 `--tier`（默认 unit+ft+realhost 共 18 域）。`scripts/test-tier.mjs` 保留为逃生口
+（别名 `test:tier:*`，含 `test:tier:e2e` 的两条 live opt-in 腿），文件未删除、行为未改。
+
 ---
 
 ## 1. 四层定义
@@ -15,10 +20,17 @@
 | **unit** | 纯函数 / 状态机 / 手造 ctx 的行为 | `bun run test:unit` | 只需 `bun` + 依赖装好 | `0 fail`，**且 0 skip**（env-gated 用例已从本层剔除） | `(fail) <describe> > <test>` + 断言 diff + `N pass / M fail` |
 | **ft** | 真实渲染器（`testRender` / `@opentui/core/testing`）或真实装配（entry→host 的 `verify:` 契约、composer/keymap/面板），不需要网络 | `bun run test:ft` | 只需 `bun` | 同上，0 fail | 同上；帧断言失败会带 `received` 帧内容 |
 | **ui** | 视觉/布局数值：tmux 抓屏 + ANSI 断言（行数、列宽、边框字符、SGR、对比度），几何矩阵 80×24 / 120×34 / 45×30 / 100×45 / 120×52 | `bun run test:ui` | `tmux`、`bun`、`dsh`、可解析的 `@deepseek-ai/dsh-client-connection`；scratch HOME 由真 inproc provisioner 生成 | 每个几何的每条数值断言 `PASS`；退出码 0 | `FAIL <geom> <item> — <数值>`；抓屏留在 `verify/ui-matrix-out/`、`verify/agents-mount-out/`；退出码 1 = 断言失败，2 = 环境缺失 |
-| **e2e** | 真客户端 + 真宿主（scratch `DSH_HOME`）+ 完整用户流程；离线腿用**本地假/mock 模型**，live 腿用真模型 | `bun run test:e2e` | `tmux`、`dsh`、profile；live 腿是显式 opt-in：`DSH_E2E_LIVE=1` + 真实 credentials；`/agents` bun 门是 `DSH_AGENTS_E2E=1` | 离线腿（flows 17 场景 + steer-queue）全 `PASS`；**默认未启用 live 时**，未跑的 live/opt-in/退役腿逐条打印 `NOT RUN`，汇总为 `INCOMPLETE` 而非 `PASS`；显式 `DSH_E2E_LIVE=1` 时 live 腿必须实跑 | 退出码 1 + 失败项原始 detail；退出码 2 = 环境缺失；显式 `DSH_E2E_LIVE=1` 后 live 腿 exit 2、显式 `DSH_AGENTS_E2E=1` 后 agents 门 exit 2 都令 tier 非零（不再绿色 `INCOMPLETE`）；recorded FAIL / crash 优先于 env 原因（先判 exit 1 再判 exit 2）；抓屏在 `verify/*-out/` |
+| **e2e** | 真客户端 + 真宿主（scratch `DSH_HOME`）+ 完整用户流程；`test:e2e` 只跑两个离线腿（本地假/mock 模型） | `bun run test:e2e` | `tmux`、`dsh`、profile | `e2e-flows` + `e2e-steer-queue` 两域全 `PASS` | 退出码 1 + 失败项原始 detail；退出码 2 = 环境缺失；抓屏在 `verify/*-out/` |
 
 环境缺失时 **exit 2 并列出缺项**（`test:ui/e2e: environment missing — NOT RUN (this is not a pass)`）。
 不静默 skip、不把 skip 计为通过。
+
+**`test:e2e` 不响应 opt-in 环境变量**：新入口只选 `e2e-flows` 与 `e2e-steer-queue` 两域，
+`DSH_E2E_LIVE=1`（`remote-live-smoke` / `queue-flush-repro`）与 `DSH_AGENTS_E2E=1`（`agents`
+bun 门）这两条腿**不在其中，设了也不会跑**。需要这两条 opt-in 腿时用逃生口
+`bun run test:tier:e2e`（= `node scripts/test-tier.mjs e2e`）；该旧层的 `NOT RUN` / `INCOMPLETE`
+与显式 opt-in 失败口径见 §5。本表四层语义指 runner 具名入口（§1.4），与 `test-tier.mjs`
+同名的 tier 在「离线腿」口径一致，但 opt-in 腿的驱动方式不同。
 
 ### 1.1 归属规则（`scripts/test-tier.mjs` 实现）
 
@@ -135,13 +147,38 @@ resize、空转录、dock 隐藏、错误态）、按键路由 6 case（`key-rou
 ### 1.4 并行执行层（`scripts/test-parallel.mjs`，2026-12-11 起）
 
 四层定义回答"测什么"；并行层回答"怎么同时跑"。它是**执行编排，不是新的层**：
-不改变任何一层的归属与判绿口径，`scripts/test-tier.mjs` 仍是分类唯一事实源（零改动）。
+不改变任何一层的归属与判绿口径。`scripts/test-tier.mjs` 仍是分类唯一事实源（零改动），
+并作为**逃生口保留、未删除**（别名 `test:tier:*`）；默认测试入口自 2026-12-11 起是本 runner。
 域表与类模型详见 `scripts/lib/parallel-domains.mjs` 头注释与
 [07-testing-architecture.md §7.5](./architecture/07-testing-architecture.md)。
 
-- **入口命令**：`node scripts/test-parallel.mjs`（默认 unit+ft+realhost；comp 需显式
-  `--tier comp`）、`--tier unit,ft`（CI 对比线）、`--only <domain>`（单域抽测）、
-  `--serial-baseline`（落串行基线）、`--list`（打印域表）。
+- **入口命令**：`node scripts/test-parallel.mjs`（不带 `--tier` = 默认选择）、
+  `--tier unit,ft`（CI 门禁线）、`--only <domain>`（单域抽测）、`--serial-baseline`
+  （落串行基线）、`--list`（打印域表）。tier 名与 `scripts/test-tier.mjs` 同名同义；
+  `ui` / `e2e` / `families` 是 real-host 类里的**显式域名集合**，不再按名字前缀取。
+  所有入口（`test:parallel` / `test:unit` / `test:ui` / `test:e2e` / `test:all` 等）
+  都会先跑 build-bridge / build-client 前置（产物为当前时跳过；旧入口不构建）；
+  构建失败让入口以 exit 2 收场（NOT RUN，不是通过）。
+
+  | tier | 选中的域 | 对应 npm 入口 |
+  |---|---|---|
+  | `unit` | 4 个 unit 域（bridge/shell/tui-base/misc） | `test:unit` |
+  | `ft` | 2 个 ft 域（tui-base、shell+panel-kit） | `test:ft` |
+  | `ui` | `ui-matrix`、`ui-text-leak`、`ui-agents-mount` | `test:ui` |
+  | `e2e` | `e2e-flows`、`e2e-steer-queue`（老 e2e 层的默认离线两域） | `test:e2e` |
+  | `families` | `e2e-family-00pack` / `10capdomains` / `20model` / `30account` / `40exitcode` / `80keymap` 六个族（无 verifygate） | `test:families` |
+  | `realhost` | 全部 12 个真宿主域（含 verifygate） | 无单独 npm 入口 |
+  | `comp` | 6 个 comp 域 | 无单独 npm 入口 |
+  | 不带 `--tier`（默认） | `unit` + `ft` + `realhost` = 18 域 | `test:parallel` |
+  | `unit,ft,ui,e2e` | 四层口径 = 11 域（无 families / verifygate） | `test:all` |
+
+- **三条写实说明**：① `test:e2e` 不响应 `DSH_E2E_LIVE=1` / `DSH_AGENTS_E2E=1`，需要
+  `remote-live-smoke`、`queue-flush-repro` 或 agents 门时用 `test:tier:e2e`。
+  ② 不带 `--tier` 的默认（含 `test:parallel`）包含 families 六族与 `e2e-family-verifygate`；
+  机器上有其他 dsh 在用会话时，verifygate 的孤儿进程预检会令该域以 **NOT RUN（退出码 2）**
+  收场，整批不是全绿。③ 上表即 tier 语义与各入口对应关系；verifygate 没有专属具名入口，
+  默认选择（含 `test:parallel`）包含它；需要单独跑时用 `scripts/real-client-gate.sh`
+  或 `--only e2e-family-verifygate`。
 - **域表（24 域，三类）**：bun-test 类 6 域（`unit-bridge` / `unit-shell` /
   `unit-tui-base` / `unit-misc`（i18n+panel-kit 内部两进程）/ `ft-tui-base` /
   `ft-shell-panelkit`（shell+panel-kit 内部两进程））；real-host 互斥类 12 域
@@ -161,14 +198,17 @@ resize、空转录、dock 隐藏、错误态）、按键路由 6 case（`key-rou
 - **两道防线对假绿**：① case 对账——逐域 case 合计与串行基线
   （`--serial-baseline` 落 `.proof/testpar-01/baseline.json`）按层对账，兜 skipIf 类
   假绿；② `verify:` 名字哨兵——凡携带 `verify:` 测试名的文件必须在输出出现
-  `(pass) verify:` 行，否则域红（兜 bunfig 空转）。
+  `(pass) verify:` 行，否则域红（兜 bunfig 空转）；③ **覆盖漂移守卫**——`packages/*`
+  整包（含 `src`）下任何被分类为 unit/ft 的测试文件，其包必须登记在某个 bun-test 域里；
+  无 `package.json` 的新目录里出现 unit/ft 测试同样判红并报出目录名，执行前直接判红
+  （老入口的逐包循环不会静默漏包，runner 用此守卫补上同样的保证）。
 - **结果与退出码**：逐域 JSON 聚合为 `.proof/testpar-01/parallel-report.json` +
   `run-<ts>/timeline.jsonl`（互斥 / barrier 证据）；0=全绿 / 1=失败 / 2=环境缺失
   （NOT RUN 不算过）。
-- **CI 对比线**：ci.yml `test-parallel` job——ubuntu 单平台、`--tier unit,ft`
-  （bun-test 类域；comp/ui/e2e 域需要 tmux / 全局 dsh / registry，hosted runner 没有）、
-  `continue-on-error: true`，upload 报告 artifact 保留 7 天。它是对比线不是门禁，
-  转正另议；详见 §3。
+- **CI 门禁线**：ci.yml `test` job（macos+ubuntu 矩阵）与 release.yml `publish` job 均以
+  `node scripts/test-parallel.mjs --tier unit,ft` 为默认测试步骤，替代原逐包串跑 + `test:ft`；
+  check-capcontract / 两处 typecheck / `^verify:` 过滤步原样保留。报告和 timeline 上传
+  artifact（retention 7 天）。原独立 `test-parallel` 对比 job 已移除；详见 §3。
 
 ---
 
@@ -190,21 +230,22 @@ resize、空转录、dock 隐藏、错误态）、按键路由 6 case（`key-rou
 
 ## 3. CI 接线
 
-- `.github/workflows/ci.yml` 的 `test` job：`pnpm install` → 逐包 `bun test`（全量）→
-  `bun run typecheck:entry` → `bun test -t '^verify:'` → **新增 `bun run test:ft`**。
-  `test:ft` 把 ft 契约显式命名，避免"全量绿但没人知道 ft 覆盖了什么"。
+- `.github/workflows/ci.yml` 的 `test` job（macos+ubuntu 矩阵）：`pnpm install` →
+  `node scripts/test-parallel.mjs --tier unit,ft`（默认测试入口，替代原逐包串跑 +
+  `test:ft`）→ `bun run typecheck:entry` → bridge `bun run typecheck` →
+  `bun test -t '^verify:'`。check-capcontract / 两处 typecheck / `^verify:` 各步原样保留；
+  并行报告与 timeline 以 artifact 上传。`release.yml` publish job 同序替换。
 - `test:ui` / `test:e2e` **不在 hosted runner 上跑**：没有 tmux、没有全局 `dsh`/profile、
   没有 provider key。已有的 self-hosted `real-client` job 保持 opt-in
   （仓库变量 `DSH_REAL_CLIENT_GATE=true` + `dsh-profile` 标签 + 同仓 PR/workflow_dispatch）。
 - **CI 不跑 ≠ 未通过，CI 不跑也 ≠ 通过**。ui/e2e 的结论只能来自本地（或 self-hosted）实跑；
   hosted CI 的绿色只覆盖 unit + ft + typecheck。跳过的 job 不构成证据。
-- 新增脚本不会让 CI 变红：`test:unit/test:ft` 只依赖 node + bun（runner 自带），
-  `test:ui/test:e2e` 不在 CI 调用链上。
-- **并行对比线**（2026-12-11 起）：`test-parallel` job——ubuntu 单平台，
-  `node scripts/test-parallel.mjs --tier unit,ft`，`continue-on-error: true`，
-  upload `parallel-report.json` / `timeline.jsonl`（retention 7 天）。stub 步骤与
-  `test` job 同源；runner 自带 build-bridge / build-client 前置，无独立 build 步。
-  它是对比线不是门禁（转正另议），红不阻塞 PR；详见 §1.4。
+- 新增脚本不会让 CI 变红：`test:unit`/`test:ft` 只依赖 node + bun（runner 自带），
+  `test:ui`/`test:e2e` 不在 CI 调用链上。
+- **并行线转正**（2026-12-11 起）：原独立 `test-parallel` 对比 job（`continue-on-error: true`）
+  已移除，unit+ft 并入 `test` job 必过门；stub 步骤仍与 `test` job 同源，runner 自带
+  build-bridge / build-client 前置。逃生口 `scripts/test-tier.mjs` 与 `test:tier:*`
+  别名未删除；详见 §1.4。
 
 ---
 
@@ -217,13 +258,14 @@ resize、空转录、dock 隐藏、错误态）、按键路由 6 case（`key-rou
 3. **ft 覆盖集中 tui-base**：`packages/shell` 没有 renderer 级测试，客户端协议的"真帧"路径
    只由 e2e 覆盖。
 4. **e2e 的 live 腿依赖真实模型**：输出受模型/网络影响，断言以回执行文本为主，存在 flake 风险。
-   因此 live 腿是显式 opt-in（`DSH_E2E_LIVE=1`），默认 `bun run test:e2e` 不跑；该命令的默认
-   基线是本地 flows（17 场景、本地假模型）+ steer-queue-repro（本地 mock LLM，已移出 live 开关）。
+   具名入口 `bun run test:e2e` 只跑本地 flows（17 场景、本地假模型）+ steer-queue-repro
+   （本地 mock LLM）两个离线腿，不读 `DSH_E2E_LIVE` / `DSH_AGENTS_E2E`；要跑 live 腿
+   （`remote-live-smoke` / `queue-flush-repro`）或 agents 门用 `bun run test:tier:e2e`。
    旧 podman 容器套件已于 025-w3-2 下线（ADR-0013），容器槽记 NOT RUN、不计绿；现行 e2e 覆盖
    由 host families（`e2e/families/`）+ verify70 真机配方（实 64 项）+ 单测 / CI pack gate 接管
-   （同 §1.2 与 §5）。key 失效（401/429/5xx/timeout）记为 ENV / `NOT RUN` —— 默认不把整层打红，
+   （同 §1.2 与 §5）。逃生口里 key 失效（401/429/5xx/timeout）记为 ENV / `NOT RUN` —— 默认不把整层打红，
    但绝不标为 PASS；runner 逐条打印 `SKIP ... NOT RUN: 原因`，默认汇总用 `INCOMPLETE`。
-   显式 `DSH_E2E_LIVE=1` 时 live 腿 exit 2、显式 `DSH_AGENTS_E2E=1` 时 agents 门
+   在逃生口中显式 `DSH_E2E_LIVE=1` 时 live 腿 exit 2、显式 `DSH_AGENTS_E2E=1` 时 agents 门
    exit 2 均令 tier 非零；recorded FAIL / crash 先于 env 原因判定（见 §5）。
 5. **Windows 不支持 ui/e2e**：tmux 依赖使其只能在 macOS/Linux 跑；unit/ft 跨平台。
 6. **对比度只测默认主题**：`ui-matrix` 用主题默认 fg/bg 计算 WCAG 比值，主题切换后的对比度
@@ -239,9 +281,12 @@ resize、空转录、dock 隐藏、错误态）、按键路由 6 case（`key-rou
 | 1 | 有断言失败（测试/脚本自身红） |
 | 2 | 环境缺失（缺 tmux/dsh/profile，或 `DSH_E2E_LIVE=1` 时缺 credentials）；**不是通过**。显式 `DSH_E2E_LIVE=1` 后 live 腿 exit 2、显式 `DSH_AGENTS_E2E=1` 后 agents 门 exit 2 都透传为 tier 非零；但 recorded 产品 FAIL / crash 优先，先判 exit 1 |
 
-`bun run test:all` 依次跑 unit → ft → ui → e2e，任一层红即整体红；`failed` 合成
+`bun run test:tier:all`（逃生口）依次跑 unit → ft → ui → e2e，任一层红即整体红；`failed` 合成
 保留第一个非零（产品 FAIL = 1 优先，后续 exit 2 不覆盖），所有腿仍全部实跑。
-e2e 的 live 腿默认就不跑（opt-in `DSH_E2E_LIVE=1`），离线腿（flows 17 场景 +
+并行入口 `bun run test:all` 现在映射 `--tier unit,ft,ui,e2e`（四层共 11 域，不含 families /
+verifygate），退出码口径见 §1.4；不带 `--tier` 的默认全量（18 域，含 families + verifygate）
+属于 `test:parallel`。以下退出口径描述的是保留未删的 `test-tier.mjs`：
+`test:tier:e2e` 的 live 腿默认就不跑（opt-in `DSH_E2E_LIVE=1`），离线腿（flows 17 场景 +
 steer-queue）始终跑。凡有未跑的 opt-in / 退役腿，runner 逐条打印 `SKIP ... NOT RUN: 原因`；
 **默认未启用 live 时**以 `test:<tier>: INCOMPLETE — N leg(s) NOT RUN ...; NOT a full PASS`
 收尾（退出码仍为 0，保持默认确定性跑批不红）；**显式 `DSH_E2E_LIVE=1` 时**，live 腿

@@ -40,7 +40,9 @@
 ### 步骤 4 — 机器门禁阶梯（逐级，红即停）
 
 ```
-bun test packages/*                          # 单测：0 fail；既有断言零删除
+bun run test:unit                            # 单测（默认=并行 runner --tier unit）：0 fail；既有断言零删除
+                                             # 逃生口 test:tier:unit = node scripts/test-tier.mjs unit（只 unit 分类）；
+                                             # 逐包全量另用 for p in packages/*/; do (cd "$p" && bun test); done（两者不等价）
 node scripts/check-capcontract.mjs           # 契约门禁：PASS=14 NOT_RUN=0 FAIL=0
 bash scripts/real-client-gate.sh --out ...   # 真机配方：exit 0 / REAL_CLIENT_GATE_PASS
 npm pack --dry-run + ci.yml Pack job         # pack 冷启动握手
