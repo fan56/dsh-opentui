@@ -196,15 +196,17 @@ resize、空转录、dock 隐藏、错误态）、按键路由 6 case（`key-rou
   unit-shell / bridge smoke 域读该产物 ⇒ 00pack 排 real-host 类首位，其运行窗内
   bun-test worker 不放行（timeline 可证）。
 - **两道防线对假绿**：① case 对账——逐域 case 合计与串行基线
-  （`--serial-baseline` 落 `.proof/testpar-01/baseline.json`）按层对账，兜 skipIf 类
+  （`--serial-baseline` 落 `run-<ts>/baseline.json`，根路径 `baseline.json` 只留指向
+  最新一次的 pointer——issue #67：连续运行互不覆盖）按层对账，兜 skipIf 类
   假绿；② `verify:` 名字哨兵——凡携带 `verify:` 测试名的文件必须在输出出现
   `(pass) verify:` 行，否则域红（兜 bunfig 空转）；③ **覆盖漂移守卫**——`packages/*`
   整包（含 `src`）下任何被分类为 unit/ft 的测试文件，其包必须登记在某个 bun-test 域里；
   无 `package.json` 的新目录里出现 unit/ft 测试同样判红并报出目录名，执行前直接判红
   （老入口的逐包循环不会静默漏包，runner 用此守卫补上同样的保证）。
-- **结果与退出码**：逐域 JSON 聚合为 `.proof/testpar-01/parallel-report.json` +
+- **结果与退出码**：逐域 JSON 聚合为 `run-<ts>/parallel-report.json`（根路径
+  `parallel-report.json` 只留指向最新一次的 pointer，issue #67）+
   `run-<ts>/timeline.jsonl`（互斥 / barrier 证据）；0=全绿 / 1=失败 / 2=环境缺失
-  （NOT RUN 不算过）。
+  （NOT RUN 不算过；bun-test 域内 bun 子进程 exit 2 同口径记 NOT RUN，issue #66）。
 - **CI 门禁线**：ci.yml `test` job（macos+ubuntu 矩阵）与 release.yml `publish` job 均以
   `node scripts/test-parallel.mjs --tier unit,ft` 为默认测试步骤，替代原逐包串跑 + `test:ft`；
   check-capcontract / 两处 typecheck / `^verify:` 过滤步原样保留。报告和 timeline 上传

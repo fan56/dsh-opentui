@@ -42,8 +42,11 @@ import {
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..")
 const PROOF = join(ROOT, ".proof", "testpar-01")
-const REPORT_PATH = join(PROOF, "parallel-report.json")
-const BASELINE_PATH = join(PROOF, "baseline.json")
+// Issue #67: the full report/baseline live INSIDE the timestamped run dir, so
+// consecutive runs never overwrite each other. The fixed root paths hold only
+// a small pointer file naming the latest run's artifact (CI uploads both).
+const REPORT_POINTER_PATH = join(PROOF, "parallel-report.json")
+const BASELINE_POINTER_PATH = join(PROOF, "baseline.json")
 const BUN = process.env.BUN || "bun"
 const STDERR_TAIL = 2000
 
@@ -65,6 +68,34 @@ const commandExists = (cmd) => {
 }
 
 const sha256 = (file) => createHash("sha256").update(readFileSync(file)).digest("hex")
+
+// Pointer file at the fixed root path: the ONLY state a run leaves outside
+// its own run dir (issue #67). `latest` is repo-relative so the file stays
+// readable from the repo root regardless of absolute paths.
+const writePointer = (pointerPath, targetAbs, extra = {}) => {
+	mkdirSync(PROOF, { recursive: true })
+	writeFileSync(
+		pointerPath,
+		`${JSON.stringify({ latest: relative(ROOT, targetAbs), ...extra }, null, 2)}\n`,
+	)
+}
+
+// Newest run dir carrying a baseline.json (run-<ts> names sort chronologically).
+// Falls back to the legacy fixed path for baselines written before issue #67.
+const latestBaselinePath = () => {
+	let entries
+	try {
+		entries = readdirSync(PROOF, { withFileTypes: true })
+	} catch {
+		entries = []
+	}
+	const runs = entries
+		.filter((e) => e.isDirectory() && /^run-/.test(e.name) && existsSync(join(PROOF, e.name, "baseline.json")))
+		.map((e) => e.name)
+		.sort()
+	if (runs.length) return join(PROOF, runs[runs.length - 1], "baseline.json")
+	return existsSync(BASELINE_POINTER_PATH) ? BASELINE_POINTER_PATH : null
+}
 
 const newestMtime = (dir, out = 0) => {
 	let entries
@@ -675,13 +706,16 @@ const printSummary = (results) => {
 
 // Case reconciliation helper (preregistered ⑤): if a serial baseline exists,
 // print per-domain/per-tier deltas. Evidence only — does not change exit.
+// Reads the NEWEST baseline across run dirs (issue #67: baselines live in
+// their run dir; the fixed root path only points at the latest one).
 const reconcile = (results) => {
-	if (!existsSync(BASELINE_PATH)) return
+	const baselinePath = latestBaselinePath()
+	if (!baselinePath) return
 	let baseline
 	try {
-		baseline = JSON.parse(readFileSync(BASELINE_PATH, "utf8"))
+		baseline = JSON.parse(readFileSync(baselinePath, "utf8"))
 	} catch {
-		console.log("reconcile: baseline.json unreadable — skipped")
+		console.log(`reconcile: ${relative(ROOT, baselinePath)} unreadable — skipped`)
 		return
 	}
 	console.log("\n== case reconciliation vs baseline.json ==")
@@ -715,6 +749,19 @@ const main = async () => {
 		return 2
 	}
 
+	// Run dir FIRST (issue #67): every artifact this run writes — report,
+	// baseline, timeline, guard evidence — lands here; nothing at the fixed
+	// root paths is ever overwritten.
+	const started = now()
+	const ts = iso(started).replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z")
+	runDir = join(PROOF, `run-${ts}`)
+	// Two runs inside the same second must not share a dir (issue #67: a run
+	// dir is write-once evidence). Suffix -2, -3, ... sorts after the base name.
+	for (let n = 2; existsSync(runDir); n++) runDir = join(PROOF, `run-${ts}-${n}`)
+	mkdirSync(runDir, { recursive: true })
+	console.log(`test-parallel: ${domains.length} domain(s) -> ${relative(ROOT, runDir)}`)
+	tl("run-start", { mode: opts.serialBaseline ? "serial-baseline" : "parallel", domains: domains.map((d) => d.name) })
+
 	// Coverage drift guard: the old per-package `bun test` loop could not miss
 	// a package; this registry can. Red before any domain executes if a package
 	// carrying unit/ft tests is not named in any bun-test domain.
@@ -723,9 +770,9 @@ const main = async () => {
 		console.error(`test-parallel: coverage drift — package(s) with unit/ft tests not registered in any bun-test domain: ${uncovered.join(", ")}`)
 		// Leave artifact evidence even on this pre-execution failure so CI's
 		// parallel-report.json upload still explains why no domains ran.
-		mkdirSync(PROOF, { recursive: true })
+		const guardReportPath = join(runDir, "parallel-report.json")
 		writeFileSync(
-			REPORT_PATH,
+			guardReportPath,
 			`${JSON.stringify(
 				{
 					ts: iso(now()),
@@ -739,15 +786,9 @@ const main = async () => {
 				2,
 			)}\n`,
 		)
+		writePointer(REPORT_POINTER_PATH, guardReportPath, { guard: "coverage-drift", exit: 1 })
 		return 1
 	}
-
-	const started = now()
-	const ts = iso(started).replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z")
-	runDir = join(PROOF, `run-${ts}`)
-	mkdirSync(runDir, { recursive: true })
-	console.log(`test-parallel: ${domains.length} domain(s) -> ${relative(ROOT, runDir)}`)
-	tl("run-start", { mode: opts.serialBaseline ? "serial-baseline" : "parallel", domains: domains.map((d) => d.name) })
 
 	if (!preflightDeps()) {
 		tl("run-end", { exit: 2 })
@@ -803,8 +844,9 @@ const main = async () => {
 		}
 		const all = { cases: 0, pass: 0, fail: 0, skip: 0, files: 0 }
 		for (const t of Object.values(byTier)) for (const k of Object.keys(all)) all[k] += t[k]
+		const baselinePath = join(runDir, "baseline.json")
 		writeFileSync(
-			BASELINE_PATH,
+			baselinePath,
 			`${JSON.stringify(
 				{
 					ts: iso(started),
@@ -817,25 +859,29 @@ const main = async () => {
 				2,
 			)}\n`,
 		)
-		console.log(`baseline written: ${relative(ROOT, BASELINE_PATH)}`)
+		writePointer(BASELINE_POINTER_PATH, baselinePath, { ts: iso(started), mode: "serial" })
+		console.log(`baseline written: ${relative(ROOT, baselinePath)}`)
 	}
 
-	const report = {
-		ts: iso(started),
-		finishedAt: iso(finished),
-		mode: opts.serialBaseline ? "serial-baseline" : "parallel",
-		runDir: relative(ROOT, runDir),
-		selection: { tiers: opts.tiers, only: opts.only },
-		workers: ctx.workers,
-		domains: results,
-		totals,
-		barrier: timeline.filter((e) => e.event.startsWith("barrier-")),
-		timeline,
-		exit,
-	}
-	writeFileSync(REPORT_PATH, `${JSON.stringify(report, null, 2)}\n`)
-	tl("run-end", { exit })
-	console.log(`report: ${relative(ROOT, REPORT_PATH)}`)
+const report = {
+	ts: iso(started),
+	finishedAt: iso(finished),
+	mode: opts.serialBaseline ? "serial-baseline" : "parallel",
+	runDir: relative(ROOT, runDir),
+	selection: { tiers: opts.tiers, only: opts.only },
+	workers: ctx.workers,
+	domains: results,
+	totals,
+	barrier: timeline.filter((e) => e.event.startsWith("barrier-")),
+	timeline,
+	exit,
+}
+const reportPath = join(runDir, "parallel-report.json")
+writeFileSync(reportPath, `${JSON.stringify(report, null, 2)}\n`)
+writePointer(REPORT_POINTER_PATH, reportPath, { ts: report.ts, mode: report.mode, exit })
+tl("run-end", { exit })
+console.log(`report: ${relative(ROOT, reportPath)}`)
+console.log(`latest pointer: ${relative(ROOT, REPORT_POINTER_PATH)}`)
 	if (exit === 0) console.log("test-parallel: PASS")
 	else if (exit === 1) console.error("test-parallel: FAILED")
 	else console.log("test-parallel: INCOMPLETE — NOT RUN present (not a full pass)")
