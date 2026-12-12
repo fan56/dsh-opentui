@@ -96,7 +96,13 @@ export const classifyFiles = (ROOT) => {
 			tiers[tier].get(pkg).push({ abs: file, rel: relative(pkg, file), verify: hasVerifyNames(file) })
 		}
 	}
-	for (const m of Object.values(tiers)) for (const files of m.values()) files.sort((a, b) => a.rel.localeCompare(b.rel))
+	// Deterministic code-point order (review of #90, P3-1b): localeCompare is
+	// ICU/locale dependent, and the ft part-split ({ part: [k, n] } keeps
+	// indices of THIS sorted order) could silently move files between parts
+	// on a machine with a different locale — shifting per-domain case counts.
+	// Plain </> on strings is pure code-point order: identical partition on
+	// every machine, no ICU involved.
+	for (const m of Object.values(tiers)) for (const files of m.values()) files.sort((a, b) => (a.rel < b.rel ? -1 : a.rel > b.rel ? 1 : 0))
 	return tiers
 }
 
@@ -111,7 +117,9 @@ export const uncoveredUnitFtPackages = (ROOT) => {
 	const registered = new Set()
 	for (const d of DOMAINS) {
 		if (d.class !== CLASSES.BUN_TEST) continue
-		for (const pkgs of Object.values(d.packages)) for (const pkg of pkgs) registered.add(pkg)
+		// Package entries may be strings or { pkg, part } file-part specs
+		// (issue #73) — the guard checks PACKAGE coverage either way.
+		for (const pkgs of Object.values(d.packages)) for (const e of pkgs) registered.add(typeof e === "string" ? e : e.pkg)
 	}
 	const withManifest = new Set(packageDirs(ROOT))
 	const uncovered = new Set()
@@ -160,7 +168,25 @@ export const DOMAINS = [
 	bunDomain("unit-tui-base", "unit", { unit: ["tui-base"] }),
 	// unit-misc: two internal subprocesses (i18n + panel-kit), aggregated.
 	bunDomain("unit-misc", "unit", { unit: ["i18n", "panel-kit"] }),
-	bunDomain("ft-tui-base", "ft", { ft: ["tui-base"] }),
+	// ft-tui-base split into three file-part sub-domains (issue #73): the
+	// single domain was the parallel wall-clock ceiling (~56-58s, 439 cases).
+	// A package entry may be a string (whole tier file list) or
+	// { pkg, part: [k, n] }: keep the classifier's sorted file list where
+	// index % n === k. Parts k = 0..n-1 across sibling domains always
+	// partition the package's files completely — no explicit file lists, so a
+	// newly added test file is covered by exactly one part and an empty part
+	// trips the runner's empty-domain guard. Placed where the old domain sat:
+	// the +2 shift of downstream ordinals moves the computed ui/comp/agents
+	// PORT bands. Port safety rests SOLELY on every port-binding domain
+	// living in the real-host+comp serial mutex chain (N=1, never mutually
+	// concurrent — test-parallel.mjs runs real-host and comp on ONE chain);
+	// bun-test domains bind no ports at all. Band base spacing (200) is NOT a
+	// guarantee: at the current ordinals the comp max port (18850) and the
+	// agents-mount port (18922) are only 72 apart — never justify a port-
+	// binding domain OUTSIDE the mutex chain with band arithmetic.
+	bunDomain("ft-tui-base-1", "ft", { ft: [{ pkg: "tui-base", part: [0, 3] }] }),
+	bunDomain("ft-tui-base-2", "ft", { ft: [{ pkg: "tui-base", part: [1, 3] }] }),
+	bunDomain("ft-tui-base-3", "ft", { ft: [{ pkg: "tui-base", part: [2, 3] }] }),
 	// ft-shell-panelkit: two internal subprocesses (shell + panel-kit).
 	bunDomain("ft-shell-panelkit", "ft", { ft: ["shell", "panel-kit"] }),
 
@@ -273,8 +299,14 @@ export const DOMAINS = [
 	// LIVE LEGS ARE LOCAL-ONLY for now: they need real provider credentials
 	// and CI wiring for those secrets is out of scope (needs an owner decision
 	// on secret transport) — do not assume they can run on hosted CI.
-	// Appended at the registry END: shardOf() ordinals of the existing domains
-	// (and their computed port bands) must not shift.
+	// Appended at the registry END (issue #75). Issue #73 relaxed the old
+	// "appended at END so shardOf() ordinals of the existing domains (and
+	// their computed port bands) must not shift" invariant: mid-registry
+	// inserts DO shift downstream ordinals/computed ports, which is safe
+	// because port safety rests solely on the real-host+comp serial mutex
+	// chain (never mutually concurrent) — not on ordinal stability. The legs
+	// stay appended at the END so the always-on registry (and the default
+	// selection's execute order) is untouched.
 	{
 		name: "e2e-live-smoke",
 		class: CLASSES.REAL_HOST,

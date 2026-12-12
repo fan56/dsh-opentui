@@ -294,9 +294,19 @@ const runBunDomain = async (domain, { classified }) => {
 	const groups = []
 	for (const [tier, pkgNames] of Object.entries(domain.packages)) {
 		for (const pkgName of pkgNames) {
-			const pkg = join(ROOT, "packages", pkgName)
-			const files = classified[tier].get(pkg) || []
-			if (files.length) groups.push({ tier, pkgName, pkg, files })
+			// Package entry: "name" (whole tier file list) or { pkg, part: [k, n] }
+			// (issue #73): keep the sorted list's indices i % n === k. Sibling
+			// parts k = 0..n-1 partition the package's files completely, so a new
+			// file is always covered by exactly one part; an empty part falls
+			// through to the empty-domain guard below.
+			const spec = typeof pkgName === "string" ? { pkg: pkgName } : pkgName
+			const pkg = join(ROOT, "packages", spec.pkg)
+			let files = classified[tier].get(pkg) || []
+			if (spec.part) {
+				const [k, n] = spec.part
+				files = files.filter((_, i) => i % n === k)
+			}
+			if (files.length) groups.push({ tier, pkgName: spec.pkg, pkg, files })
 		}
 	}
 	const started = now()
@@ -657,7 +667,12 @@ const listDomains = () => {
 	for (const d of DOMAINS) {
 		const detail =
 			d.class === CLASSES.BUN_TEST
-				? `${d.tier}: ${Object.entries(d.packages).map(([t, ps]) => `${t} ${ps.join("+")}`).join(", ")}`
+				? `${d.tier}: ${Object.entries(d.packages)
+						.map(
+							([t, ps]) =>
+								`${t} ${ps.map((p) => (typeof p === "string" ? p : `${p.pkg}{part=${p.part[0]}/${p.part[1]}}`)).join("+")}`,
+						)
+						.join(", ")}`
 				: d.command
 					? `${d.command.cmd} ${d.command.args.join(" ")}${d.barrier ? "  [BARRIER]" : ""}`
 					: "placeholder (WP3b)"
@@ -807,9 +822,21 @@ const reconcile = (results, { baselinePath, enforce, selected }) => {
 	// Per-domain rows (baseline.domains ∩ this run). Domains outside the
 	// intersection are skipped: partial --only runs and run-dir baselines that
 	// cover other classes must not red against a unit/ft repo baseline.
+	// Reverse check (review of #90, P3-1a): the mirror direction — a run's
+	// bun-test domain with NO baseline key — must not degrade silently either
+	// (a renamed/split domain would otherwise skip reconciliation forever).
+	// WARN, not red: the --serial-baseline run that PRODUCES the updated
+	// baseline is exactly the run whose domains are missing from the old
+	// baseline, and serial-baseline mode must stay exit 0 (docs/testing.md §1.4).
 	for (const r of results) {
 		const exp = baseline.domains?.[r.name]?.cases
-		if (exp === undefined) continue
+		if (exp === undefined) {
+			if (r.class === CLASSES.BUN_TEST)
+				console.log(
+					`  WARN: domain ${r.name} missing from baseline — renamed/split? Reconcile skipped for it; update via --serial-baseline + PR (docs/testing.md §1.4)`,
+				)
+			continue
+		}
 		row(r.name, exp, r.cases || 0)
 	}
 	// Per-tier rows ("按层" numbers, issue #74): enforced only when the
