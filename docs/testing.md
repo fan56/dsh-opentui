@@ -9,7 +9,7 @@
 
 **默认入口（2026-12-11 起）**：`test:unit` / `test:ft` / `test:ui` / `test:e2e` / `test:families`
 / `test:all` 指向并行 runner `scripts/test-parallel.mjs`（见 §1.4 的 tier 语义表）；`test:parallel`
-保持不带 `--tier`（默认 unit+ft+realhost 共 18 域）。`scripts/test-tier.mjs` 保留为逃生口
+保持不带 `--tier`（默认 unit+ft+realhost 共 18 域，env 未设 opt-in 腿不选入——issue #75）。`scripts/test-tier.mjs` 保留为逃生口
 （别名 `test:tier:*`，含 `test:tier:e2e` 的两条 live opt-in 腿），文件未删除、行为未改。
 
 ---
@@ -168,13 +168,17 @@ resize、空转录、dock 隐藏、错误态）、按键路由 6 case（`key-rou
   | `ui` | `ui-matrix`、`ui-text-leak`、`ui-agents-mount` | `test:ui` |
   | `e2e` | `e2e-flows`、`e2e-steer-queue`（老 e2e 层的默认离线两域） | `test:e2e` |
   | `families` | `e2e-family-00pack` / `10capdomains` / `20model` / `30account` / `40exitcode` / `80keymap` 六个族（无 verifygate） | `test:families` |
-  | `realhost` | 全部 12 个真宿主域（含 verifygate） | 无单独 npm 入口 |
+  | `realhost` | 全部 12 个真宿主域（含 verifygate）+ 3 个 opt-in 门控腿（见下） | 无单独 npm 入口 |
   | `comp` | 6 个 comp 域 | 无单独 npm 入口 |
-  | 不带 `--tier`（默认） | `unit` + `ft` + `realhost` = 18 域 | `test:parallel` |
-  | `unit,ft,ui,e2e` | 四层口径 = 11 域（无 families / verifygate） | `test:all` |
+  | 不带 `--tier`（默认） | `unit` + `ft` + `realhost` = 18 域（env 未设时；opt-in 腿另计） | `test:parallel` |
+  | `unit,ft,ui,e2e` | 四层口径 = 11 域（无 families / verifygate；opt-in 腿另计） | `test:all` |
 
-- **三条写实说明**：① `test:e2e` 不响应 `DSH_E2E_LIVE=1` / `DSH_AGENTS_E2E=1`，需要
-  `remote-live-smoke`、`queue-flush-repro` 或 agents 门时用 `test:tier:e2e`。
+- **三条写实说明**：① `test:e2e`（并行 runner）响应 opt-in 门控域（issue #75）：
+  `DSH_E2E_LIVE=1` 时 `e2e`/`realhost` 选择额外选入 `e2e-live-smoke`（remote-live-smoke）与
+  `e2e-queue-flush`（queue-flush-repro），`DSH_AGENTS_E2E=1` 时选入 `e2e-agents-gate`
+  （`packages/shell/test/agents-mount-client.test.ts`）。**env 未设时这些域不选入**——不是
+  NOT RUN、不影响退出码，runner 只打一行提示；显式 `--only` 一个未开门的腿是用法错误
+  （exit 2）。live 腿需要真实 provider 凭据，**暂本地专用**（CI 凭据接线范围外）。
   ② 不带 `--tier` 的默认（含 `test:parallel`）包含 families 六族与 `e2e-family-verifygate`；
   机器上有其他 dsh 在用会话时，verifygate 的孤儿进程预检会令该域以 **NOT RUN（退出码 2）**
   收场，整批不是全绿。③ 上表即 tier 语义与各入口对应关系；verifygate 没有专属具名入口，
@@ -196,18 +200,32 @@ resize、空转录、dock 隐藏、错误态）、按键路由 6 case（`key-rou
 - **00-pack-gate 全局 barrier**：`e2e-family-00pack` 经 prepack 重建 `dist/bridge`，而
   unit-shell / bridge smoke 域读该产物 ⇒ 00pack 排 real-host 类首位，其运行窗内
   bun-test worker 不放行（timeline 可证）。
-- **两道防线对假绿**：① case 对账——逐域 case 合计与串行基线
+- **两道防线对假绿**：① case 对账——逐域 / 按层 case 合计与基线对账
   （`--serial-baseline` 落 `run-<ts>/baseline.json`，根路径 `baseline.json` 只留指向
-  最新一次的 pointer——issue #67：连续运行互不覆盖）按层对账，兜 skipIf 类
+  最新一次的 pointer——issue #67：连续运行互不覆盖），兜 skipIf 类
   假绿；② `verify:` 名字哨兵——凡携带 `verify:` 测试名的文件必须在输出出现
   `(pass) verify:` 行，否则域红（兜 bunfig 空转）；③ **覆盖漂移守卫**——`packages/*`
   整包（含 `src`）下任何被分类为 unit/ft 的测试文件，其包必须登记在某个 bun-test 域里；
   无 `package.json` 的新目录里出现 unit/ft 测试同样判红并报出目录名，执行前直接判红
   （老入口的逐包循环不会静默漏包，runner 用此守卫补上同样的保证）。
+- **仓库内基线（issue #74）**：`scripts/parallel-baseline.json` 提交进仓库——按层
+  （unit/ft）与逐域的串行 case 数（只要数字）。runner 在每次非 `--serial-baseline`
+  运行时对账，基线读取优先级 = 显式 `--baseline <path>` > 仓库内基线 > 最新
+  `run-<ts>/baseline.json`；对账打印 期望/实际/delta 对照表，**对不上即判红（exit 1）**
+  （仅 `--serial-baseline` 模式例外——那是在生成下一份基线，漂移只作证据不改退出码）。
+  数字用 bun 的 "Ran N tests" 总数：skip 计入 N，故 skipIf 在不同机器上翻转
+  pass↔skip 不改变总数，本机串行基线对 CI（ubuntu/macos）同样有效。
+  **基线更新留痕规则**：
+  1. 本地 `node scripts/test-parallel.mjs --serial-baseline --tier unit,ft` 生成新数字；
+  2. 人工核对输出（pass/fail/skip 分布、域清单无异常）；
+  3. PR 更新 `scripts/parallel-baseline.json`，**commit message 必须注明串行 run 证据**
+     （run 目录路径 / 退出码 / 总 case 数）。
+  禁止只改数字不留证据；对账红了先查漂移原因（静默 skipIf、缺产物、真空转），
+  确认是合理用例增减后再走上述流程更新基线。
 - **结果与退出码**：逐域 JSON 聚合为 `run-<ts>/parallel-report.json`（根路径
   `parallel-report.json` 只留指向最新一次的 pointer，issue #67）+
-  `run-<ts>/timeline.jsonl`（互斥 / barrier 证据）；0=全绿 / 1=失败 / 2=环境缺失
-  （NOT RUN 不算过；bun-test 域内 bun 子进程 exit 2 同口径记 NOT RUN，issue #66）。
+  `run-<ts>/timeline.jsonl`（互斥 / barrier 证据）；0=全绿 / 1=失败 / 2=usage error 或
+  环境缺失（NOT RUN 不算过；bun-test 域内 bun 子进程 exit 2 同口径记 NOT RUN，issue #66）。
   已知 exit 2 来源：`packages/shell/test/fresh-home-provision.test.ts:172` 在
   测试锁竞争（holder alive）时主动 `process.exit(2)`——这是环境竞争被 NOT RUN
   口径收编，不是 flake，也不是产品失败，排查时勿误判。
@@ -238,7 +256,8 @@ resize、空转录、dock 隐藏、错误态）、按键路由 6 case（`key-rou
 
 - `.github/workflows/ci.yml` 的 `test` job（macos+ubuntu 矩阵）：`pnpm install` →
   `node scripts/test-parallel.mjs --tier unit,ft`（默认测试入口，替代原逐包串跑 +
-  `test:ft`）→ `bun run typecheck:entry` → bridge `bun run typecheck` →
+  `test:ft`；CI 上没有 run-dir 基线，对账自动落用仓库内 `scripts/parallel-baseline.json`，
+  case 漂移即红——issue #74）→ `bun run typecheck:entry` → bridge `bun run typecheck` →
   `bun test -t '^verify:'`。check-capcontract / 两处 typecheck / `^verify:` 各步原样保留；
   并行报告与 timeline 以 artifact 上传。`release.yml` publish job 同序替换。
 - `test:ui` / `test:e2e` **不在 hosted runner 上跑**：没有 tmux、没有全局 `dsh`/profile、
@@ -264,9 +283,10 @@ resize、空转录、dock 隐藏、错误态）、按键路由 6 case（`key-rou
 3. **ft 覆盖集中 tui-base**：`packages/shell` 没有 renderer 级测试，客户端协议的"真帧"路径
    只由 e2e 覆盖。
 4. **e2e 的 live 腿依赖真实模型**：输出受模型/网络影响，断言以回执行文本为主，存在 flake 风险。
-   具名入口 `bun run test:e2e` 只跑本地 flows（17 场景、本地假模型）+ steer-queue-repro
-   （本地 mock LLM）两个离线腿，不读 `DSH_E2E_LIVE` / `DSH_AGENTS_E2E`；要跑 live 腿
-   （`remote-live-smoke` / `queue-flush-repro`）或 agents 门用 `bun run test:tier:e2e`。
+   具名入口 `bun run test:e2e` 默认只跑本地 flows（17 场景、本地假模型）+ steer-queue-repro
+   （本地 mock LLM）两个离线腿；`DSH_E2E_LIVE=1` / `DSH_AGENTS_E2E=1` 时并行 runner 选入
+   对应 opt-in 腿（issue #75），live 腿暂本地专用（CI 凭据接线范围外），逃生口
+   `bun run test:tier:e2e` 同样可用。
    旧 podman 容器套件已于 025-w3-2 下线（ADR-0013），容器槽记 NOT RUN、不计绿；现行 e2e 覆盖
    由 host families（`e2e/families/`）+ verify70 真机配方（实 64 项）+ 单测 / CI pack gate 接管
    （同 §1.2 与 §5）。逃生口里 key 失效（401/429/5xx/timeout）记为 ENV / `NOT RUN` —— 默认不把整层打红，

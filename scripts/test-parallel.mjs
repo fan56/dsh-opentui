@@ -23,8 +23,8 @@
 //     e2e-family-verifygate = real-client-gate, whose env precheck hard-reds
 //     on orphan dsh processes).
 //
-// Exit codes: 0 all green / 1 product failure / 2 environment missing
-// (including NOT RUN domains and the build-bridge preflight).
+// Exit codes: 0 all green / 1 product failure / 2 usage error or environment
+// missing (including NOT RUN domains and the build-bridge preflight).
 import { spawn, spawnSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import { cpus } from "node:os"
@@ -47,6 +47,10 @@ const PROOF = join(ROOT, ".proof", "testpar-01")
 // a small pointer file naming the latest run's artifact (CI uploads both).
 const REPORT_POINTER_PATH = join(PROOF, "parallel-report.json")
 const BASELINE_POINTER_PATH = join(PROOF, "baseline.json")
+// Issue #74: the committed per-layer case-count baseline. `.proof/` is
+// gitignored, so CI has no run-dir baseline — the repo baseline is what makes
+// reconciliation (and its RED) work on CI.
+const REPO_BASELINE_PATH = join(ROOT, "scripts", "parallel-baseline.json")
 const BUN = process.env.BUN || "bun"
 const STDERR_TAIL = 2000
 
@@ -441,9 +445,12 @@ const runHostDomain = async (domain, { shard }) => {
 	}
 	console.log(`  ${domain.name}: start (out: ${relative(ROOT, outDir)})`)
 	tl("domain-start", { domain: domain.name, class: domain.class, outDir: relative(ROOT, outDir) })
+	// Optional leg-level cwd (issue #75 e2e-agents-gate): bun must run inside
+	// packages/shell for its bunfig [test].preload; everything else runs at ROOT.
+	const cwd = domain.command.cwd ? join(ROOT, domain.command.cwd) : ROOT
 	let stdout = ""
 	let stderr = ""
-	const child = spawn(domain.command.cmd, args, { cwd: ROOT, env, stdio: ["ignore", "pipe", "pipe"] })
+	const child = spawn(domain.command.cmd, args, { cwd, env, stdio: ["ignore", "pipe", "pipe"] })
 	child.stdout.on("data", (d) => {
 		stdout += d
 	})
@@ -629,13 +636,20 @@ Options:
   --tier <list>      select tiers: unit,ft,ui,e2e,families,realhost,comp (default unit,ft,realhost)
                      --tier and --only are mutually exclusive (issue #76)
                      ui/e2e/families are explicit domain sets within realhost;
-                     e2e = e2e-flows + e2e-steer-queue (no live/opt-in legs);
+                     e2e = e2e-flows + e2e-steer-queue, plus the opt-in legs
+                     e2e-live-smoke / e2e-queue-flush (DSH_E2E_LIVE=1) and
+                     e2e-agents-gate (DSH_AGENTS_E2E=1) when their env var is
+                     set — unset gates are not selected (issue #75);
                      families = 6 host family gates (no verifygate)
   --serial-baseline  run the selection strictly serially, write baseline.json
+  --baseline <path>  reconcile against this baseline file instead of the
+                     default priority (repo baseline scripts/parallel-baseline.json
+                     > newest run-dir baseline); case-count drift is RED (exit 1)
+                     except in --serial-baseline mode (issue #74)
   --list             print the domain registry and exit
   -h, --help         this help
 
-Exit codes: 0 all green / 1 failure / 2 environment missing (NOT RUN is not a pass)`)
+Exit codes: 0 all green / 1 failure / 2 usage error or environment missing (NOT RUN is not a pass)`)
 }
 
 const listDomains = () => {
@@ -647,17 +661,21 @@ const listDomains = () => {
 				: d.command
 					? `${d.command.cmd} ${d.command.args.join(" ")}${d.barrier ? "  [BARRIER]" : ""}`
 					: "placeholder (WP3b)"
-		console.log(`  ${d.name.padEnd(26)} ${d.class.padEnd(10)} ${detail}`)
+		const gate = d.gatedBy
+			? `  [opt-in: ${d.gatedBy}=1 — ${process.env[d.gatedBy] === "1" ? "ON" : "off"}]`
+			: ""
+		console.log(`  ${d.name.padEnd(26)} ${d.class.padEnd(10)} ${detail}${gate}`)
 	}
 }
 
 const parseArgs = (argv) => {
-	const opts = { only: [], tiers: [], serialBaseline: false, list: false, help: false }
+	const opts = { only: [], tiers: [], serialBaseline: false, baseline: null, list: false, help: false }
 	for (let i = 0; i < argv.length; i++) {
 		const a = argv[i]
 		if (a === "--only") opts.only.push(...(argv[++i] || "").split(",").filter(Boolean))
 		else if (a === "--tier") opts.tiers.push(...(argv[++i] || "").split(",").filter(Boolean))
 		else if (a === "--serial-baseline") opts.serialBaseline = true
+		else if (a === "--baseline") opts.baseline = argv[++i] || null
 		else if (a === "--list") opts.list = true
 		else if (a === "-h" || a === "--help") opts.help = true
 		else {
@@ -709,6 +727,21 @@ const printSummary = (results) => {
 	return totals
 }
 
+// Baseline resolution priority (issue #74): explicit --baseline param > the
+// committed repo baseline (scripts/parallel-baseline.json) > the newest
+// run-dir baseline from a local --serial-baseline run (issue #67 layout).
+const resolveBaselinePath = (opts) => {
+	if (opts.baseline) {
+		if (!existsSync(opts.baseline)) {
+			console.error(`test-parallel: --baseline ${opts.baseline}: file not found`)
+			return null
+		}
+		return resolve(opts.baseline)
+	}
+	if (existsSync(REPO_BASELINE_PATH)) return REPO_BASELINE_PATH
+	return latestBaselinePath()
+}
+
 // Parse a file as a REAL baseline: valid JSON that actually carries
 // .domains or .totals. A root pointer file (issue #67) is valid JSON too —
 // accepting it made reconcile compare zero rows yet print "no case drift"
@@ -733,49 +766,93 @@ const followPointer = (file) => {
 	}
 }
 
-// Case reconciliation helper (preregistered ⑤): if a serial baseline exists,
-// print per-domain/per-tier deltas. Evidence only — does not change exit.
-// Reads the NEWEST baseline across run dirs (issue #67: baselines live in
-// their run dir; the fixed root path only points at the latest one). P2-2:
-// when the fallback lands on the root pointer, follow its .latest target and
-// shape-validate; an unresolvable pointer is skipped LOUDLY instead of
-// comparing zero rows (also closes #89's same-root-cause P2-3).
-const reconcile = (results) => {
-	let baselinePath = latestBaselinePath()
-	if (!baselinePath) return
+// Case reconciliation (preregistered ⑤; issue #74): compare the run's
+// per-domain and per-tier case counts against the resolved baseline and print
+// an expected/actual table. Drift changes the exit ONLY when `enforce`
+// (every mode except --serial-baseline, which is producing the next baseline):
+// a silently skipped file must not stay green on CI, while baseline
+// generation must not red on the very drift it is about to document.
+// Counts are "Ran N tests" totals; bun counts skipped tests in N, so a
+// skipIf flipping pass<->skip on another machine does NOT shift the total.
+// Pointer safety (#83 follow-up 09e3d8a): resolution can land on the fixed
+// root pointer, which is valid JSON but NOT a baseline (no domains/totals).
+// Shape-check it, follow .latest when possible, and skip LOUDLY otherwise —
+// never claim a clean comparison that never happened. This is distinct from
+// the zero-row wording below (a real baseline with no overlap).
+const reconcile = (results, { baselinePath, enforce, selected }) => {
+	if (!baselinePath) {
+		console.log("reconcile: no baseline found (no scripts/parallel-baseline.json, no run-dir baseline) — skipped")
+		return 0
+	}
 	let baseline = readBaseline(baselinePath)
 	if (!baseline) {
 		const target = followPointer(baselinePath)
 		const followed = target ? readBaseline(target) : null
 		if (!followed) {
 			console.log(`reconcile: ${relative(ROOT, baselinePath)} is a pointer or not a baseline — reconcile skipped`)
-			return
+			return 0
 		}
 		baselinePath = target
 		baseline = followed
 	}
-	console.log("\n== case reconciliation vs baseline.json ==")
+	console.log(`\n== case reconciliation vs ${relative(ROOT, baselinePath)} ==`)
 	let drift = 0
-	for (const r of results) {
-		const b = baseline.domains?.[r.name]
-		if (!b) continue
-		const delta = (r.cases || 0) - (b.cases || 0)
+	let rowsCompared = 0
+	const row = (label, exp, act) => {
+		const delta = act - exp
+		rowsCompared++
 		if (delta !== 0) drift++
-		console.log(`  ${r.name}: cases ${r.cases ?? "-"} vs baseline ${b.cases ?? "-"}${delta ? ` (DELTA ${delta > 0 ? "+" : ""}${delta})` : ""}`)
+		console.log(`  ${label.padEnd(30)} expected ${String(exp).padStart(6)}   actual ${String(act).padStart(6)}   delta ${delta ? (delta > 0 ? "+" : "") + delta : "0"}`)
 	}
-	if (baseline.totals) {
-		const sum = results.reduce((n, r) => n + (r.cases || 0), 0)
-		console.log(`  total cases ${sum} vs baseline ${baseline.totals?.all?.cases ?? "-"}`)
+	// Per-domain rows (baseline.domains ∩ this run). Domains outside the
+	// intersection are skipped: partial --only runs and run-dir baselines that
+	// cover other classes must not red against a unit/ft repo baseline.
+	for (const r of results) {
+		const exp = baseline.domains?.[r.name]?.cases
+		if (exp === undefined) continue
+		row(r.name, exp, r.cases || 0)
 	}
-	if (drift) console.log(`  RECONCILIATION: ${drift} domain(s) with case drift — investigate (skipIf silent-green check)`)
-	else console.log("  RECONCILIATION: no case drift")
+	// Per-tier rows ("按层" numbers, issue #74): enforced only when the
+	// selection covers EVERY registry bun-test domain of that tier — a partial
+	// --only run cannot be compared against the whole tier.
+	const selectedNames = new Set(selected.map((d) => d.name))
+	for (const [tier, t] of Object.entries(baseline.totals || {})) {
+		if (t?.cases === undefined) continue
+		const registry = DOMAINS.filter((d) => d.class === CLASSES.BUN_TEST && d.tier === tier)
+		if (!registry.length || !registry.every((d) => selectedNames.has(d.name))) continue
+		row(`tier:${tier}`, t.cases, results.filter((r) => r.tier === tier).reduce((n, r) => n + (r.cases || 0), 0))
+	}
+	if (drift) {
+		console.log(`  RECONCILIATION: ${drift} case-count drift line(s) vs baseline — investigate (skipIf silent-green check)`)
+		if (enforce) {
+			console.error("reconcile: case-count drift against baseline — RED. Update the baseline via a serial run + PR (docs/testing.md §1.4)")
+			return 1
+		}
+		console.log("  (serial-baseline mode: evidence only — exit unchanged)")
+	} else if (rowsCompared === 0) {
+		// Review P2-2: a selection with zero baseline overlap (e.g. --tier
+		// families, --only e2e-flows against the unit/ft baseline) reconciles
+		// NOTHING — printing "no case drift" there would be a false-clean
+		// statement about a comparison that never happened.
+		console.log("  0 baseline rows compared (selection does not overlap baseline)")
+	} else {
+		console.log("  RECONCILIATION: no case drift")
+	}
+	return 0
 }
 
 const main = async () => {
 	const opts = parseArgs(process.argv.slice(2))
 	if (opts.help) return usage(), 0
 	if (opts.list) return listDomains(), 0
-	const { errors, domains } = selectDomains({ tiers: opts.tiers, only: opts.only })
+	// Review P2-1: a nonexistent --baseline used to surface only AFTER the whole
+	// (possibly hour-long) run completed — with no report written. Fail fast
+	// here, before any domain is scheduled.
+	if (opts.baseline && !existsSync(opts.baseline)) {
+		console.error(`test-parallel: --baseline ${opts.baseline}: file not found`)
+		return 2
+	}
+	const { errors, domains, gatedSkipped = [] } = selectDomains({ tiers: opts.tiers, only: opts.only })
 	if (errors.length) {
 		for (const e of errors) console.error(`test-parallel: ${e}`)
 		return 2
@@ -784,6 +861,14 @@ const main = async () => {
 		console.error("test-parallel: no domains selected")
 		return 2
 	}
+	// Issue #75: gated legs left out because their env var is unset are NOT
+	// RUN and do not touch the exit code (a default NOT RUN would make
+	// `bun run test:e2e` exit 2 forever) — one hint line is the whole trace.
+	if (gatedSkipped.length)
+		console.log(
+			`opt-in legs not enabled (not selected — exit code unaffected): ` +
+				gatedSkipped.map((g) => `${g.name} (set ${g.env}=1)`).join(", "),
+		)
 
 	// Run dir FIRST (issue #67): every artifact this run writes — report,
 	// baseline, timeline, guard evidence — lands here; nothing at the fixed
@@ -885,9 +970,15 @@ const main = async () => {
 	}
 
 	const totals = printSummary(results)
-	reconcile(results)
+	const baselinePath = resolveBaselinePath(opts)
+	if (opts.baseline && !baselinePath) return 2
+	const reconcileExit = reconcile(results, { baselinePath, enforce: !opts.serialBaseline, selected: domains })
 
-	const exit = results.some((r) => r.status === "FAIL") ? 1 : results.some((r) => r.status === "NOT RUN") ? 2 : 0
+	// Issue #74: reconciliation drift is a failure (exit 1) in enforce mode. It
+	// only fires when the run itself is otherwise clean — a FAIL (1) or NOT RUN
+	// (2) exit already reds the run and keeps its more specific code.
+	let exit = results.some((r) => r.status === "FAIL") ? 1 : results.some((r) => r.status === "NOT RUN") ? 2 : 0
+	if (reconcileExit && exit === 0) exit = reconcileExit
 	const finished = now()
 
 	if (opts.serialBaseline) {
@@ -925,10 +1016,11 @@ const report = {
 	finishedAt: iso(finished),
 	mode: opts.serialBaseline ? "serial-baseline" : "parallel",
 	runDir: relative(ROOT, runDir),
-	selection: { tiers: opts.tiers, only: opts.only },
+	selection: { tiers: opts.tiers, only: opts.only, gatedSkipped },
 	workers: ctx.workers,
 	domains: results,
 	totals,
+	reconcile: { baseline: baselinePath ? relative(ROOT, baselinePath) : null, enforced: !opts.serialBaseline, exit: reconcileExit },
 	barrier: timeline.filter((e) => e.event.startsWith("barrier-")),
 	timeline,
 	exit,
