@@ -112,6 +112,7 @@ jobs:
           name: parallel-run-report-${{ matrix.os }}
           path: |
             .proof/testpar-01/parallel-report.json
+            .proof/testpar-01/run-*/parallel-report.json
             .proof/testpar-01/run-*/timeline.jsonl
           retention-days: 7
           if-no-files-found: ignore

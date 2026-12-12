@@ -4,7 +4,8 @@
 以及哪些改动必须过哪层。它与 [verification-gates.md](./verification-gates.md) 互补：后者讲
 "真机证据为什么不可替代"，本文讲"哪类证据用哪条命令固化下来"。
 
-一条命令看完当前分层：`bun run test:list`（脚本生成，永远是代码的真实归属）。
+一条命令看完当前入口的执行域：`bun run test:list`（并行 runner 的域注册表）；逐文件
+分层清单用 `bun run test:tier:list`（老串行入口的逃生口清单，issue #76 后两者分名）。
 
 **默认入口（2026-12-11 起）**：`test:unit` / `test:ft` / `test:ui` / `test:e2e` / `test:families`
 / `test:all` 指向并行 runner `scripts/test-parallel.mjs`（见 §1.4 的 tier 语义表）；`test:parallel`
@@ -50,7 +51,7 @@ bun 门）这两条腿**不在其中，设了也不会跑**。需要这两条 op
   真 live harness 是 **`verify/remote-live-smoke.mjs`** 脚本腿，由 `DSH_E2E_LIVE=1` 接线；
 - 其余 → **unit**。
 
-当前基线（2026-12-11 实测刷新，`bun run test:list` + `node scripts/test-parallel.mjs --tier unit,ft`
+当前基线（2026-12-11 实测刷新，`bun run test:tier:list` + `node scripts/test-parallel.mjs --tier unit,ft`
 逐域聚合；旧基线 2026-11-14：unit 77 文件 / 1299 用例、ft 32 文件 / 268 用例）：
 
 | 层 | 文件数 | 用例数 | 备注 |
@@ -64,7 +65,7 @@ unit + ft 合计 **278 文件 / 3904 用例**（pass 3902 / skip 2 / fail 0，20
 2 个 skip 均为既有门控用例——shell 的 real-host 装配臂与 widgets-dock 的渐隐时序预算臂，非
 bunfig 空转）。
 
-ft 的 72 个文件分三处（2026-12-11 口径，逐文件清单以 `bun run test:list` 为准）：
+ft 的 72 个文件分三处（2026-12-11 口径，逐文件清单以 `bun run test:tier:list` 为准）：
 tui-base 56 个（composer / pane / powerline / transcript / widgets 等帧测试，加 entry→host
 `verify:` 装配契约与 panel-kit 迁移带来的装配测试）；panel-kit 10 个；shell 6 个
 （shell 渲染测试试点，见下）。
@@ -196,15 +197,20 @@ resize、空转录、dock 隐藏、错误态）、按键路由 6 case（`key-rou
   unit-shell / bridge smoke 域读该产物 ⇒ 00pack 排 real-host 类首位，其运行窗内
   bun-test worker 不放行（timeline 可证）。
 - **两道防线对假绿**：① case 对账——逐域 case 合计与串行基线
-  （`--serial-baseline` 落 `.proof/testpar-01/baseline.json`）按层对账，兜 skipIf 类
+  （`--serial-baseline` 落 `run-<ts>/baseline.json`，根路径 `baseline.json` 只留指向
+  最新一次的 pointer——issue #67：连续运行互不覆盖）按层对账，兜 skipIf 类
   假绿；② `verify:` 名字哨兵——凡携带 `verify:` 测试名的文件必须在输出出现
   `(pass) verify:` 行，否则域红（兜 bunfig 空转）；③ **覆盖漂移守卫**——`packages/*`
   整包（含 `src`）下任何被分类为 unit/ft 的测试文件，其包必须登记在某个 bun-test 域里；
   无 `package.json` 的新目录里出现 unit/ft 测试同样判红并报出目录名，执行前直接判红
   （老入口的逐包循环不会静默漏包，runner 用此守卫补上同样的保证）。
-- **结果与退出码**：逐域 JSON 聚合为 `.proof/testpar-01/parallel-report.json` +
+- **结果与退出码**：逐域 JSON 聚合为 `run-<ts>/parallel-report.json`（根路径
+  `parallel-report.json` 只留指向最新一次的 pointer，issue #67）+
   `run-<ts>/timeline.jsonl`（互斥 / barrier 证据）；0=全绿 / 1=失败 / 2=环境缺失
-  （NOT RUN 不算过）。
+  （NOT RUN 不算过；bun-test 域内 bun 子进程 exit 2 同口径记 NOT RUN，issue #66）。
+  已知 exit 2 来源：`packages/shell/test/fresh-home-provision.test.ts:172` 在
+  测试锁竞争（holder alive）时主动 `process.exit(2)`——这是环境竞争被 NOT RUN
+  口径收编，不是 flake，也不是产品失败，排查时勿误判。
 - **CI 门禁线**：ci.yml `test` job（macos+ubuntu 矩阵）与 release.yml `publish` job 均以
   `node scripts/test-parallel.mjs --tier unit,ft` 为默认测试步骤，替代原逐包串跑 + `test:ft`；
   check-capcontract / 两处 typecheck / `^verify:` 过滤步原样保留。报告和 timeline 上传
