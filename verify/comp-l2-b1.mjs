@@ -47,7 +47,7 @@ import {
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { DEFAULT_PROFILE } from '../packages/shell/scripts/lib/profile-name.mjs'
-import { buildCompBaseProfile, compBaseProfileDir } from './lib/comp-base.mjs'
+import { buildCompBaseProfile, compBaseProfileDir, companionFloorTable, offFloorCompanions } from './lib/comp-base.mjs'
 import { cloneProfile } from './lib/comp-clone.mjs'
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -74,18 +74,19 @@ function assertDshCli() {
   if (run.error || run.status !== 0) exit2('global dsh CLI not runnable on PATH')
 }
 
-function installedCompanionCount(profileDir) {
-  try {
-    return readdirSync(join(profileDir, 'node_modules', '@aiwayds')).length
-  } catch {
-    return 0
-  }
-}
-
 async function ensureCompBase() {
   const profileDir = compBaseProfileDir(BASE_HOME)
-  if (existsSync(join(profileDir, 'package.json')) && installedCompanionCount(profileDir) >= 18) {
-    log(`comp-base reuse: ${profileDir} (${installedCompanionCount(profileDir)} @aiwayds bundles)`)
+  // Issue #65: reuse requires the comp-L1 per-plugin contract — every floor's
+  // name@floor readback must be EXACT. The old package.json + @aiwayds
+  // head-count (>= 18) could silently reuse a base built against an older
+  // floor table after the floors moved.
+  const floors = companionFloorTable()
+  // Empty floor table (catalog drift) would make the predicate vacuously
+  // reusable — refuse the base entirely (NOT RUN), never reuse.
+  if (floors.length === 0) exit2('companion floor table is empty — catalog drift; refusing reuse/build')
+  const stale = offFloorCompanions(profileDir, floors)
+  if (stale.length === 0) {
+    log(`comp-base reuse: ${profileDir} (${floors.length}/${floors.length} pinned companions at floor by readback)`)
     return profileDir
   }
   log(`comp-base build -> ${BASE_HOME} (floor preflight + pinned installs)`)

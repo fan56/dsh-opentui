@@ -31,6 +31,20 @@ export function installedCompanionVersion(profileDir, name) {
   }
 }
 
+/**
+ * Reuse predicate for an existing comp-base profile (issue #65): a base is
+ * reusable ONLY when EVERY floor's installed version equals its floor exactly
+ * (the comp-L1 per-plugin readback contract). Returns the off-floor or absent
+ * entries with their landed version; `length === 0` <=> reusable. A bare
+ * package.json + @aiwayds entry head-count is NOT sufficient — after a floor
+ * table bump a stale base must rebuild, never silently reuse.
+ */
+export function offFloorCompanions(profileDir, floors) {
+  return floors
+    .map((f) => ({ ...f, landed: installedCompanionVersion(profileDir, f.pkg) }))
+    .filter((f) => f.landed !== f.floor)
+}
+
 function pluginAdd(pkg, pin, { home, profileDir, timeoutMs, env = process.env }) {
   // Command shape mirrors the provisioner's companion step (1033): profile
   // NAME + DSH_HOME, cwd at the profile dir — proven usage, no extra flags.

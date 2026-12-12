@@ -231,8 +231,11 @@ resize、空转录、dock 隐藏、错误态）、按键路由 6 case（`key-rou
   确认是合理用例增减后再走上述流程更新基线。
 - **结果与退出码**：逐域 JSON 聚合为 `run-<ts>/parallel-report.json`（根路径
   `parallel-report.json` 只留指向最新一次的 pointer，issue #67）+
-  `run-<ts>/timeline.jsonl`（互斥 / barrier 证据）；0=全绿 / 1=失败 / 2=环境缺失
-  （NOT RUN 不算过；bun-test 域内 bun 子进程 exit 2 同口径记 NOT RUN，issue #66）。
+  `run-<ts>/timeline.jsonl`（互斥 / barrier 证据）；0=全绿 / 1=失败 / 2=usage error 或
+  环境缺失（NOT RUN 不算过；bun-test 域内 bun 子进程 exit 2 同口径记 NOT RUN，issue #66）。
+  已知 exit 2 来源：`packages/shell/test/fresh-home-provision.test.ts:172` 在
+  测试锁竞争（holder alive）时主动 `process.exit(2)`——这是环境竞争被 NOT RUN
+  口径收编，不是 flake，也不是产品失败，排查时勿误判。
 - **CI 门禁线**：ci.yml `test` job（macos+ubuntu 矩阵）与 release.yml `publish` job 均以
   `node scripts/test-parallel.mjs --tier unit,ft` 为默认测试步骤，替代原逐包串跑 + `test:ft`；
   check-capcontract / 两处 typecheck / `^verify:` 过滤步原样保留。报告和 timeline 上传

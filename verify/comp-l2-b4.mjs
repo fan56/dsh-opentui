@@ -23,7 +23,7 @@ import {
 import { createRequire } from 'node:module'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { buildCompBaseProfile, compBaseProfileDir, companionFloorTable, installedCompanionVersion } from './lib/comp-base.mjs'
+import { buildCompBaseProfile, compBaseProfileDir, companionFloorTable, offFloorCompanions } from './lib/comp-base.mjs'
 import { cloneProfile } from './lib/comp-clone.mjs'
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -701,12 +701,18 @@ async function legFeishu({ legProfileDir, legHome, floor }) {
 // ---------------------------------------------------------------------------
 async function ensureBase() {
   const floors = companionFloorTable()
+  // Empty floor table (catalog drift) would make the predicate vacuously
+  // reusable — environment exit (NOT RUN), never reuse.
+  if (floors.length === 0) {
+    log('companion floor table is empty — catalog drift; refusing reuse/build')
+    process.exit(2)
+  }
   if (existsSync(BASE_MARKER)) {
     try {
       const marker = JSON.parse(readFileSync(BASE_MARKER, 'utf8'))
       if (marker.ok === true) {
         const profileDir = compBaseProfileDir(BASE_HOME)
-        const stale = floors.filter((f) => installedCompanionVersion(profileDir, f.pkg) !== f.floor)
+        const stale = offFloorCompanions(profileDir, floors)
         if (stale.length === 0) {
           log(`base marker ok: ${floors.length} pinned floors, reuse`)
           return { reused: true, floors }

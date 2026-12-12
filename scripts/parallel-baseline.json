@@ -1,20 +1,20 @@
 {
   "comment": "Per-layer/per-domain serial case-count baseline for scripts/test-parallel.mjs (issue #74). The runner reconciles every non-serial run against it and exits 1 on case-count drift; resolution priority is --baseline <path> > this file > the newest run-dir baseline. Update flow: run 'node scripts/test-parallel.mjs --serial-baseline --tier unit,ft', verify the numbers, then update this file via PR with the serial-run evidence cited in the commit message (docs/testing.md §1.4). Numbers are 'Ran N tests' totals; bun counts skipped tests in N, so skipIf flips on another machine do not shift totals.",
-  "generatedAt": "2026-12-11T17:13:46.259Z",
-  "source": "serial run (mode=serial, N=1) of 'node scripts/test-parallel.mjs --serial-baseline --tier unit,ft' on darwin/arm64, bun 1.4.4, branch feat/runner-split-ft-tui-base (base feat/runner-ci-74-75 @ 1d5d2b3), worktree run .proof/testpar-01/run-20261211T171346Z, exit 0, totals 3904 cases (pass 3902 / skip 2). Issue #73: ft-tui-base split into file-part sub-domains ft-tui-base-1/2/3 (164+121+154=439 cases, 19+19+18=56 files — unchanged vs the old single domain).",
+  "generatedAt": "2026-12-12T01:18:34.964Z",
+  "source": "serial run (mode=serial, N=1) of 'node scripts/test-parallel.mjs --serial-baseline --tier unit,ft' on darwin/arm64, bun 1.4.4, branch feat/runner-split-ft-tui-base after merge of origin/main (69f4411, incl. #83 follow-up + #89 merge result + #91 flake fix), worktree run .proof/testpar-01/run-20261212T011834Z, exit 0, totals 3929 cases (pass 3927 / skip 2); unit 3336 (210 files) / ft 593 (73 files). Regenerated for the #73 ft-tui-base three-way split: ft-tui-base-1/2/3 = 164+121+154 = 439 cases on 19+19+18 = 56 files — exact conservation vs the old single domain; ft-shell-panelkit picked up main's 154. An earlier attempt (run-20261212T011550Z, exit 1, unit-shell -6 / 2 FAIL) was ENVIRONMENTAL: the newly merged issue62-web-search-* tests could not resolve @deepseek-ai/dsh-tool-web because deps were installed before the merge; pnpm install --frozen-lockfile after the merge resolved it and this rerun is clean.",
   "selection": { "tiers": ["unit", "ft"], "only": [] },
   "domains": {
     "unit-bridge": { "files": 48, "cases": 585 },
-    "unit-shell": { "files": 69, "cases": 1161 },
+    "unit-shell": { "files": 73, "cases": 1183 },
     "unit-tui-base": { "files": 81, "cases": 1472 },
     "unit-misc": { "files": 8, "cases": 96 },
     "ft-tui-base-1": { "files": 19, "cases": 164 },
     "ft-tui-base-2": { "files": 19, "cases": 121 },
     "ft-tui-base-3": { "files": 18, "cases": 154 },
-    "ft-shell-panelkit": { "files": 16, "cases": 151 }
+    "ft-shell-panelkit": { "files": 17, "cases": 154 }
   },
   "totals": {
-    "unit": { "files": 206, "cases": 3314 },
-    "ft": { "files": 72, "cases": 590 }
+    "unit": { "files": 210, "cases": 3336 },
+    "ft": { "files": 73, "cases": 593 }
   }
 }
