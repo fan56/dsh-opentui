@@ -44,7 +44,7 @@
 import { spawn, spawnSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { basename, dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { DEFAULT_PROFILE } from '../packages/shell/scripts/lib/profile-name.mjs'
 import { provisionScratchProfile } from './lib/scratch-profile.mjs'
@@ -1217,7 +1217,7 @@ try {
     console.log('product issues (not caused by the harness):')
     for (const issue of knownIssues) console.log(`  - ${issue.geom} ${issue.scene}: ${issue.item}`)
   }
-  console.log(`summary: verify/ui-matrix-out/summary.json`)
+  console.log(`summary: ${relative(REPO, join(OUT, 'summary.json'))}`)
   if (!KEEP) {
     rmSync(HOME, { recursive: true, force: true })
     rmSync(WS, { recursive: true, force: true })
