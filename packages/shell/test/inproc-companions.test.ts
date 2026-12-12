@@ -56,12 +56,12 @@ describe('inproc companion catalog', () => {
     })
   })
 
-  test('the three npm-drifted guardians admit their verified latest (2026-12-10)', () => {
-    // These latest values were queried from the registry on 2026-12-10; the
+  test('the three npm-drifted guardians admit their verified latest (2026-12-11)', () => {
+    // These latest values were queried from the registry on 2026-12-11; the
     // catalog ranges must admit them or a fresh HOME silently installs 15/18.
     const admitted = [
       ['orchestrator', '1.2.0'],
-      ['feishu', '0.21.1'],
+      ['feishu', '0.23.1'],
       ['llm-proxy', '0.10.1'],
     ] as const
     for (const [short, latest] of admitted) {
@@ -78,7 +78,7 @@ describe('inproc companion catalog', () => {
       packageName: '@aiwayds/dsh-orchestrator', declaredRange: '^1.2.0', resolved: '2.0.0',
     }).reason).toContain('cross_major')
     expect(decideCompanionInstall({
-      packageName: '@aiwayds/dsh-feishu', declaredRange: '^0.21.0', resolved: '0.22.0',
+      packageName: '@aiwayds/dsh-feishu', declaredRange: '^0.23.0', resolved: '0.24.0',
     }).reason).toContain('cross_minor')
     expect(decideCompanionInstall({
       packageName: '@aiwayds/dsh-llm-proxy', declaredRange: '^0.10.0', resolved: '0.11.0',
