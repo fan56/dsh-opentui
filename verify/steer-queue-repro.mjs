@@ -33,7 +33,7 @@ import { spawn, spawnSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { createServer } from 'node:net'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { DEFAULT_PROFILE } from '../packages/shell/scripts/lib/profile-name.mjs'
 import { provisionScratchProfile } from './lib/scratch-profile.mjs'
@@ -186,7 +186,7 @@ const waitPane = async (session, pred, timeoutMs, everyMs = 300) => {
 }
 const snap = (name, session = SESS) => {
   writeFileSync(join(OUT, `${name}.ans`), capture(session, true))
-  console.log(`  snapshot: verify/steer-queue-out/${name}.ans`)
+  console.log(`  snapshot: ${relative(REPO, join(OUT, `${name}.ans`))}`)
   return capture(session)
 }
 const launch = (session, cols, rows) => {
