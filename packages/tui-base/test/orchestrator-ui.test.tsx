@@ -122,7 +122,7 @@ describe("orchestrator UI, seam-rows & routing (E4, E5, E7, E9)", () => {
 			"user",
 		])
 
-		// Activate live phase then run a live turn — assistant/reasoning/tool rows must stay muted
+		// Activate live phase then run a live turn — raw assistant stays muted while live reasoning/tool feed WidgetsDock
 		mock.emit({
 			type: "orchestrator.event",
 			details: {
@@ -142,7 +142,11 @@ describe("orchestrator UI, seam-rows & routing (E4, E5, E7, E9)", () => {
 			},
 		})
 		await rowsHandle.send("run step")
-		expect(rowsHandle.rows.some((r) => r.kind === "reasoning" || r.kind === "tool" || r.kind === "assistant")).toBe(false)
+		expect(rowsHandle.rows.some((r) => r.kind === "assistant")).toBe(false)
+		const reasoningRow = rowsHandle.rows.find((r) => r.kind === "reasoning")
+		expect(reasoningRow).toMatchObject({ kind: "reasoning", text: "muted thinking", streaming: false })
+		expect(reasoningRow?.kind === "reasoning" ? reasoningRow.elapsedSec : undefined).toBeDefined()
+		expect(rowsHandle.rows.some((r) => r.kind === "tool" && r.key === "tool:live:bash")).toBe(true)
 		expect(rowsHandle.orchestratorState().openCard?.streamPreview).toBe("live answer chunk")
 		dispose()
 	})
@@ -190,14 +194,18 @@ describe("orchestrator UI, seam-rows & routing (E4, E5, E7, E9)", () => {
 		}
 	})
 
-	test("WidgetsDock suppresses Todos panel while orchestrator is active", async () => {
+	test("WidgetsDock suppresses Todos content while orchestrator is active, but keeps todo_write as a tool call", async () => {
+		const now = Date.now()
 		const rows = [
 			{
-				key: "tool:1:1",
+				key: "tool:live:1",
 				kind: "tool" as const,
 				name: "todo_write",
 				args: "{\"todos\":[{\"content\":\"Task 1\",\"status\":\"in_progress\"}]}",
-				status: "running" as const,
+				status: "done" as const,
+				output: "ok",
+				startedAt: now - 100,
+				elapsedSec: 0.1,
 			},
 		]
 		const setup = await testRender(
@@ -206,14 +214,26 @@ describe("orchestrator UI, seam-rows & routing (E4, E5, E7, E9)", () => {
 					get rows() {
 						return rows
 					},
-					turnActive: () => false,
+					turnActive: () => true,
 					orchestratorActive: () => true,
 				}),
-			{ width: 80, height: 8 },
+			{ width: 80, height: 10 },
 		)
-		await setup.renderOnce()
-		expect(setup.captureCharFrame()).not.toContain("Task 1")
-		setup.renderer.destroy()
+		try {
+			let frame = ""
+			for (let i = 0; i < 20; i++) {
+				await setup.renderOnce()
+				frame = setup.captureCharFrame()
+				if (frame.includes("todo_write")) break
+				await Bun.sleep(20)
+			}
+			expect(frame).toContain("✔")
+			expect(frame).toContain("todo_write")
+			expect(frame).not.toContain("Task 1")
+			expect(frame).not.toContain("Todos")
+		} finally {
+			setup.renderer.destroy()
+		}
 	})
 
 	test("OrchestratorPhaseCard and OrchestratorFinalCard render readable content", async () => {
@@ -498,7 +518,9 @@ describe("orchestrator UI, seam-rows & routing (E4, E5, E7, E9)", () => {
 			},
 		})
 		await rowsHandle.send("hello")
-		expect(rowsHandle.rows.some((r) => r.kind === "assistant" || r.kind === "reasoning" || r.kind === "tool")).toBe(false)
+		expect(rowsHandle.rows.some((r) => r.kind === "assistant")).toBe(false)
+		expect(rowsHandle.rows.some((r) => r.kind === "reasoning")).toBe(true)
+		expect(rowsHandle.rows.some((r) => r.kind === "tool" && r.key === "tool:live:bash")).toBe(true)
 		expect(rowsHandle.rows.some((r) => r.kind === "orchestrator-phase")).toBe(true)
 
 		mock.emit({
@@ -865,5 +887,481 @@ describe("orchestrator UI, seam-rows & routing (E4, E5, E7, E9)", () => {
 		expect(formatOrchestratorDuration(59_950)).toBe("1m00s")
 		expect(formatOrchestratorDuration(119_499)).toBe("1m59s")
 		expect(formatOrchestratorDuration(119_500)).toBe("2m00s")
+	})
+
+	test("orchestrator live thinking streams and collapses on content delta without creating assistant row", async () => {
+		let release!: () => void
+		const gate = new Promise<void>((resolve) => {
+			release = resolve
+		})
+		let turnCb!: Parameters<SessionSeam["turn"]>[1]
+		const seam = {
+			currentSessionId: () => "sess-1",
+			storedTranscript: async () => [],
+			turn: async (_text: string, cb: Parameters<SessionSeam["turn"]>[1]) => {
+				turnCb = cb
+				await gate
+			},
+			onSessionEvent: () => () => {},
+		} as unknown as SessionSeam
+
+		let rowsHandle!: ReturnType<typeof createSeamRows>
+		const dispose = createRoot((d) => {
+			rowsHandle = createSeamRows(seam, () => "sess-1", { thinkFadeMs: 5000, toolFadeMs: 5000 })
+			return d
+		})
+		rowsHandle.apply({
+			type: "orchestrator.event",
+			details: {
+				sessionID: "sess-1",
+				seq: 1,
+				time: 100,
+				eventType: ORCHESTRATOR_ROLE_RECORD,
+				data: {
+					role: "planner",
+					prev: null,
+					reason: "new-turn",
+					plan: null,
+					notes: null,
+					reviewRound: 0,
+					selection: { provider: "anthropic", model: "claude-opus" },
+				},
+			},
+		})
+
+		const pending = rowsHandle.send("analyze")
+		await Promise.resolve()
+		turnCb.onThinkingDelta("checking files")
+		const liveThink = rowsHandle.rows.find((r) => r.kind === "reasoning")
+		expect(liveThink).toMatchObject({
+			kind: "reasoning",
+			text: "checking files",
+			streaming: true,
+			final: false,
+		})
+		expect(liveThink?.kind === "reasoning" ? liveThink.startedAt : undefined).toBeDefined()
+
+		turnCb.onContentDelta("draft plan")
+		const collapsedThink = rowsHandle.rows.find((r) => r.kind === "reasoning")
+		expect(collapsedThink).toMatchObject({
+			kind: "reasoning",
+			text: "checking files",
+			streaming: false,
+		})
+		expect(collapsedThink?.kind === "reasoning" ? collapsedThink.elapsedSec : undefined).toBeDefined()
+		expect(rowsHandle.rows.some((r) => r.kind === "assistant")).toBe(false)
+		expect(rowsHandle.orchestratorState().openCard?.streamPreview).toBe("draft plan")
+
+		release()
+		await pending
+		dispose()
+	})
+
+	test("orchestrator live tool start and settle populate tool:live row and forward onToolRun", async () => {
+		let release!: () => void
+		const gate = new Promise<void>((resolve) => {
+			release = resolve
+		})
+		let turnCb!: Parameters<SessionSeam["turn"]>[1]
+		const forwardedRuns: string[] = []
+		const seam = {
+			currentSessionId: () => "sess-1",
+			storedTranscript: async () => [],
+			turn: async (_text: string, cb: Parameters<SessionSeam["turn"]>[1]) => {
+				turnCb = cb
+				await gate
+			},
+			onSessionEvent: () => () => {},
+		} as unknown as SessionSeam
+
+		let rowsHandle!: ReturnType<typeof createSeamRows>
+		const dispose = createRoot((d) => {
+			rowsHandle = createSeamRows(seam, () => "sess-1", {
+				thinkFadeMs: 5000,
+				toolFadeMs: 5000,
+				onToolRun: (run) => forwardedRuns.push(`${run.callId ?? run.name}:${run.ok}`),
+			})
+			return d
+		})
+		rowsHandle.apply({
+			type: "orchestrator.event",
+			details: {
+				sessionID: "sess-1",
+				seq: 1,
+				time: 100,
+				eventType: ORCHESTRATOR_ROLE_RECORD,
+				data: {
+					role: "executor",
+					prev: null,
+					reason: "new-turn",
+					plan: "## Steps\n1. Run",
+					notes: null,
+					reviewRound: 0,
+					selection: { provider: "openai", model: "gpt-5" },
+				},
+			},
+		})
+
+		const pending = rowsHandle.send("run command")
+		await Promise.resolve()
+		turnCb.onToolStart?.({ callId: "call-1", name: "bash", args: "{\"command\":\"pwd\"}" })
+		expect(rowsHandle.rows.find((r) => r.key === "tool:live:call-1")).toMatchObject({
+			kind: "tool",
+			name: "bash",
+			args: "{\"command\":\"pwd\"}",
+			status: "running",
+			faded: false,
+		})
+
+		turnCb.onToolRun?.({
+			callId: "call-1",
+			name: "bash",
+			argsPretty: "",
+			output: "/workspace",
+			ok: true,
+		})
+		const settledTool = rowsHandle.rows.find((r) => r.key === "tool:live:call-1")
+		expect(settledTool).toMatchObject({
+			kind: "tool",
+			name: "bash",
+			args: "{\"command\":\"pwd\"}",
+			status: "done",
+			output: "/workspace",
+		})
+		expect(settledTool?.kind === "tool" ? settledTool.elapsedSec : undefined).toBeDefined()
+		expect(forwardedRuns).toEqual(["call-1:true"])
+
+		release()
+		await pending
+		dispose()
+	})
+
+	test("opening a phase card mid-turn preserves active live reasoning row", async () => {
+		let release!: () => void
+		const gate = new Promise<void>((resolve) => {
+			release = resolve
+		})
+		let turnCb!: Parameters<SessionSeam["turn"]>[1]
+		const seam = {
+			currentSessionId: () => "sess-1",
+			storedTranscript: async () => [],
+			turn: async (_text: string, cb: Parameters<SessionSeam["turn"]>[1]) => {
+				turnCb = cb
+				await gate
+			},
+			onSessionEvent: () => () => {},
+		} as unknown as SessionSeam
+
+		let rowsHandle!: ReturnType<typeof createSeamRows>
+		const dispose = createRoot((d) => {
+			rowsHandle = createSeamRows(seam, () => "sess-1", { thinkFadeMs: 5000, toolFadeMs: 5000 })
+			return d
+		})
+		rowsHandle.apply({
+			type: "orchestrator.event",
+			details: {
+				sessionID: "sess-1",
+				seq: 1,
+				time: 100,
+				eventType: ORCHESTRATOR_ROLE_RECORD,
+				data: {
+					role: "planner",
+					prev: null,
+					reason: "activate",
+					plan: null,
+					notes: null,
+					reviewRound: 0,
+					selection: { provider: "anthropic", model: "claude-opus" },
+				},
+			},
+		})
+
+		const pending = rowsHandle.send("start")
+		await Promise.resolve()
+		turnCb.onThinkingDelta("thinking before lazy phase open")
+		expect(rowsHandle.rows.some((r) => r.kind === "reasoning")).toBe(true)
+
+		// Opening a lazy phase card via tool/call during the active turn must preserve reasoning
+		rowsHandle.apply({
+			type: "orchestrator.event",
+			details: {
+				sessionID: "sess-1",
+				seq: 2,
+				time: 150,
+				eventType: "tool/call",
+				data: { callId: "tc-1", name: "read", arguments: "{\"filePath\":\"a.ts\"}" },
+			},
+		})
+		expect(rowsHandle.rows.some((r) => r.kind === "orchestrator-phase")).toBe(true)
+		expect(rowsHandle.rows.find((r) => r.kind === "reasoning")).toMatchObject({
+			kind: "reasoning",
+			text: "thinking before lazy phase open",
+			streaming: true,
+		})
+
+		release()
+		await pending
+		dispose()
+	})
+
+	test("WidgetsDock paints live Think and Tool (including todo_write tool call) for Planner and Executor while hiding Todos content", async () => {
+		let release!: () => void
+		const gate = new Promise<void>((resolve) => {
+			release = resolve
+		})
+		let turnCb!: Parameters<SessionSeam["turn"]>[1]
+		const seam = {
+			currentSessionId: () => "sess-1",
+			storedTranscript: async () => [],
+			turn: async (_text: string, cb: Parameters<SessionSeam["turn"]>[1]) => {
+				turnCb = cb
+				await gate
+			},
+			onSessionEvent: () => () => {},
+		} as unknown as SessionSeam
+
+		let rowsHandle!: ReturnType<typeof createSeamRows>
+		const setup = await testRender(
+			() => {
+				rowsHandle = createSeamRows(seam, () => "sess-1", { thinkFadeMs: 0, toolFadeMs: 5000 })
+				return createComponent(WidgetsDock, {
+					get rows() {
+						return rowsHandle.rows
+					},
+					turnActive: () => true,
+					orchestratorActive: () => rowsHandle.orchestratorState().role !== null,
+				})
+			},
+			{ width: 90, height: 14 },
+		)
+		try {
+			// --- Planner phase ---
+			rowsHandle.apply({
+				type: "orchestrator.event",
+				details: {
+					sessionID: "sess-1",
+					seq: 1,
+					time: 100,
+					eventType: ORCHESTRATOR_ROLE_RECORD,
+					data: {
+						role: "planner",
+						prev: null,
+						reason: "new-turn",
+						plan: null,
+						notes: null,
+						reviewRound: 0,
+						selection: { provider: "anthropic", model: "claude-opus" },
+					},
+				},
+			})
+
+			const pending = rowsHandle.send("verify active widgets")
+			await Promise.resolve()
+
+			turnCb.onThinkingDelta("planner inspecting codebase")
+			let plannerThinkFrame = ""
+			for (let i = 0; i < 20; i++) {
+				await setup.renderOnce()
+				plannerThinkFrame = setup.captureCharFrame()
+				if (plannerThinkFrame.includes("planner inspecting codebase")) break
+				await Bun.sleep(20)
+			}
+			expect(plannerThinkFrame).toContain("thinking")
+			expect(plannerThinkFrame).toContain("planner inspecting codebase")
+
+			turnCb.onToolStart?.({
+				callId: "call-read",
+				name: "read",
+				args: "{\"filePath\":\"src/app.ts\"}",
+			})
+			let plannerRunningToolFrame = ""
+			for (let i = 0; i < 20; i++) {
+				await setup.renderOnce()
+				plannerRunningToolFrame = setup.captureCharFrame()
+				if (plannerRunningToolFrame.includes("read") && plannerRunningToolFrame.includes("src/app.ts")) break
+				await Bun.sleep(20)
+			}
+			expect(plannerRunningToolFrame).toContain("⚙")
+			expect(plannerRunningToolFrame).toContain("read")
+
+			turnCb.onToolRun?.({
+				callId: "call-read",
+				name: "read",
+				argsPretty: "",
+				output: "ok",
+				ok: true,
+			})
+			let plannerSettledToolFrame = ""
+			for (let i = 0; i < 20; i++) {
+				await setup.renderOnce()
+				plannerSettledToolFrame = setup.captureCharFrame()
+				if (plannerSettledToolFrame.includes("✔") && plannerSettledToolFrame.includes("read")) break
+				await Bun.sleep(20)
+			}
+			expect(plannerSettledToolFrame).toContain("✔")
+			expect(plannerSettledToolFrame).toContain("read")
+
+			// --- Handoff to Executor phase ---
+			rowsHandle.apply({
+				type: "orchestrator.event",
+				details: {
+					sessionID: "sess-1",
+					seq: 2,
+					time: 200,
+					eventType: ORCHESTRATOR_ROLE_RECORD,
+					data: {
+						role: "executor",
+						prev: "planner",
+						reason: "handoff",
+						plan: "## Steps\n1. Ship fix",
+						notes: null,
+						reviewRound: 0,
+						selection: { provider: "openai", model: "gpt-5" },
+					},
+				},
+			})
+
+			turnCb.onThinkingDelta("executor planning command")
+			let execThinkFrame = ""
+			for (let i = 0; i < 20; i++) {
+				await setup.renderOnce()
+				execThinkFrame = setup.captureCharFrame()
+				if (execThinkFrame.includes("executor planning command")) break
+				await Bun.sleep(20)
+			}
+			expect(execThinkFrame).toContain("thinking")
+			expect(execThinkFrame).toContain("executor planning command")
+
+			// todo_write renders as a normal tool call line (✔ todo_write),
+			// while Todos tree content ("Ship fix" / "Todos") stays suppressed.
+			turnCb.onToolStart?.({
+				callId: "call-todo",
+				name: "todo_write",
+				args: "{\"todos\":[{\"content\":\"Ship fix\",\"status\":\"in_progress\"}]}",
+			})
+			turnCb.onToolRun?.({
+				callId: "call-todo",
+				name: "todo_write",
+				argsPretty: "",
+				output: "updated",
+				ok: true,
+			})
+			let execTodoToolFrame = ""
+			for (let i = 0; i < 20; i++) {
+				await setup.renderOnce()
+				execTodoToolFrame = setup.captureCharFrame()
+				if (execTodoToolFrame.includes("todo_write") && execTodoToolFrame.includes("updated")) break
+				await Bun.sleep(20)
+			}
+			expect(execTodoToolFrame).toContain("✔")
+			expect(execTodoToolFrame).toContain("todo_write")
+			expect(execTodoToolFrame).not.toContain("Ship fix")
+			expect(execTodoToolFrame).not.toContain("Todos")
+
+			turnCb.onToolStart?.({
+				callId: "call-bash",
+				name: "bash",
+				args: "{\"command\":\"echo hello\"}",
+			})
+			let execRunningFrame = ""
+			for (let i = 0; i < 20; i++) {
+				await setup.renderOnce()
+				execRunningFrame = setup.captureCharFrame()
+				if (execRunningFrame.includes("bash") && execRunningFrame.includes("echo hello")) break
+				await Bun.sleep(20)
+			}
+			expect(execRunningFrame).toContain("⚙")
+			expect(execRunningFrame).toContain("bash")
+			expect(execRunningFrame).toContain("echo hello")
+			expect(execRunningFrame).not.toContain("Ship fix")
+			expect(execRunningFrame).not.toContain("Todos")
+
+			turnCb.onToolRun?.({
+				callId: "call-bash",
+				name: "bash",
+				argsPretty: "",
+				output: "hello",
+				ok: true,
+			})
+			let execSettledFrame = ""
+			for (let i = 0; i < 20; i++) {
+				await setup.renderOnce()
+				execSettledFrame = setup.captureCharFrame()
+				if (execSettledFrame.includes("✔") && execSettledFrame.includes("bash")) break
+				await Bun.sleep(20)
+			}
+			expect(execSettledFrame).toContain("✔")
+			expect(execSettledFrame).toContain("bash")
+			expect(execSettledFrame).not.toContain("Ship fix")
+			expect(execSettledFrame).not.toContain("Todos")
+
+			release()
+			await pending
+		} finally {
+			setup.renderer.destroy()
+		}
+	})
+
+	test("message.part.updated during active Planner/Executor accepts tool and reasoning while muting assistant text", () => {
+		const seam = {
+			currentSessionId: () => "sess-1",
+			storedTranscript: async () => [],
+			turn: async () => {},
+			onSessionEvent: () => () => {},
+		} as unknown as SessionSeam
+
+		let rowsHandle!: ReturnType<typeof createSeamRows>
+		const dispose = createRoot((d) => {
+			rowsHandle = createSeamRows(seam, () => "sess-1")
+			return d
+		})
+		for (const role of ["planner", "executor"] as const) {
+			rowsHandle.apply({
+				type: "orchestrator.event",
+				details: {
+					sessionID: "sess-1",
+					seq: role === "planner" ? 1 : 2,
+					time: 100,
+					eventType: ORCHESTRATOR_ROLE_RECORD,
+					data: {
+						role,
+						prev: null,
+						reason: role === "planner" ? "new-turn" : "handoff",
+						plan: null,
+						notes: null,
+						reviewRound: 0,
+						selection: { provider: "openai", model: "gpt-5" },
+					},
+				},
+			})
+			rowsHandle.apply({
+				type: "message.part.updated",
+				details: {
+					sessionID: "sess-1",
+					messageID: `msg-${role}`,
+					part: { type: "tool", id: `t-${role}`, name: "read", input: "{\"filePath\":\"a.ts\"}", status: "done", output: "ok" },
+				},
+			})
+			rowsHandle.apply({
+				type: "message.part.updated",
+				details: {
+					sessionID: "sess-1",
+					messageID: `msg-${role}`,
+					part: { type: "reasoning", id: `r-${role}`, text: `${role} reasoning` },
+				},
+			})
+			rowsHandle.apply({
+				type: "message.part.updated",
+				details: {
+					sessionID: "sess-1",
+					messageID: `msg-${role}`,
+					part: { type: "text", id: `a-${role}`, text: `${role} assistant text` },
+				},
+			})
+			expect(rowsHandle.rows.some((r) => r.key === `tool:msg-${role}:t-${role}`)).toBe(true)
+			expect(rowsHandle.rows.some((r) => r.key === `reasoning:msg-${role}:r-${role}`)).toBe(true)
+			expect(rowsHandle.rows.some((r) => r.kind === "assistant")).toBe(false)
+		}
+		dispose()
 	})
 })
