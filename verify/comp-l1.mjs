@@ -34,7 +34,7 @@ import {
   preflightFloors,
 } from './lib/comp-base.mjs'
 import { bootHandshake } from './lib/comp-clone.mjs'
-import { inventorySurface } from './lib/comp-surface.mjs'
+import { inventorySurface, projectRows } from './lib/comp-surface.mjs'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const FALLBACK_OUT = join(ROOT, '.proof', 'testpar-01')
@@ -61,6 +61,7 @@ const result = {
   domain: 'comp-L1',
   mounted: 0,
   expected: 0,
+  commandRows: 0,
   baseHome: null,
   baseReused: false,
   unmounted: [],
@@ -146,9 +147,17 @@ result.disabled = entries.filter((p) => p.mounted && p.enabled === false).map((p
 result.matrixPath = join(outDir, 'companion-matrix.json')
 writeFileSync(result.matrixPath, `${JSON.stringify(matrix, null, 2)}\n`)
 log(`companion-matrix.json written: ${result.matrixPath}`)
+result.commandRows = projectRows(matrix.probes?.['commands.list']).length
 
 if (!existsSync(result.matrixPath)) finish(1, 'companion-matrix.json did not land on disk')
 if (result.mounted !== result.expected) {
   finish(1, `mounted ${result.mounted}/${result.expected} — unmounted: ${result.unmounted.join(', ') || 'n/a'}`)
 }
-finish(0, `comp-L1 green: ${result.mounted}/${result.expected} pinned companions mounted, matrix + result JSON in ${outDir}`)
+// Issue #68 command-face contract gate (review P1-1): a mounted-only green
+// would miss a wire drift back to BAD_PARAMS / 0 rows — the command face
+// must answer clean (no error recorded) AND project at least one row.
+const commandListError = matrix.diagnostics?.commandsListError ?? null
+if (commandListError !== null || result.commandRows === 0) {
+  finish(1, `command-face contract red: commandsListError=${JSON.stringify(commandListError)} projectedRows=${result.commandRows}`)
+}
+finish(0, `comp-L1 green: ${result.mounted}/${result.expected} pinned companions mounted, ${result.commandRows} command rows, matrix + result JSON in ${outDir}`)
