@@ -73,13 +73,26 @@ const ASK_QUESTION = 'E2E_ASK_TUI_QUESTION_7C21 which route should the probe use
 const ASK_OPT_A = 'E2E_ASK_TUI_OPT_ALPHA_4D8B'
 const ASK_OPT_B = 'E2E_ASK_TUI_OPT_BETA_6E2F'
 const ASK_DONE = 'E2E_ASK_TUI_DONE_1A9C'
-const ASK_OVERLAY = /Question\s*\(|Review answers|Submit answers|Type something\./
+// Overlay anchors accept BOTH locale faces (issue #77): the lang:'en' pin
+// below makes en canonical, but a degraded locale still paints the zh-CN
+// table (`确认回答`, `确认并发送`, `输入自定义答案…`) — accepting both keeps
+// the positive render check and the negative closed check honest either way.
+const ASK_OVERLAY = /Question\s*\(|Review answers|Submit answers|Type something\.|输入自定义答案|确认回答|确认并发送/
 // Panel-only anchors: the transcript echoes the tool arguments (and 120 cols
 // truncates that echo), so a bare marker is NOT proof the ask panel was drawn.
 // The numbered option rows and the navigation footer exist only in the overlay.
-const ASK_PANEL_NAV = '1-9 pick'
+const ASK_PANEL_NAV = /1-9 (?:pick|选择)/
+const ASK_PANEL_NAV_LABEL = '1-9 pick | 1-9 选择'
 const askPanelRow = (n, opt) => `${n}. ${opt}`
-const ASK_SOCK_DIR = '/private/tmp/tmux-501'
+// (issue #77) The tmux socket dir is platform-dependent (Linux: /tmp/tmux-<uid>,
+// macOS: /private/tmp/tmux-<uid>) and must never be hardcoded with a uid. The
+// live dir is resolved from tmux itself (`#{socket_path}`) once our private
+// server is up; these uid-derived candidates are the fallback for a cleanup
+// that runs before any server ever existed.
+const askSockDirCandidates = () => {
+  const uid = process.getuid?.()
+  return uid === undefined ? [] : [`/tmp/tmux-${uid}`, `/private/tmp/tmux-${uid}`]
+}
 const ASK_STUB_LOG = join(SCRATCH_ROOT, 'comp-l3-ask-tui-stub-requests.jsonl')
 // Set by the ask-tui leg only; consumed by makeFlow for per-step timing and by
 // main to turn a missing preflight dependency into NOT RUN (exit 2).
@@ -1306,12 +1319,17 @@ async function flowAskTui(stub, flow) {
   askLegStartMs = Date.now()
   flow.evidence.roundStartedAt = new Date(askLegStartMs).toISOString()
 
-  // Preflight (item 11): this leg decompresses zstd journals and launches the
-  // client through bun. A missing binary is an environment NOT RUN (exit 2),
-  // never a red "no audit row" assertion after 20s of polling.
+  // Preflight (item 11): this leg decompresses zstd journals, launches the
+  // client through bun, and drives it over a private tmux socket. A missing
+  // binary is an environment NOT RUN (exit 2), never a red "no audit row"
+  // assertion after 20s of polling. tmux joins the preflight (issue #77): the
+  // runner path checks it in requireEnv, but a standalone
+  // `node verify/comp-l3.mjs --flow ask-tui` without tmux used to red-fail in
+  // the boot step (exit 1, looks like a product bug) instead of exit 2.
+  // tmux speaks `-V`; it has no `--version` flag.
   const missingBins = []
-  for (const bin of ['zstd', 'bun']) {
-    const r = spawnSync(bin, ['--version'], { encoding: 'utf8', timeout: 10_000 })
+  for (const [bin, flag] of [['zstd', '--version'], ['bun', '--version'], ['tmux', '-V']]) {
+    const r = spawnSync(bin, [flag], { encoding: 'utf8', timeout: 10_000 })
     if (r.error !== undefined || r.status !== 0) missingBins.push(bin)
   }
   if (missingBins.length > 0) {
@@ -1337,12 +1355,30 @@ async function flowAskTui(stub, flow) {
   // Deterministic en copy and offline route, both confined to the scratch
   // clone. The 18-plugin pinned base already carries ask-router (package.json)
   // and the tool-ask-user patch row; assert both before driving the client.
+  // Locale pin is live code (issue #77): the pinned base carries no
+  // config.json, so the old read-modify-write died in an empty catch and the
+  // en anchors hung on LANG alone. Missing file → create it; present file →
+  // set lang into the existing config with the other keys preserved. The pin
+  // is asserted, not assumed — and a broken legProfileDir (read-only /
+  // placeholder mount) is an environment failure, not a product bug: the
+  // write failure lands on the step (red + error in the evidence), never as
+  // an uncaught exit 1 (issue #77 review P2).
   const cfgPath = join(legProfileDir, 'config.json')
+  const cfgExisted = existsSync(cfgPath)
+  let langPinned = ''
+  let pinError = ''
   try {
-    const cfg = JSON.parse(readFileSync(cfgPath, 'utf8'))
+    let cfg = {}
+    try { cfg = JSON.parse(readFileSync(cfgPath, 'utf8')) } catch { cfg = {} }
     cfg.lang = 'en'
     writeFileSync(cfgPath, JSON.stringify(cfg, null, 2) + '\n')
-  } catch { /* defensive: default locale still paints the markers */ }
+    langPinned = String(JSON.parse(readFileSync(cfgPath, 'utf8')).lang ?? '')
+  } catch (e) {
+    pinError = e instanceof Error ? e.message : String(e)
+  }
+  flow.step('locale pin live: profile config.json sets lang=en (file created on the spot when the pinned base lacks one)',
+    langPinned === 'en',
+    `cfg=${cfgPath}; existedBefore=${cfgExisted}; lang=${langPinned || 'missing'}${pinError ? `; error=${pinError}` : ''}`)
   injectLegPatch(legProfileDir, stub.port, [])
   injectModelsStore(legHome)
   const storePath = join(legHome, 'models-store.json')
@@ -1368,6 +1404,15 @@ async function flowAskTui(stub, flow) {
   const tmuxOut = (...a) => {
     const r = tmux(...a)
     return r.status === 0 ? r.stdout : ''
+  }
+  // Socket dir straight from tmux (issue #77): only valid while our private
+  // server is alive, so it is consulted once right after boot and cached.
+  // `display-message` on a dead server would START one — never call it from
+  // the cleanup paths; they use the cache or the uid-derived candidates.
+  let askSockDir = ''
+  const resolveSockDir = () => {
+    const p = tmuxOut('display-message', '-p', '#{socket_path}').trim()
+    if (p !== '' && p.includes('/')) askSockDir = dirname(p)
   }
   const capture = (ansi = false) => {
     const args = ['capture-pane', '-p', '-t', ASK_SESSION]
@@ -1411,14 +1456,32 @@ async function flowAskTui(stub, flow) {
   let journalHit = null
   let reaped = false
 
-  // Leftover private socket files from earlier rounds are ours to remove;
-  // nothing else in the tmux socket dir is touched.
+  // Leftover private socket files — two ownership rules (issue #77 review):
+  // 1. THIS process's socket (the name carries our pid): always ours, always
+  //    removed.
+  // 2. Any other testpar-ask-* whose mtime PREDATES this round's start: a
+  //    crashed earlier round's leftover that nobody else will ever clean —
+  //    swept here. Only provably-stale files go; a live concurrent round
+  //    keeps its fresh-mtime socket, and a pid-reuse collision cannot wedge
+  //    our boot. With no round clock the sweep is skipped entirely (pid-exact
+  //    removal only).
+  // The dir comes from tmux itself (cached at boot); uid-derived candidates
+  // cover a cleanup that runs before any server existed, on either layout
+  // (Linux /tmp/tmux-<uid>, macOS /private/tmp/tmux-<uid>).
   const cleanupSockets = () => {
-    try {
-      for (const f of readdirSync(ASK_SOCK_DIR)) {
-        if (f.startsWith('testpar-ask-')) rmSync(join(ASK_SOCK_DIR, f), { force: true })
+    const roundStartMs = askLegStartMs
+    for (const dir of [...new Set([askSockDir, ...askSockDirCandidates()].filter(Boolean))]) {
+      try { rmSync(join(dir, ASK_SOCK), { force: true }) } catch { /* not ours / no dir */ }
+      if (!(roundStartMs > 0)) continue
+      let entries
+      try { entries = readdirSync(dir) } catch { continue /* no socket dir on this host */ }
+      for (const f of entries) {
+        if (!f.startsWith('testpar-ask-') || f === ASK_SOCK) continue
+        try {
+          if (statSync(join(dir, f)).mtimeMs < roundStartMs) rmSync(join(dir, f), { force: true })
+        } catch { /* raced away or unreadable — leave it */ }
       }
-    } catch { /* no socket dir on this host */ }
+    }
   }
   const alive = (pid) => {
     if (!(pid > 0)) return false
@@ -1483,8 +1546,16 @@ async function flowAskTui(stub, flow) {
     killOwned('SIGTERM')
     for (let i = 0; i < 20 && hostAlive(); i += 1) await sleep(250)
     killOwned('SIGKILL')
+    // SIGKILL delivery is immediate but kernel reap is not: a single ps taken
+    // right after the kill can still see the dying process and paint a false
+    // red (issue #77). Bounded poll instead — up to 12 × 250ms (3s, inside the
+    // 2-5s window), exiting early the moment no process carries legHome.
+    let lingering = lingeringWithHome()
+    for (let i = 0; i < 12 && lingering.length > 0; i += 1) {
+      await sleep(250)
+      lingering = lingeringWithHome()
+    }
     // Positive check instead of an inference: no live process may carry home.
-    const lingering = lingeringWithHome()
     const hostGone = lingering.length === 0
     tmux('kill-server') // PRIVATE socket only — never the operator's server
     cleanupSockets()
@@ -1499,6 +1570,7 @@ async function flowAskTui(stub, flow) {
     flow.evidence.workspace = workspace
     flow.evidence.stubPort = stub.port
     flow.evidence.socket = ASK_SOCK
+    flow.evidence.socketDir = askSockDir !== '' ? askSockDir : (askSockDirCandidates()[0] ?? '')
     flow.evidence.reviewKeys = reviewKeys
     flow.evidence.renderCapture = join(SCRATCH_ROOT, `comp-l3-${legName}-render.txt`)
     flow.evidence.closingCapture = join(SCRATCH_ROOT, `comp-l3-${legName}-closing.txt`)
@@ -1545,6 +1617,7 @@ async function flowAskTui(stub, flow) {
       booted.ok ? `socket=${ASK_SOCK} session=${ASK_SESSION} home=${legHome}`
         : `boot failed (${booted.out.slice(0, 200)}); stderr=${readFileSafe(errLog).slice(-400)}`)
     if (!booted.ok) return
+    resolveSockDir() // server is alive right now — cache the real socket dir
 
     // Composer submit: type the marker one grapheme at a time, read it back,
     // then send a real Enter. Bounded: no fixed sleep beyond the poll interval.
@@ -1577,14 +1650,14 @@ async function flowAskTui(stub, flow) {
       o.includes(ASK_QUESTION)
         && o.includes(askPanelRow(1, ASK_OPT_A))
         && o.includes(askPanelRow(2, ASK_OPT_B))
-        && ASK_OVERLAY.test(o) && o.includes(ASK_PANEL_NAV),
+        && ASK_OVERLAY.test(o) && ASK_PANEL_NAV.test(o),
     ASK_RENDER_MS)
     renderFrame = rendered.out
     writeFileSync(join(SCRATCH_ROOT, `comp-l3-${legName}-render.txt`), renderFrame)
     flow.step('real TUI renders the ask overlay with the full question and both numbered option rows',
       rendered.ok,
       rendered.ok
-        ? `question=${ASK_QUESTION}; rows=[${askPanelRow(1, ASK_OPT_A)}, ${askPanelRow(2, ASK_OPT_B)}]; nav=${ASK_PANEL_NAV}`
+        ? `question=${ASK_QUESTION}; rows=[${askPanelRow(1, ASK_OPT_A)}, ${askPanelRow(2, ASK_OPT_B)}]; nav=${ASK_PANEL_NAV_LABEL}`
         : `panel anchors missing; frame tail=${rendered.out.slice(-500)}`)
     if (!rendered.ok) return
 
@@ -1622,7 +1695,7 @@ async function flowAskTui(stub, flow) {
     closedFrame = closed.out
     flow.step('real Enter submits the answers and the overlay stays closed across two consecutive clean samples',
       closed.ok,
-      closed.ok ? 'no Question(/Review answers/Submit answers/Type something.) in either sample'
+      closed.ok ? 'no Question(/Review answers/Submit answers/Type something./确认回答/确认并发送/输入自定义答案) in either sample'
         : `overlay still open; frame tail=${closed.out.slice(-500)}`)
     if (!closed.ok) return
 
