@@ -1,7 +1,7 @@
 {
   "comment": "Per-layer/per-domain serial case-count baseline for scripts/test-parallel.mjs (issue #74). The runner reconciles every non-serial run against it and exits 1 on case-count drift; resolution priority is --baseline <path> > this file > the newest run-dir baseline. Update flow: run 'node scripts/test-parallel.mjs --serial-baseline --tier unit,ft', verify the numbers, then update this file via PR with the serial-run evidence cited in the commit message (docs/testing.md §1.4). Numbers are 'Ran N tests' totals; bun counts skipped tests in N, so skipIf flips on another machine do not shift totals.",
-  "generatedAt": "2026-12-12T01:18:34.964Z",
-  "source": "serial run (mode=serial, N=1) of 'node scripts/test-parallel.mjs --serial-baseline --tier unit,ft' on darwin/arm64, bun 1.4.4, branch feat/runner-split-ft-tui-base after merge of origin/main (69f4411, incl. #83 follow-up + #89 merge result + #91 flake fix), worktree run .proof/testpar-01/run-20261212T011834Z, exit 0, totals 3929 cases (pass 3927 / skip 2); unit 3336 (210 files) / ft 593 (73 files). Regenerated for the #73 ft-tui-base three-way split: ft-tui-base-1/2/3 = 164+121+154 = 439 cases on 19+19+18 = 56 files — exact conservation vs the old single domain; ft-shell-panelkit picked up main's 154. An earlier attempt (run-20261212T011550Z, exit 1, unit-shell -6 / 2 FAIL) was ENVIRONMENTAL: the newly merged issue62-web-search-* tests could not resolve @deepseek-ai/dsh-tool-web because deps were installed before the merge; pnpm install --frozen-lockfile after the merge resolved it and this rerun is clean.",
+  "generatedAt": "2026-12-12T13:39:01.029Z",
+  "source": "serial run (mode=serial, N=1) of 'node scripts/test-parallel.mjs --serial-baseline --tier unit,ft' on darwin/arm64, bun 1.4.4, branch fix/orchestrator-activity-think-tool, worktree run .proof/testpar-01/run-20261212T133901Z, exit 0, totals 3934 cases (pass 3932 / skip 2); unit 3336 (210 files) / ft 598 (73 files). Updated for +5 orchestrator WidgetsDock think/tool/todo_write regression tests in packages/tui-base/test/orchestrator-ui.test.tsx (ft-tui-base-3: 154 -> 159).",
   "selection": { "tiers": ["unit", "ft"], "only": [] },
   "domains": {
     "unit-bridge": { "files": 48, "cases": 585 },
@@ -10,11 +10,11 @@
     "unit-misc": { "files": 8, "cases": 96 },
     "ft-tui-base-1": { "files": 19, "cases": 164 },
     "ft-tui-base-2": { "files": 19, "cases": 121 },
-    "ft-tui-base-3": { "files": 18, "cases": 154 },
+    "ft-tui-base-3": { "files": 18, "cases": 159 },
     "ft-shell-panelkit": { "files": 17, "cases": 154 }
   },
   "totals": {
     "unit": { "files": 210, "cases": 3336 },
-    "ft": { "files": 73, "cases": 593 }
+    "ft": { "files": 73, "cases": 598 }
   }
 }

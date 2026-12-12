@@ -661,7 +661,7 @@ export function createSeamRows(
 			if (result.openedCard !== undefined && turnOpen && pendingTurns.length > 0) {
 				const activeTurn = pendingTurns[pendingTurns.length - 1]
 				if (activeTurn !== undefined) {
-					dropRows(new Set([activeTurn.assistantKey, activeTurn.reasoningKey]))
+					dropRows(new Set([activeTurn.assistantKey]))
 				}
 			}
 			for (const card of result.updatedCards) upsertOrchestratorCard(card)
@@ -763,7 +763,6 @@ export function createSeamRows(
 			const partType = typeof part.type === "string" ? part.type : "text"
 			const partID = typeof part.id === "string" ? part.id : `${partType}:${messageID}`
 			if (partType === "tool") {
-				if (orchestratorFold.isMutedStreamActive()) return
 				upsert({
 					key: `tool:${messageID}:${partID}`,
 					kind: "tool",
@@ -794,7 +793,7 @@ export function createSeamRows(
 				})
 				return
 			}
-			if (orchestratorFold.isMutedStreamActive()) return
+			if (partType === "text" && orchestratorFold.isMutedStreamActive()) return
 			// Empty deltas are dropped like the vendored `event.data.delta.trim()` guard.
 			const kind = partType === "text" ? "assistant" : "reasoning"
 			// SETTLE SUPERSEDE: a wire-journal assistant body arriving while no
@@ -913,7 +912,6 @@ export function createSeamRows(
 		}
 		return seam.turn(prompt, {
 			onThinkingDelta: (delta) => {
-				if (orchestratorFold.isMutedStreamActive()) return
 				reasoningText += delta
 				if (!reasoningText.trim()) return
 				// First delta of this turn: open the panel AND clear any previous
@@ -942,6 +940,9 @@ export function createSeamRows(
 				})
 			},
 			onContentDelta: (delta) => {
+				// The answer is streaming: the thought is done — collapse to the
+				// one-line summary (text first char即收).
+				collapseThinking()
 				if (orchestratorFold.isMutedStreamActive()) {
 					const updatedCard = orchestratorFold.applyStreamDelta({ type: "text-delta", text: delta })
 					if (updatedCard !== null) {
@@ -950,15 +951,11 @@ export function createSeamRows(
 					}
 					return
 				}
-				// The answer is streaming: the thought is done — collapse to the
-				// one-line summary (text first char即收).
-				collapseThinking()
 				assistantText += delta
 				upsert({ key: assistantKey, kind: "assistant", text: assistantText, final: false })
 			},
 			onToolStart: (start) => {
 				collapseThinking()
-				if (orchestratorFold.isMutedStreamActive()) return
 				// Clear old, show new: the previous settled tool lines' linger
 				// ends here (they were still inside their 2s window).
 				clearSettledToolRows()
@@ -979,10 +976,6 @@ export function createSeamRows(
 			// Gap 2: the elapsed freezes at settle (startedAt may be absent on a
 			// result racing a row the store has not seen — elapsed stays off).
 			onToolRun: (run) => {
-				if (orchestratorFold.isMutedStreamActive()) {
-					options?.onToolRun?.(run)
-					return
-				}
 				const existing = rows.find((row) => row.key === `tool:live:${run.callId ?? run.name}`)
 				const startedAt = existing?.kind === "tool" ? existing.startedAt : undefined
 				// Preserve the call's args JSON when the settle carries no pretty
