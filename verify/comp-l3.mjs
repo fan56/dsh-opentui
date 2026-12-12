@@ -37,7 +37,7 @@ import { basename, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { randomUUID } from 'node:crypto'
 import { DEFAULT_PROFILE } from '../packages/shell/scripts/lib/profile-name.mjs'
-import { buildCompBaseProfile, compBaseProfileDir, companionFloorTable, installedCompanionVersion, preflightFloors } from './lib/comp-base.mjs'
+import { buildCompBaseProfile, compBaseProfileDir, companionFloorTable, offFloorCompanions, preflightFloors } from './lib/comp-base.mjs'
 import { cloneProfile } from './lib/comp-clone.mjs'
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -570,6 +570,9 @@ async function stubObserve(stub, pred, { timeoutMs = 30_000 } = {}) {
 // ---------------------------------------------------------------------------
 async function ensureCompBase() {
   const floors = companionFloorTable()
+  // Empty floor table (catalog drift) would make the predicate vacuously
+  // reusable — caller exits 2 on !ok (NOT RUN), never reuse.
+  if (floors.length === 0) return { ok: false, stage: 'floor-table-empty' }
   log(`preflight: ${floors.length} floors against the registry`)
   let pre = await preflightFloors(floors)
   if (pre.absent.length > 0) {
@@ -590,11 +593,8 @@ async function ensureCompBase() {
       const src = join('/tmp/comp-wp3a/home/profiles', DEFAULT_PROFILE)
       // Seed = clone the WP3a base profile, then verify every floor's readback.
       const report = cloneProfile(src, baseProfileDir, { pathRewrite: [{ from: '/tmp/comp-wp3a/home', to: BASE_HOME }] })
-      const failed = []
-      for (const entry of pre.present) {
-        const version = installedCompanionVersion(baseProfileDir, entry.pkg)
-        if (version !== entry.floor) failed.push(`${entry.pkg}: ${version ?? 'absent'} != ${entry.floor}`)
-      }
+      const failed = offFloorCompanions(baseProfileDir, pre.present)
+        .map((m) => `${m.pkg}: ${m.landed ?? 'absent'} != ${m.floor}`)
       if (failed.length === 0) {
         log(`base: seeded from /tmp/comp-wp3a (floors verified ${pre.present.length}/${pre.present.length}, ${report.binSymlinks.total} .bin links)`)
         return { ok: true, provenance: `seeded:/tmp/comp-wp3a`, profileDir: baseProfileDir, installed: pre.present.length }
