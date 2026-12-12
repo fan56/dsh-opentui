@@ -39,7 +39,7 @@ import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { tmpdir } from 'node:os'
 import { DEFAULT_PROFILE } from '../packages/shell/scripts/lib/profile-name.mjs'
-import { buildCompBaseProfile, compBaseProfileDir, installedCompanionVersion } from './lib/comp-base.mjs'
+import { buildCompBaseProfile, compBaseProfileDir, offFloorCompanions } from './lib/comp-base.mjs'
 import { cloneProfile } from './lib/comp-clone.mjs'
 import { companionFloorTable } from './lib/comp-floor.mjs'
 
@@ -536,8 +536,11 @@ function excludePluginFromClone(profileDir, pkg) {
 // ---------------------------------------------------------------------------
 async function ensureCompBase(floors, onLog = log) {
   const profileDir = compBaseProfileDir(BASE_HOME)
+  // Empty floor table (catalog drift) would make the predicate vacuously
+  // reusable — caller exits 2 on !ok (NOT RUN), never reuse.
+  if (floors.length === 0) return { ok: false, built: { stage: 'floor-table-empty' } }
   if (existsSync(profileDir)) {
-    const missing = floors.filter((f) => installedCompanionVersion(profileDir, f.pkg) !== f.floor)
+    const missing = offFloorCompanions(profileDir, floors)
     if (missing.length === 0) {
       onLog(`comp-base reuse: ${floors.length}/${floors.length} pinned companions already at floor in ${BASE_HOME}`)
       return { ok: true, reused: true, profileDir }

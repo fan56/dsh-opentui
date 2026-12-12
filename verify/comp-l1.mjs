@@ -30,11 +30,11 @@ import {
   buildCompBaseProfile,
   compBaseProfileDir,
   companionFloorTable,
-  installedCompanionVersion,
+  offFloorCompanions,
   preflightFloors,
 } from './lib/comp-base.mjs'
 import { bootHandshake } from './lib/comp-clone.mjs'
-import { inventorySurface } from './lib/comp-surface.mjs'
+import { inventorySurface, projectRows } from './lib/comp-surface.mjs'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const FALLBACK_OUT = join(ROOT, '.proof', 'testpar-01')
@@ -61,6 +61,7 @@ const result = {
   domain: 'comp-L1',
   mounted: 0,
   expected: 0,
+  commandRows: 0,
   baseHome: null,
   baseReused: false,
   unmounted: [],
@@ -92,6 +93,7 @@ if (!commandExists('npm')) finish(2, 'npm not on PATH — environment missing (N
 // --- 1. floor preflight (preregistered #7: any absent release -> exit 2 +
 // absent list; run even when the base is reused, it is the domain contract) --
 const floors = companionFloorTable()
+if (floors.length === 0) finish(2, 'companion floor table is empty — catalog drift; refusing reuse/build (NOT RUN)')
 result.expected = floors.length
 log(`floor preflight: ${floors.length} pinned floors against the registry`)
 const pre = await preflightFloors(floors)
@@ -105,10 +107,10 @@ log(`floor preflight: ${pre.present.length}/${floors.length} floors exist in the
 const home = process.env.COMP_BASE_HOME || DEFAULT_BASE_HOME
 result.baseHome = home
 const profileDir = compBaseProfileDir(home)
-const baseComplete = floors.every((f) => installedCompanionVersion(profileDir, f.pkg) === f.floor)
+const baseComplete = offFloorCompanions(profileDir, floors).length === 0
 if (baseComplete) {
   result.baseReused = true
-  log(`comp-base: reusing existing pinned profile at ${profileDir} (18/18 floors already installed)`)
+  log(`comp-base: reusing existing pinned profile at ${profileDir} (${floors.length}/${floors.length} floors already installed)`)
 } else {
   log(`comp-base: building pinned profile in ${profileDir}`)
   let built
@@ -145,9 +147,17 @@ result.disabled = entries.filter((p) => p.mounted && p.enabled === false).map((p
 result.matrixPath = join(outDir, 'companion-matrix.json')
 writeFileSync(result.matrixPath, `${JSON.stringify(matrix, null, 2)}\n`)
 log(`companion-matrix.json written: ${result.matrixPath}`)
+result.commandRows = projectRows(matrix.probes?.['commands.list']).length
 
 if (!existsSync(result.matrixPath)) finish(1, 'companion-matrix.json did not land on disk')
 if (result.mounted !== result.expected) {
   finish(1, `mounted ${result.mounted}/${result.expected} — unmounted: ${result.unmounted.join(', ') || 'n/a'}`)
 }
-finish(0, `comp-L1 green: ${result.mounted}/${result.expected} pinned companions mounted, matrix + result JSON in ${outDir}`)
+// Issue #68 command-face contract gate (review P1-1): a mounted-only green
+// would miss a wire drift back to BAD_PARAMS / 0 rows — the command face
+// must answer clean (no error recorded) AND project at least one row.
+const commandListError = matrix.diagnostics?.commandsListError ?? null
+if (commandListError !== null || result.commandRows === 0) {
+  finish(1, `command-face contract red: commandsListError=${JSON.stringify(commandListError)} projectedRows=${result.commandRows}`)
+}
+finish(0, `comp-L1 green: ${result.mounted}/${result.expected} pinned companions mounted, ${result.commandRows} command rows, matrix + result JSON in ${outDir}`)

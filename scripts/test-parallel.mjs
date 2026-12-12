@@ -85,7 +85,8 @@ const writePointer = (pointerPath, targetAbs, extra = {}) => {
 }
 
 // Newest run dir carrying a baseline.json (run-<ts> names sort chronologically).
-// Falls back to the legacy fixed path for baselines written before issue #67.
+// Falls back to the fixed root path — a pre-#67 baseline or the latest-run
+// pointer, which reconcile() shape-checks and follows (P2-2).
 const latestBaselinePath = () => {
 	let entries
 	try {
@@ -373,7 +374,10 @@ const runBunDomain = async (domain, { classified }) => {
 		// child exiting 2 means environment missing -> NOT RUN (exit 2), the
 		// same contract as comp/real-host legs — not a product failure. Any
 		// other nonzero exit stays FAIL (exit 1); FAIL wins over NOT RUN when
-		// a later group hard-fails.
+		// a later group hard-fails. Known deliberate exit-2 source (P3-1):
+		// packages/shell/test/fresh-home-provision.test.ts exits 2 on
+		// test-lock contention (holder alive) — an environment race recorded
+		// as NOT RUN, not a flake and not a product failure.
 		if (exit !== 0) {
 			if (exit === 2) {
 				if (result.status === "OK") {
@@ -738,6 +742,30 @@ const resolveBaselinePath = (opts) => {
 	return latestBaselinePath()
 }
 
+// Parse a file as a REAL baseline: valid JSON that actually carries
+// .domains or .totals. A root pointer file (issue #67) is valid JSON too —
+// accepting it made reconcile compare zero rows yet print "no case drift"
+// (fake clean, P2-2).
+const readBaseline = (file) => {
+	try {
+		const parsed = JSON.parse(readFileSync(file, "utf8"))
+		return parsed && (parsed.domains || parsed.totals) ? parsed : null
+	} catch {
+		return null
+	}
+}
+
+// Resolve a root pointer's .latest target (repo-relative by writePointer's
+// contract); null when the file is not a pointer.
+const followPointer = (file) => {
+	try {
+		const latest = JSON.parse(readFileSync(file, "utf8"))?.latest
+		return typeof latest === "string" && latest ? join(ROOT, latest) : null
+	} catch {
+		return null
+	}
+}
+
 // Case reconciliation (preregistered ⑤; issue #74): compare the run's
 // per-domain and per-tier case counts against the resolved baseline and print
 // an expected/actual table. Drift changes the exit ONLY when `enforce`
@@ -746,17 +774,26 @@ const resolveBaselinePath = (opts) => {
 // generation must not red on the very drift it is about to document.
 // Counts are "Ran N tests" totals; bun counts skipped tests in N, so a
 // skipIf flipping pass<->skip on another machine does NOT shift the total.
+// Pointer safety (#83 follow-up 09e3d8a): resolution can land on the fixed
+// root pointer, which is valid JSON but NOT a baseline (no domains/totals).
+// Shape-check it, follow .latest when possible, and skip LOUDLY otherwise —
+// never claim a clean comparison that never happened. This is distinct from
+// the zero-row wording below (a real baseline with no overlap).
 const reconcile = (results, { baselinePath, enforce, selected }) => {
 	if (!baselinePath) {
 		console.log("reconcile: no baseline found (no scripts/parallel-baseline.json, no run-dir baseline) — skipped")
 		return 0
 	}
-	let baseline
-	try {
-		baseline = JSON.parse(readFileSync(baselinePath, "utf8"))
-	} catch {
-		console.error(`reconcile: ${relative(ROOT, baselinePath)} unreadable`)
-		return enforce ? 1 : 0
+	let baseline = readBaseline(baselinePath)
+	if (!baseline) {
+		const target = followPointer(baselinePath)
+		const followed = target ? readBaseline(target) : null
+		if (!followed) {
+			console.log(`reconcile: ${relative(ROOT, baselinePath)} is a pointer or not a baseline — reconcile skipped`)
+			return 0
+		}
+		baselinePath = target
+		baseline = followed
 	}
 	console.log(`\n== case reconciliation vs ${relative(ROOT, baselinePath)} ==`)
 	let drift = 0
@@ -838,11 +875,24 @@ const main = async () => {
 	// root paths is ever overwritten.
 	const started = now()
 	const ts = iso(started).replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z")
-	runDir = join(PROOF, `run-${ts}`)
-	// Two runs inside the same second must not share a dir (issue #67: a run
-	// dir is write-once evidence). Suffix -2, -3, ... sorts after the base name.
-	for (let n = 2; existsSync(runDir); n++) runDir = join(PROOF, `run-${ts}-${n}`)
-	mkdirSync(runDir, { recursive: true })
+	// Atomic run-dir claim (P2-1, follow-up to #67): the old
+	// existsSync->mkdirSync(recursive) pair was a TOCTOU window — runners
+	// started in the same second could both pass the probe and share one dir,
+	// interleaving their evidence. A non-recursive mkdir IS the claim: it
+	// throws EEXIST if the dir is already taken, and the loser retries with a
+	// -2/-3... suffix (sorts after the base name).
+	mkdirSync(PROOF, { recursive: true })
+	let runSuffix = ""
+	for (let n = 2; ; n++) {
+		runDir = join(PROOF, `run-${ts}${runSuffix}`)
+		try {
+			mkdirSync(runDir)
+			break
+		} catch (err) {
+			if (err?.code !== "EEXIST") throw err
+			runSuffix = `-${n}`
+		}
+	}
 	console.log(`test-parallel: ${domains.length} domain(s) -> ${relative(ROOT, runDir)}`)
 	tl("run-start", { mode: opts.serialBaseline ? "serial-baseline" : "parallel", domains: domains.map((d) => d.name) })
 
