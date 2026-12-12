@@ -157,7 +157,14 @@ describe("SubagentRoundPolicy spin legs (stateful)", () => {
 		policy.noteSpinVerdict("c1", 0.95)
 		policy.noteSpinVerdict("c1", 0.95)
 		policy.onRoundCount("c1", 20) // early wrap-up fires (floor 20)
-		await flush()
+		// The delivery rides a queueMicrotask and latches `wrapupDeliveredAt`
+		// with Date.now(); the stage-2 gate folds any strike that does not
+		// strictly postdate that latch (same millisecond = old evidence, by
+		// design). A single flush() only orders the microtask before the
+		// strike — both stamps can still land in one millisecond under GC/JIT
+		// pauses, so wait a bounded positive delay to force millisecond
+		// separation between the latch stamp and the fresh strike below.
+		await new Promise((resolve) => setTimeout(resolve, 5))
 		policy.noteSpinVerdict("c1", 0.95) // NEW judgment, postdates the delivery
 		policy.onRoundCount("c1", 21) // one round burned — early stage 2
 		await flush()
