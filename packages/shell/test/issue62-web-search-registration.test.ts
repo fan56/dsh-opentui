@@ -87,13 +87,21 @@ describe('issue #62 — tool-web restore row states the search switch explicitly
   test('real plugin apply() registers web_search AND web_fetch in the tool registry (registration layer)', () => {
     const row = rowsById(extractRealTemplate()).get('tool-web')
     const resolved = ToolWebConfig['~standard'].validate(row.config).value
-    const registered: Array<{ name: string; def: any; meta: any }> = []
+    // 0.3.0-rc.1 seam: apply() no longer calls `ctx.tools.register(def, meta)`. Each
+    // tool is registered into its own `AgentToolRegistry` inside a fiber effect and
+    // then handed to `ctx.tools.include(registry)`. The registration door is the
+    // same — the tools must reach the registry — so collect what `include` receives.
+    const included: any[] = []
     const ctx: any = {
-      tools: { register: (def: any, meta: any) => registered.push({ name: def.name, def, meta }), get: () => undefined },
+      effect: (fn: () => unknown) => { const dispose = fn(); return () => { try { (dispose as any)?.() } catch {} } },
+      tools: { include: (registry: any) => included.push(registry), get: () => undefined },
       systemPrompt: { section: () => {}, getSectionOrder: () => 0 },
+      agents: { list: () => [], get: () => undefined },
+      on: () => {},
+      logger: { info() {}, warn() {}, error() {}, debug() {} },
     }
     apply(ctx, resolved)
-    const names = registered.map((r) => r.name)
+    const names = included.flatMap((registry) => registry.getAll().map((tool: any) => tool.name))
     expect(names).toContain('web_search')
     expect(names).toContain('web_fetch')
   })

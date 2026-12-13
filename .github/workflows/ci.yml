@@ -183,7 +183,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
-      DSH_OPENTUI_HOST_VERSION: 0.2.2-rc.5
+      # The host the bridge is built against; must stay inside the bridge's
+      # support window (packages/shell/scripts/lib/host-compat.mjs) or the
+      # cold-start gate fails on the provisioning version gate.
+      DSH_OPENTUI_HOST_VERSION: 0.3.0-rc.1
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
@@ -195,7 +198,7 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@v7
         with:
-          node-version: 26 # packages/shell engines: node >=26.4.0; this gate RUNS the installed CLI
+          node-version: 26.15.0 # packages/shell engines: ^24.22.3 || >=26.13.1; this gate RUNS the installed CLI
           # Deliberately no `cache:` here — a cached store must not mask a cold-start failure.
 
       - name: Install workspace dependencies

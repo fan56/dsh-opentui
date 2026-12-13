@@ -44,7 +44,7 @@ describe('inproc companion catalog', () => {
     }
     expect(COMPANIONS.find((entry) => entry.short === 'topics-memory')).toMatchObject({
       name: '@aiwayds/dsh-topics-memory',
-      declaredRange: '^0.27.1',
+      declaredRange: '^0.28.0',
     })
     expect(COMPANIONS.find((entry) => entry.short === 'cron')).toMatchObject({
       name: '@aiwayds/dsh-cron',
@@ -56,13 +56,14 @@ describe('inproc companion catalog', () => {
     })
   })
 
-  test('the three npm-drifted guardians admit their verified latest (2026-12-11)', () => {
-    // These latest values were queried from the registry on 2026-12-11; the
-    // catalog ranges must admit them or a fresh HOME silently installs 15/18.
+  test('the npm-drifted guardians admit their verified latest (2026-12-13)', () => {
+    // These latest values were queried from the registry on 2026-12-13; the
+    // catalog ranges must admit them or a fresh HOME silently installs 14/18.
     const admitted = [
       ['orchestrator', '1.2.0'],
-      ['feishu', '0.23.1'],
+      ['feishu', '0.26.0'],
       ['llm-proxy', '0.10.1'],
+      ['topics-memory', '0.28.0'],
     ] as const
     for (const [short, latest] of admitted) {
       const entry = COMPANIONS.find((c) => c.short === short)!
@@ -78,7 +79,7 @@ describe('inproc companion catalog', () => {
       packageName: '@aiwayds/dsh-orchestrator', declaredRange: '^1.2.0', resolved: '2.0.0',
     }).reason).toContain('cross_major')
     expect(decideCompanionInstall({
-      packageName: '@aiwayds/dsh-feishu', declaredRange: '^0.23.0', resolved: '0.24.0',
+      packageName: '@aiwayds/dsh-feishu', declaredRange: '^0.26.0', resolved: '0.27.0',
     }).reason).toContain('cross_minor')
     expect(decideCompanionInstall({
       packageName: '@aiwayds/dsh-llm-proxy', declaredRange: '^0.10.0', resolved: '0.11.0',
@@ -94,8 +95,8 @@ describe('inproc companion catalog', () => {
   })
 
   test('the two formerly stale 0.x minors now admit their verified npm latest', () => {
-    expect(COMPANIONS.find((entry) => entry.short === 'ask-router')?.declaredRange).toBe('^0.8.0')
-    expect(COMPANIONS.find((entry) => entry.short === 'model-sync')?.declaredRange).toBe('^0.16.0')
+    expect(COMPANIONS.find((entry) => entry.short === 'ask-router')?.declaredRange).toBe('^0.9.0')
+    expect(COMPANIONS.find((entry) => entry.short === 'model-sync')?.declaredRange).toBe('^0.17.0')
     // Guard semantics stay intact: the next 0.x minor is still rejected.
     for (const short of ['ask-router', 'model-sync']) {
       const entry = COMPANIONS.find((c) => c.short === short)!
@@ -119,7 +120,7 @@ describe('inproc companion catalog', () => {
     expect(registry?.short).toBe('registry')
     expect(registry?.reason).toContain('use_agent')
     // The guard range must admit the shipped latest but stop the next 0.x minor.
-    expect(registry?.declaredRange).toBe('^0.27.0')
+    expect(registry?.declaredRange).toBe('^0.28.0')
   })
 })
 

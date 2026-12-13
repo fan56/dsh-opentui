@@ -232,7 +232,7 @@ console.log(P + 'PASS')
 `
 
 const FAKE_DSH = `#!/usr/bin/env node
-if (process.argv[2] === '--version') { console.log('0.2.2-rc.5'); process.exit(0) }
+if (process.argv[2] === '--version') { console.log('0.3.0-rc.1'); process.exit(0) }
 process.exit(0)
 `
 
@@ -312,7 +312,7 @@ describe('fake prefix plumbing', () => {
       process.env.DSH_OPENTUI_HOST_VERSION = '0.2.2-rc.3'
       expect(resolveHostVersion({ dshBin, env: buildEnv({}) })).toBe('0.2.2-rc.3')
       delete process.env.DSH_OPENTUI_HOST_VERSION
-      expect(resolveHostVersion({ dshBin, env: buildEnv({}) })).toBe('0.2.2-rc.5')
+      expect(resolveHostVersion({ dshBin, env: buildEnv({}) })).toBe('0.3.0-rc.1')
     } finally {
       if (saved === undefined) delete process.env.DSH_OPENTUI_HOST_VERSION
       else process.env.DSH_OPENTUI_HOST_VERSION = saved

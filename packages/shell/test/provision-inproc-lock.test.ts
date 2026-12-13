@@ -105,7 +105,7 @@ function env(fx: Fixture, extra: Record<string, string> = {}) {
     ...process.env,
     DSH_HOME: fx.home,
     DSH_OPENTUI_TEST_BRIDGE_DIR: join(fx.root, 'bridge'),
-    DSH_OPENTUI_HOST_VERSION: '0.2.2-rc.5',
+    DSH_OPENTUI_HOST_VERSION: '0.3.0-rc.1',
     DSH_STUB_WHICH_PATH: join(fx.bin, 'dsh'),
     PATH: `${fx.bin}:${process.env.PATH ?? ''}`,
     ...extra,

@@ -2,9 +2,15 @@
  * M3-01 — handshake test pinning the host `systemPrompt.section` contract.
  *
  * This is a REAL-PACKAGE test: it imports the actual `@deepseek-ai/dsh-system-prompt`
- * (0.2.2-rc.3), plus the real `@deepseek-ai/cordis` and `@deepseek-ai/dsh-scope`
+ * (0.3.0-rc.1), plus the real `@deepseek-ai/cordis` and `@deepseek-ai/dsh-scope`
  * it needs to build a scoped context. No fake, no re-implementation of host
  * behaviour — every assertion below runs against the host's compiled lib.
+ *
+ * 0.3.0-rc.1 seam (adapted 2026-12-13): `SystemPrompt.Config` fields are now
+ * schemastery `.volatile()` values, so the constructor reads `config.personaPrefix
+ * .get()` and a raw string is not accepted any more. The constructor therefore
+ * takes the schema-RESOLVED config (`SystemPrompt.Config['~standard'].validate(...)
+ * .value`). The three section-order / shadowing assertions are UNCHANGED.
  *
  * Host source mapping (paths are inside the 0.2.2-rc.3 package, `src/index.ts`
  * unless noted; every cited line was read before writing this test):
@@ -45,12 +51,17 @@ const SECTION_ORDER_NAMES = [
 /** Fresh real host registry with a quiet baseline (only empty persona slots remain). */
 function freshPrompt(): { ctx: Context; sp: InstanceType<typeof SystemPrompt> } {
   const ctx = new Context()
-  const sp = new SystemPrompt(ctx, {
+  // 0.3.0-rc.1: the constructor consumes the schema-resolved config (volatile
+  // fields are objects with .get()), so resolve through the real host schema.
+  const resolved = (SystemPrompt as unknown as {
+    Config: { '~standard': { validate(input: unknown): { value: any } } }
+  }).Config['~standard'].validate({
     includeHarnessIdentity: false,
     includeRuntimeContext: false,
     personaPrefix: '',
     personaSuffix: '',
-  })
+  }).value
+  const sp = new SystemPrompt(ctx, resolved)
   return { ctx, sp }
 }
 
