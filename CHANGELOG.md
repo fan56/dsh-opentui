@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-13
+
+### Changed
+
+- **BREAKING — host requirement moves to dsh `>=0.3.0-rc.1 <0.4.0`** (was `>=0.2.2-rc.3 <0.3.0`). 0.3.0 moved `ctx.sessions` (`SessionStore`) out of `@deepseek-ai/dsh-session` into `@deepseek-ai/dsh-session-store` and replaced the one-call `store.create(id, meta)` / `Session.create(id)` constructors with the data-first `prepare` -> `enter` -> `announce` seam, so the bridge has no applicable seam on the 0.2.x line. Provisioning fails loud with the repair command on any host outside the new window instead of skipping the bundle silently.
+- Host devDependencies follow the rc.1 line: `@deepseek-ai/cordis` 4.2.0, `@deepseek-ai/schemastery` 3.20.0, and `dsh-llm` / `dsh-scope` / `dsh-system-prompt` / `dsh-tool-web` / `dsh-web` at `0.3.0-rc.1`.
+- Real-package tests re-seated on the rc.1 seams, every assertion unchanged: the live-trigger probe builds its host through `dsh-session-store` plus the persisted session-data service; the system-prompt contract resolves its config through the host schema (volatile fields are now read with `.get()`); the issue #62 registration/admission legs collect the `AgentToolRegistry` the plugin `include()`s into `ctx.tools` and read the per-Agent scoped view.
+
+### Fixed
+
+- Admit four companions whose npm `latest` moved past their guard range (`@aiwayds/dsh-ask-router` -> `^0.9.0`, `@aiwayds/dsh-model-sync` -> `^0.17.0`, `@aiwayds/dsh-topics-memory` -> `^0.28.0`, `@aiwayds/dsh-feishu` -> `^0.26.0`): a fresh HOME previously skipped them and installed only 14/18 default companions.
+
 ## [1.0.3] - 2026-12-10
 
 ### Added
