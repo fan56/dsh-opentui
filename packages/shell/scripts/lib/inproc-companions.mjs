@@ -50,7 +50,7 @@ export const COMPANIONS = Object.freeze([
   Object.freeze({
     name: '@aiwayds/dsh-ask-router',
     short: 'ask-router',
-    declaredRange: '^0.8.0',
+    declaredRange: '^0.9.0',
     defaultOn: true,
     reason: 'retained by the D2 user decision to own the ask surface for companion UI bundles.',
   }),
@@ -71,7 +71,7 @@ export const COMPANIONS = Object.freeze([
   Object.freeze({
     name: '@aiwayds/dsh-model-sync',
     short: 'model-sync',
-    declaredRange: '^0.16.0',
+    declaredRange: '^0.17.0',
     defaultOn: true,
     reason: 'retained by the D2 user decision to keep the profile model list in sync with the provider catalog.',
   }),
@@ -106,7 +106,7 @@ export const COMPANIONS = Object.freeze([
   Object.freeze({
     name: '@aiwayds/dsh-topics-memory',
     short: 'topics-memory',
-    declaredRange: '^0.27.1',
+    declaredRange: '^0.28.0',
     defaultOn: true,
     reason: 'added by the D2 user decision for cross-session topic memory; 0.27 line adds the web/desktop 主题记忆 panel.',
   }),
@@ -141,7 +141,7 @@ export const COMPANIONS = Object.freeze([
   Object.freeze({
     name: '@aiwayds/dsh-feishu',
     short: 'feishu',
-    declaredRange: '^0.23.0',
+    declaredRange: '^0.26.0',
     defaultOn: true,
     reason: 'added as default companion for Feishu/Lark bot onboarding, card interactions and background push.',
   }),

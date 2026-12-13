@@ -114,7 +114,7 @@ function runProvision(home: string, bridgeDir?: string): { status: number | null
 			...process.env,
 			DSH_HOME: home,
 			DSH_OPENTUI_COMPANION_LATEST: "off",
-			[HOST_VERSION_ENV]: "0.2.2-rc.3",
+			[HOST_VERSION_ENV]: "0.3.0-rc.1",
 			...(bridgeDir ? { DSH_OPENTUI_TEST_BRIDGE_DIR: bridgeDir } : {}),
 		},
 	})

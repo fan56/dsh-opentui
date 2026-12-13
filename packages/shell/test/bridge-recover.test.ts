@@ -89,7 +89,7 @@ function fakeSpawn(): TestHarness {
 	return { spawnFn, children, spawnArgs, failNextSpawn: (err) => { nextFailure = err } }
 }
 
-const OK_HELLO = { protocolVersion: 1, bridgeVersion: "0.1.0", hostVersion: "0.2.2-rc.4" }
+const OK_HELLO = { protocolVersion: 1, bridgeVersion: "0.1.0", hostVersion: "0.3.0-rc.1" }
 
 function deadTransport(harness: TestHarness) {
 	const clock = { now: 0 }
@@ -150,19 +150,19 @@ describe("A3 recover(): state transitions + respawn + three-check handshake", ()
 	const mismatches = [
 		{
 			name: "protocolVersion",
-			hello: { protocolVersion: 999, bridgeVersion: "0.1.0", hostVersion: "0.2.2-rc.4" },
+			hello: { protocolVersion: 999, bridgeVersion: "0.1.0", hostVersion: "0.3.0-rc.1" },
 			code: "VERSION_INCOMPATIBLE",
 			needle: "protocolVersion mismatch",
 		},
 		{
 			name: "fingerprint",
-			hello: { protocolVersion: 1, hostVersion: "0.2.2-rc.4" },
+			hello: { protocolVersion: 1, hostVersion: "0.3.0-rc.1" },
 			code: "FINGERPRINT_MISSING",
 			needle: "bridgeVersion",
 		},
 		{
 			name: "host-compat",
-			hello: { protocolVersion: 1, bridgeVersion: "0.1.0", hostVersion: "0.3.0" },
+			hello: { protocolVersion: 1, bridgeVersion: "0.1.0", hostVersion: "0.4.0" },
 			code: "HOST_INCOMPATIBLE",
 			needle: "outside the supported window",
 		},

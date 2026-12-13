@@ -125,7 +125,7 @@ function provision(fx: ReturnType<typeof fixture>, env: Record<string, string> =
       DSH_OPENTUI_TEST_BRIDGE_DIR: fx.bridge,
       // The stub dsh only implements `plugin add`; pin the host version so the
       // step-1 compatibility gate is exercised without a version-printing host.
-      DSH_OPENTUI_HOST_VERSION: '0.2.2-rc.5',
+      DSH_OPENTUI_HOST_VERSION: '0.3.0-rc.1',
       DSH_STUB_LOG: fx.log,
       PATH: `${fx.bin}:${process.env.PATH ?? ''}`,
       ...env,

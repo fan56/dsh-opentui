@@ -698,7 +698,7 @@ function makeAsyncLauncherHarness() {
       ...process.env,
       PATH: `${shimDir}:${process.env.PATH}`,
       DSH_HOME: dshHome,
-      DSH_OPENTUI_HOST_VERSION: '0.2.2-rc.3',
+      DSH_OPENTUI_HOST_VERSION: '0.3.0-rc.1',
       DSH_OPENTUI_COMPANION_LATEST: 'off',
     },
     setBunShim(body: string) {
