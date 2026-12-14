@@ -315,6 +315,8 @@ jobs:
             || fail "pinned host install (@deepseek-ai/dsh@$DSH_OPENTUI_HOST_VERSION) failed"
           DSH_BIN="$HOST_PREFIX/bin/dsh"
           [ -x "$DSH_BIN" ] || fail "installed dsh binary not found at $DSH_BIN"
+          node "$GITHUB_WORKSPACE/scripts/check-host-contract.mjs" --dsh-bin "$DSH_BIN" \
+            || fail "bridge host-controller contract check failed against @deepseek-ai/dsh@$DSH_OPENTUI_HOST_VERSION"
           PROFILE_NAME="$(node --input-type=module -e '
             import { pathToFileURL } from "node:url";
             const { DEFAULT_PROFILE } = await import(pathToFileURL(process.argv[1]).href);
