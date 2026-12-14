@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.0.1] - 2026-12-14
+
+### Fixed
+
+- Bridge `modelCatalog` / `initializeDefaultModel` on `dsh 0.3.0-rc.1`: `0.3.0` moved both methods out of `sessionController` into `modelController` (`@deepseek-ai/dsh-api-settings-controller`), and stock `opentui-monday` in-process profiles do not mount `dsh-api-settings-controller`. `createCapHostInvoke` now resolves `ctx.modelController` first, keeps legacy `sessionController` methods as fallback, and falls back to building the catalog / initializing the account default directly from `dsh-base`'s `ctx.llm` + `ctx.agentDefaultModel` (with redacted `settings` + `credentials` checks).
+
 ## [2.0.0] - 2026-12-13
 
 ### Changed

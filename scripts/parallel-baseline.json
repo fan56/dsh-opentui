@@ -1,10 +1,10 @@
 {
   "comment": "Per-layer/per-domain serial case-count baseline for scripts/test-parallel.mjs (issue #74). The runner reconciles every non-serial run against it and exits 1 on case-count drift; resolution priority is --baseline <path> > this file > the newest run-dir baseline. Update flow: run 'node scripts/test-parallel.mjs --serial-baseline --tier unit,ft', verify the numbers, then update this file via PR with the serial-run evidence cited in the commit message (docs/testing.md §1.4). Numbers are 'Ran N tests' totals; bun counts skipped tests in N, so skipIf flips on another machine do not shift totals.",
-  "generatedAt": "2026-12-12T13:39:01.029Z",
-  "source": "serial run (mode=serial, N=1) of 'node scripts/test-parallel.mjs --serial-baseline --tier unit,ft' on darwin/arm64, bun 1.4.4, branch fix/orchestrator-activity-think-tool, worktree run .proof/testpar-01/run-20261212T133901Z, exit 0, totals 3934 cases (pass 3932 / skip 2); unit 3336 (210 files) / ft 598 (73 files). Updated for +5 orchestrator WidgetsDock think/tool/todo_write regression tests in packages/tui-base/test/orchestrator-ui.test.tsx (ft-tui-base-3: 154 -> 159).",
+  "generatedAt": "2026-12-14T01:31:01.839Z",
+  "source": "serial run (mode=serial, N=1) of 'node scripts/test-parallel.mjs --serial-baseline --tier unit,ft' on darwin/arm64, bun 1.4.4, branch fix/rc1-model-controller, worktree run .proof/testpar-01/run-20261214T013101Z, exit 0, totals 3938 cases (pass 3936 / skip 2); unit 3340 (210 files) / ft 598 (73 files). Updated for +4 dsh 0.3.0-rc.1 modelController & dsh-base fallback regression tests in packages/bridge/test/capcontract-model.test.ts (unit-bridge: 585 -> 589).",
   "selection": { "tiers": ["unit", "ft"], "only": [] },
   "domains": {
-    "unit-bridge": { "files": 48, "cases": 585 },
+    "unit-bridge": { "files": 48, "cases": 589 },
     "unit-shell": { "files": 73, "cases": 1183 },
     "unit-tui-base": { "files": 81, "cases": 1472 },
     "unit-misc": { "files": 8, "cases": 96 },
@@ -14,7 +14,7 @@
     "ft-shell-panelkit": { "files": 17, "cases": 154 }
   },
   "totals": {
-    "unit": { "files": 210, "cases": 3336 },
+    "unit": { "files": 210, "cases": 3340 },
     "ft": { "files": 73, "cases": 598 }
   }
 }

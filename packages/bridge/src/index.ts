@@ -124,11 +124,11 @@ import { adaptSettingsForms } from './settings-adapter'
 // Issue #29 — inproc host credentials adapter. Controller-absent fallback only:
 // resolveCredentialsSurface() prefers credentialsController, then adapts
 // ctx.credentials (dsh-credentials-local) via a pure projection module.
+import { adaptCredentialsProvider, projectCredentialInfoForWire, sanitizeCredentialErrorMessage } from './credentials-adapter'
 import {
-  adaptCredentialsProvider,
-  projectCredentialInfoForWire,
-  sanitizeCredentialErrorMessage,
-} from './credentials-adapter'
+  invokeModelCatalogFromSurface, invokeInitializeDefaultModelFromSurface,
+  type ModelSurfaceDeps,
+} from './model-surface'
 // 024 base task 4 — startup capability handshake. A lifecycle observer only:
 // it is started from apply() but adds NO `req.method ===` dispatch branch, so
 // the @manual wired surface (and its ledger registry) is unchanged.
@@ -263,6 +263,7 @@ interface AgentsLike {
 /** `ctx.agentDefaultModel` — host default provider/model route. */
 interface DefaultModelLike {
   currentSelection(): { provider: string; model: string; reasoningEffort?: string }
+  saveSelection?(selection: ModelSelectionLike): Promise<void>
 }
 
 /** One durable journal event, transcribed from `@deepseek-ai/dsh-session`'s
@@ -1140,6 +1141,17 @@ export function createCapHostInvoke(
 
     // --- S1 session/model family (unchanged arm bodies) ----------------------
     if (methodId.startsWith('@deepseek-ai/dsh-api-session-controller#')) {
+      // dsh 0.3.0-rc.1 moved catalog & initializeDefaultModel out of
+      // SessionController into ModelController (dsh-api-settings-controller).
+      // Route both via modelController -> sessionController -> dsh-base
+      // in-process fallback before requiring sessionController (so a 0.3.0
+      // host or stock opentui-monday profile still answers both calls).
+      if (methodId === '@deepseek-ai/dsh-api-session-controller#session/modelCatalog') {
+        return invokeModelCatalogFromSurface(ctx, methodId, modelSurfaceDeps(ctx))
+      }
+      if (methodId === '@deepseek-ai/dsh-api-session-controller#session/initializeDefaultModel') {
+        return invokeInitializeDefaultModelFromSurface(ctx, methodId, modelSurfaceDeps(ctx))
+      }
       const controller = resolveSessionController(ctx)
       if (controller === undefined) {
         throw new Error(`NOT_WIRED: sessionController unavailable for ${methodId}`)
@@ -1151,12 +1163,6 @@ export function createCapHostInvoke(
             throw new Error('BAD_PARAMS: session.list cursor must be a string')
           }
           return controller.list({ _request: cursor !== undefined ? { cursor } : {} })
-        }
-        case '@deepseek-ai/dsh-api-session-controller#session/modelCatalog': {
-          if (typeof controller.modelCatalog !== 'function') {
-            throw new Error(`NOT_WIRED: sessionController.modelCatalog unavailable for ${methodId}`)
-          }
-          return controller.modelCatalog()
         }
         case '@deepseek-ai/dsh-api-session-controller#session/selectModel': {
           if (typeof controller.selectModel !== 'function') {
@@ -1179,12 +1185,6 @@ export function createCapHostInvoke(
           }
           if (typeof p.reasoningEffort === 'string') request.reasoningEffort = p.reasoningEffort
           return controller.selectModel(request)
-        }
-        case '@deepseek-ai/dsh-api-session-controller#session/initializeDefaultModel': {
-          if (typeof controller.initializeDefaultModel !== 'function') {
-            throw new Error(`NOT_WIRED: sessionController.initializeDefaultModel unavailable for ${methodId}`)
-          }
-          return controller.initializeDefaultModel()
         }
         // ---- 025-w1b B/C: search / fork (unary, read-only except fork seeds a
         // new session). Both optional on the host; a missing method is NOT_WIRED.
@@ -6575,3 +6575,13 @@ export type {
   AskJournalSource,
   AskJournalAnswers,
 } from './ask-journal'
+
+/** Bind bridge-internal surface resolvers for modelCatalog / initializeDefaultModel. */
+function modelSurfaceDeps(ctx: BridgeContext): ModelSurfaceDeps {
+  return {
+    resolveSessionController: () => resolveSessionController(ctx),
+    resolveDefaultModel: () => resolveDefaultModel(ctx),
+    resolveSettingsSurface: () => resolveSettingsSurface(ctx),
+    resolveCredentialsSurface: () => resolveCredentialsSurface(ctx),
+  }
+}
