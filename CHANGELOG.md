@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Dialog and PanelKit panel backdrops now paint fully opaque (`alpha 255`) behind the modal, working around opentui #837 (a background fill with alpha < 255 blanks double-width CJK/emoji glyphs underneath; `@opentui/*` stays pinned at 0.8.1 and upstream fix PR #2297 is merged but unreleased). The full-screen Dialog backdrop uses `RGBA(0,0,0,255)`, and the PanelKit page scrim clamps alpha to 255 at `resolveScrimColor` for any theme/host scrim color and stack depth (1–4). Consequence: content behind an open dialog or panel (e.g. the transcript) is no longer visible.
+
 ### Fixed
 
 - Admit three companions whose npm `latest` moved past their guard range (`@aiwayds/dsh-vault` -> `^0.9.0`, `@aiwayds/dsh-topics-memory` -> `^0.29.0`, `@aiwayds/dsh-feishu` -> `^0.27.0`): a fresh HOME previously skipped them (15/18 installed), breaking the Pack / cold-start gate and the scheduled companion drift check.
