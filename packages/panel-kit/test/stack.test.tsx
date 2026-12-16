@@ -193,7 +193,9 @@ describe("PanelStack (T17-INT2)", () => {
     try {
       await setup.renderOnce()
       const frame = setup.captureCharFrame()
-      expect(frame).toContain("panel-kit demo")
+      // The opaque page scrim (opentui #837 workaround) hides the demo page
+      // behind the auto-opened panel, so the page title is no longer visible.
+      expect(frame).not.toContain("panel-kit demo")
       expect(frame).toContain("Widget zoo")
       expect(frame).toContain("Decorations")
       expect(frame).toContain("Apply")

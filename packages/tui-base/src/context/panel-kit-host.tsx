@@ -70,9 +70,10 @@ export function projectPanelTheme(theme: ComponentTheme): PanelTheme {
       surface: theme.background.base,
       raised: raised?.high ?? theme.background.base,
       content,
-      // The kit's documented scrim default (RGBA(0,0,0,150)); the theme has
-      // no scrim token, so this is the one literal the host contributes.
-      scrim: RGBA.fromInts(0, 0, 0, 150),
+      // Opaque page scrim (opentui #837: alpha < 255 blanks wide glyphs
+      // underneath; upstream fix #2297 is merged but not released). The theme
+      // has no scrim token, so this is the one literal the host contributes.
+      scrim: RGBA.fromInts(0, 0, 0, 255),
     },
     text: {
       base: theme.text.base,

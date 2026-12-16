@@ -153,11 +153,11 @@ describe("theme projection", () => {
     expect(resolveScrimAlpha(12.6)).toBe(13)
   })
 
-  test("scrim color clones and only alpha changes", () => {
+  test("scrim color clones and always resolves opaque (opentui #837)", () => {
     const color = resolveScrimColor(theme, 174)
-    expect(color.toInts()).toEqual([0, 0, 0, 174])
-    expect(theme.background.scrim.toInts()[3]).toBe(150)
-    expect(resolveScrimColor(theme).toInts()).toEqual([0, 0, 0, 150])
+    expect(color.toInts()).toEqual([0, 0, 0, 255])
+    expect(theme.background.scrim.toInts()[3]).toBe(255)
+    expect(resolveScrimColor(theme).toInts()).toEqual([0, 0, 0, 255])
   })
 
   test("identity gradient is full-tier only and never on wide titles", () => {
@@ -177,7 +177,7 @@ describe("theme projection", () => {
   })
 
   test("the fallback theme is the only palette and keeps dialog scrim parity", () => {
-    expect(theme.background.scrim.toInts()).toEqual([0, 0, 0, 150])
+    expect(theme.background.scrim.toInts()).toEqual([0, 0, 0, 255])
     expect(Object.isFrozen(theme)).toBe(true)
   })
 })

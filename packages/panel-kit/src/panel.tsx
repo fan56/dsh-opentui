@@ -306,7 +306,8 @@ export function Panel(props: PanelShellProps) {
     )
   }
 
-  // The scrim never fades: painted at its final alpha on mount (spec §4.2).
+  // The scrim never fades and is always opaque: resolveScrimColor clamps the
+  // alpha to 255 (opentui #837 blanks wide glyphs under alpha < 255 fills).
   const scrimColor = () =>
     resolveScrimColor(
       baseTheme(),

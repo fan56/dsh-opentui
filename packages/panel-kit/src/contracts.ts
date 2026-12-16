@@ -156,7 +156,7 @@ export interface PanelTheme {
      * the scrim instead of a near-black box.
      */
     readonly content: RGBA
-    /** RGBA(0,0,0,150), or theme-specified */
+    /** Opaque scrim color (RGB only; painted alpha is clamped to 255, opentui #837) */
     readonly scrim: RGBA
   }
   text: {

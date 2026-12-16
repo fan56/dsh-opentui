@@ -133,11 +133,16 @@ export function resolveScrimAlpha(baseAlpha: number, depth = 0): number {
   return Math.min(SCRIM_MAX, base + SCRIM_STEP * level)
 }
 
-/** Scrim color at the resolved alpha. Flip a theme scrim's alpha, keep its hue. */
-export function resolveScrimColor(theme: PanelTheme, alpha?: number): RGBA {
+/**
+ * Scrim color, always opaque. opentui #837 (unfixed in 0.8.1) blanks wide
+ * glyphs under any background fill with alpha < 255, so the resolved alpha is
+ * clamped to 255 whatever the theme or `alpha` argument asks for (the argument
+ * is kept for call-site compatibility). The theme scrim's RGB is preserved.
+ */
+export function resolveScrimColor(theme: PanelTheme, _alpha?: number): RGBA {
   const color = RGBA.clone(theme.background.scrim)
-  // RGBA's `a` accessor is normalized 0..1; callers speak 0..255.
-  if (alpha !== undefined) color.a = clampAlpha(alpha) / 255
+  // RGBA's `a` accessor is normalized 0..1; 1 = 255 = fully opaque.
+  color.a = 1
   return color
 }
 
