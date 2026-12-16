@@ -391,13 +391,18 @@ export interface PanelOptions {
   border?: PanelBorderStyle
   /** default true */
   scrim?: boolean
-  /** 0..255; default theme.background.scrim alpha; +24 per stack level, capped 210 */
+  /**
+   * 0..255; an explicit value only sets this layer's contribution to the dim
+   * of covered layers (no +24 per stack level, no cap); the painted alpha is
+   * always 255 for page and panel layers (opentui #837).
+   */
   scrimAlpha?: number
   /**
    * default true. Enter fades the whole themed subtree from
    * theme.background.surface toward the resolved tokens over FADE_MS; false
    * skips the enter tint (exit still fades). The scrim is painted at its final
-   * alpha immediately (spec §4.2).
+   * opacity immediately; page and panel scrims always paint at alpha 255
+   * (spec §4.2, opentui #837).
    */
   fadeIn?: boolean
   /** Veto/guard (e.g. unsaved drafts). Runs before close, including Esc. */

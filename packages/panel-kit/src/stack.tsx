@@ -118,8 +118,9 @@ export function PanelStack(props: PanelStackProps): JSX.Element {
    * only on the deepest layer, where it dims the page behind (which has no kit
    * canvas of its own to recolor).
    *
-   * `dimFor` is the brightness left after the scrims above `index`: one black
-   * overlay at alpha a leaves (1 - a/255) of the color.
+   * `dimFor` is the brightness left after the dim coefficients of the layers
+   * above `index`: each contributes a black overlay at alpha a, leaving
+   * (1 - a/255) of the color.
    */
   const dimFor = (index: number): number => {
     let left = 1
