@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Admit three companions whose npm `latest` moved past their guard range (`@aiwayds/dsh-vault` -> `^0.9.0`, `@aiwayds/dsh-topics-memory` -> `^0.29.0`, `@aiwayds/dsh-feishu` -> `^0.27.0`): a fresh HOME previously skipped them (15/18 installed), breaking the Pack / cold-start gate and the scheduled companion drift check.
+
 ## [2.0.1] - 2026-12-14
 
 ### Fixed

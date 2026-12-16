@@ -44,7 +44,7 @@ describe('inproc companion catalog', () => {
     }
     expect(COMPANIONS.find((entry) => entry.short === 'topics-memory')).toMatchObject({
       name: '@aiwayds/dsh-topics-memory',
-      declaredRange: '^0.28.0',
+      declaredRange: '^0.29.0',
     })
     expect(COMPANIONS.find((entry) => entry.short === 'cron')).toMatchObject({
       name: '@aiwayds/dsh-cron',
@@ -61,9 +61,10 @@ describe('inproc companion catalog', () => {
     // catalog ranges must admit them or a fresh HOME silently installs 14/18.
     const admitted = [
       ['orchestrator', '1.2.0'],
-      ['feishu', '0.26.0'],
+      ['feishu', '0.27.2'],
       ['llm-proxy', '0.10.1'],
-      ['topics-memory', '0.28.0'],
+      ['topics-memory', '0.29.1'],
+      ['vault', '0.9.1'],
     ] as const
     for (const [short, latest] of admitted) {
       const entry = COMPANIONS.find((c) => c.short === short)!
@@ -79,7 +80,10 @@ describe('inproc companion catalog', () => {
       packageName: '@aiwayds/dsh-orchestrator', declaredRange: '^1.2.0', resolved: '2.0.0',
     }).reason).toContain('cross_major')
     expect(decideCompanionInstall({
-      packageName: '@aiwayds/dsh-feishu', declaredRange: '^0.26.0', resolved: '0.27.0',
+      packageName: '@aiwayds/dsh-feishu', declaredRange: '^0.27.0', resolved: '0.28.0',
+    }).reason).toContain('cross_minor')
+    expect(decideCompanionInstall({
+      packageName: '@aiwayds/dsh-vault', declaredRange: '^0.9.0', resolved: '0.10.0',
     }).reason).toContain('cross_minor')
     expect(decideCompanionInstall({
       packageName: '@aiwayds/dsh-llm-proxy', declaredRange: '^0.10.0', resolved: '0.11.0',
