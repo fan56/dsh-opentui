@@ -89,7 +89,10 @@ export function Dialog(
           paddingTop={props.centered ? 0 : dimensions().height / 4}
           left={0}
           top={0}
-          backgroundColor={RGBA.fromInts(0, 0, 0, 150)}
+          // Opaque backdrop: opentui #837 (unfixed in 0.8.1) blanks wide glyphs
+          // under any background fill with alpha < 255 (upstream fix #2297 is
+          // merged but not released).
+          backgroundColor={RGBA.fromInts(0, 0, 0, 255)}
         >
           <box
             onMouseUp={(e: { stopPropagation(): void }) => {
