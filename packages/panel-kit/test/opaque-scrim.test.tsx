@@ -81,8 +81,10 @@ describe("opaque page scrim (opentui #837)", () => {
   })
 
   test("page scrim alpha is 255 at stack depths 1, 2, 3 and 4", async () => {
+    // Run the loop on a translucent theme so the clamp (not the default theme's
+    // literal 255) is what keeps the scrim opaque at every depth.
     for (const depth of [1, 2, 3, 4]) {
-      const { renderer, panels } = await mountStack()
+      const { renderer, panels } = await mountStack(translucentTheme)
       try {
         for (let layer = 0; layer < depth; layer += 1) {
           panels().open(() => <text>{`layer ${layer}`}</text>, {
@@ -93,7 +95,7 @@ describe("opaque page scrim (opentui #837)", () => {
         await renderer.renderOnce()
         const scrim = findScrim(renderer.renderer.root as unknown as NodeLike, 80, 24)
         expect(scrim).toBeDefined()
-        expect(scrim!.toInts()).toEqual([0, 0, 0, 255])
+        expect(scrim!.toInts()).toEqual([10, 20, 30, 255])
       } finally {
         await renderer.dispose()
       }
