@@ -92,7 +92,7 @@ export const COMPANIONS = Object.freeze([
   Object.freeze({
     name: '@aiwayds/dsh-vault',
     short: 'vault',
-    declaredRange: '^0.8.2',
+    declaredRange: '^0.9.0',
     defaultOn: true,
     reason: 'retained by the D2 user decision for secret storage used by companion plugins.',
   }),
@@ -106,7 +106,7 @@ export const COMPANIONS = Object.freeze([
   Object.freeze({
     name: '@aiwayds/dsh-topics-memory',
     short: 'topics-memory',
-    declaredRange: '^0.28.0',
+    declaredRange: '^0.29.0',
     defaultOn: true,
     reason: 'added by the D2 user decision for cross-session topic memory; 0.27 line adds the web/desktop 主题记忆 panel.',
   }),
@@ -141,7 +141,7 @@ export const COMPANIONS = Object.freeze([
   Object.freeze({
     name: '@aiwayds/dsh-feishu',
     short: 'feishu',
-    declaredRange: '^0.26.0',
+    declaredRange: '^0.27.0',
     defaultOn: true,
     reason: 'added as default companion for Feishu/Lark bot onboarding, card interactions and background push.',
   }),
