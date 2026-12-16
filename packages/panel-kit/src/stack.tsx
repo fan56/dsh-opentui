@@ -93,6 +93,24 @@ export function PanelStack(props: PanelStackProps): JSX.Element {
   }
 
   /**
+   * Covered-layer dim baseline (opentui #837 workaround decouples dim from the
+   * painted page scrim). Pre-#837 the theme scrim alpha was 150, so
+   * resolveScrimAlpha(150, 0..3) yielded 150/174/198/210 per layer; covered
+   * layers keep those coefficients even though the painted scrim is now opaque.
+   */
+  const DIM_BASE_SCRIM_ALPHA = 150
+
+  /** Scrim alpha a layer contributed to covered-layer dimming (pre-#837 basis). */
+  const layerDimAlpha = (index: number): number => {
+    const entry = layers()[index]
+    if (!entry || entry.options.scrim === false) return 0
+    return (
+      entry.options.scrimAlpha ??
+      resolveScrimAlpha(DIM_BASE_SCRIM_ALPHA, index)
+    )
+  }
+
+  /**
    * A scrim is a full-screen alpha fill. The engine composites it cell by cell
    * and drops the trailing half of a double-width glyph (opentui 0.8.1), so a
    * scrim above a panel blanks that panel's CJK. The stack therefore dims the
@@ -106,7 +124,7 @@ export function PanelStack(props: PanelStackProps): JSX.Element {
   const dimFor = (index: number): number => {
     let left = 1
     for (let above = index + 1; above < layers().length; above += 1) {
-      left *= 1 - layerScrimAlpha(above) / 255
+      left *= 1 - layerDimAlpha(above) / 255
     }
     return left
   }

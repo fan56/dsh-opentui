@@ -15,7 +15,7 @@ import type { PanelKeyAdapter, PanelKeyCommands, PanelStackApi } from "../src/co
 import { FALLBACK_THEME } from "../src/fallback"
 import { PanelKitProvider } from "../src/kit"
 import { PanelStack, usePanels } from "../src/stack"
-import { STATIC_MOTION } from "../src/theme"
+import { STATIC_MOTION, dimTheme, resolveScrimAlpha } from "../src/theme"
 import { Demo } from "../examples/panel-demo"
 
 function fakeKeys() {
@@ -84,6 +84,41 @@ describe("PanelStack (T17-INT2)", () => {
       expect(panels.top?.id).toBe("panel-2")
     } finally {
       await renderer.dispose()
+    }
+  })
+
+  test("covered layer dim coefficients keep pre-#837 values at stack depths 1, 2, 3 and 4", async () => {
+    // origin/main theme scrim alpha is 150: resolveScrimAlpha(150, 0..3) pins
+    // the per-layer dim alphas 150/174/198/210. The covered bottom layer's
+    // brightness is the product of (1 - alpha/255) over the layers above it.
+    expect([0, 1, 2, 3].map((index) => resolveScrimAlpha(150, index))).toEqual([150, 174, 198, 210])
+    const layerAlphas = [150, 174, 198, 210] as const
+    for (const depth of [1, 2, 3, 4]) {
+      let panels!: PanelStackApi
+      const { renderer } = await mount(undefined, (api) => (panels = api))
+      try {
+        panels.open(() => <text>base body</text>, { title: "Base", size: "full", rows: 24 })
+        for (let layer = 1; layer < depth; layer += 1) {
+          panels.open(() => <text>{`overlay ${layer}`}</text>, {
+            title: `Overlay ${layer}`,
+            height: 5,
+          })
+        }
+        await renderer.renderOnce()
+
+        const title = renderer
+          .captureSpans()
+          .lines.flatMap((line) => line.spans)
+          .find((span) => span.text.trim() === "Base")
+        expect(title).toBeDefined()
+        let factor = 1
+        for (let above = 1; above < depth; above += 1) {
+          factor *= 1 - layerAlphas[above] / 255
+        }
+        expect(title!.fg.toInts()).toEqual(dimTheme(FALLBACK_THEME, factor).text.base.toInts())
+      } finally {
+        await renderer.dispose()
+      }
     }
   })
 
