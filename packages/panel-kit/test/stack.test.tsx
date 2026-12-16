@@ -9,7 +9,7 @@
  */
 import { describe, expect, test } from "bun:test"
 import { testRender } from "@opentui/solid"
-import type { BoxRenderable, Renderable } from "@opentui/core"
+import type { BoxRenderable, RGBA, Renderable } from "@opentui/core"
 import type { JSX } from "solid-js"
 import type { PanelKeyAdapter, PanelKeyCommands, PanelStackApi } from "../src/contracts"
 import { FALLBACK_THEME } from "../src/fallback"
@@ -43,6 +43,31 @@ function zIndexes(node: Renderable, out: number[] = []): number[] {
   out.push(node.zIndex)
   for (const child of node.getChildren()) zIndexes(child, out)
   return out
+}
+
+interface NodeLike {
+  zIndex: number
+  width: number
+  height: number
+  backgroundColor?: RGBA
+  getChildren(): readonly NodeLike[]
+}
+
+function walk(node: NodeLike, out: NodeLike[] = []): NodeLike[] {
+  out.push(node)
+  for (const child of node.getChildren()) walk(child, out)
+  return out
+}
+
+function findScrim(root: NodeLike, width: number, height: number): RGBA | undefined {
+  const node = walk(root).find(
+    (item) =>
+      item.zIndex === 3000 &&
+      item.width === width &&
+      item.height === height &&
+      item.backgroundColor !== undefined,
+  )
+  return node?.backgroundColor
 }
 
 async function mount(keys?: PanelKeyAdapter, setup?: (api: PanelStackApi) => void) {
@@ -230,6 +255,8 @@ describe("PanelStack (T17-INT2)", () => {
       const frame = setup.captureCharFrame()
       // The opaque page scrim (opentui #837 workaround) hides the demo page
       // behind the auto-opened panel, so the page title is no longer visible.
+      const scrim = findScrim(setup.renderer.root as unknown as NodeLike, 80, 24)
+      expect(scrim?.toInts()).toEqual([0, 0, 0, 255])
       expect(frame).not.toContain("panel-kit demo")
       expect(frame).toContain("Widget zoo")
       expect(frame).toContain("Decorations")
