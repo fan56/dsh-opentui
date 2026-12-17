@@ -10,7 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Admit three companions whose npm `latest` moved past their guard range (`@aiwayds/dsh-vault` -> `^0.9.0`, `@aiwayds/dsh-topics-memory` -> `^0.29.0`, `@aiwayds/dsh-feishu` -> `^0.27.0`): a fresh HOME previously skipped them (15/18 installed), breaking the Pack / cold-start gate and the scheduled companion drift check.
-- Persist ask/approval journal lines on dsh `0.3.0-rc.1` again: the bridge resolves `appendPluginRecord` from `@deepseek-ai/dsh-session-store` (falling back to legacy `@deepseek-ai/dsh-session`), so previously "always allowed" tools no longer ask again after resume/reopen and a missing writer now logs a warning instead of failing silently.
+- Persist ask/approval journal lines on dsh `0.3.0-rc.1` again, after the host moved `appendPluginRecord` to `@deepseek-ai/dsh-session-store` (the bridge probes that package first, keeping `@deepseek-ai/dsh-session` as a fallback for hosts in the supported window that still export it there): tool grants recorded after this fix are restored as "always allowed" on resume/reopen instead of asking again. Sessions whose journal rows were already lost before the fix still need to re-authorize once; a missing writer now logs a warning instead of failing silently.
 
 ## [2.0.1] - 2026-12-14
 
