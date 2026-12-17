@@ -265,7 +265,7 @@ export function TurnOverlayHost(props: {
 							props.controller.rejectApproval()
 						}
 					},
-					{ key, tone: "warning" },
+					{ key, tone: "warning", backdrop: "none" },
 				)
 			} catch {
 				// Render failure is fail-closed: no dangling onApprove waiter,

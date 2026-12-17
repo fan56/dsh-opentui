@@ -9,6 +9,7 @@
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test"
 import { testRender } from "@opentui/solid"
+import { Show } from "solid-js"
 import { bundledLocalesDir, loadLocales, setLanguages } from "@dsh-opentui/i18n"
 import { Keymap } from "../src/context/keymap"
 import { InputOwnershipProvider, useIsPageOwner } from "../src/context/input-ownership"
@@ -56,7 +57,10 @@ function PageAndCancelKeys(props: { calls: string[] }) {
 	)
 }
 
-async function mount(snapshot: () => readonly BridgeAskSnapshot[] = () => []) {
+async function mount(
+	snapshot: () => readonly BridgeAskSnapshot[] = () => [],
+	options: { backgroundText?: string; width?: number; height?: number } = {},
+) {
 	const controller = new TurnOverlayController()
 	controller.attachPendingAsks(snapshot)
 	const calls: string[] = []
@@ -70,6 +74,11 @@ async function mount(snapshot: () => readonly BridgeAskSnapshot[] = () => []) {
 								<InputOwnershipProvider>
 									<DialogProvider>
 										<DockProvider>
+											<Show when={options.backgroundText !== undefined}>
+												<box width="100%">
+													<text wrapMode="none">{options.backgroundText}</text>
+												</box>
+											</Show>
 											<TurnOverlayHost controller={controller} />
 											<PageAndCancelKeys calls={calls} />
 										</DockProvider>
@@ -81,7 +90,7 @@ async function mount(snapshot: () => readonly BridgeAskSnapshot[] = () => []) {
 				</ThemeProvider>
 			</ConfigProvider>
 		),
-		{ width: 80, height: 30, exitOnCtrlC: false },
+		{ width: options.width ?? 80, height: options.height ?? 30, exitOnCtrlC: false },
 	)
 	await settle(setup)
 	return { setup, controller, calls }
@@ -156,6 +165,29 @@ describe("approval card keys (ADR-0011 T5a)", () => {
 			await settle(setup)
 			expect(await second).toBe("session")
 			expect(calls).not.toContain("interrupt")
+		} finally {
+			await setup.dispose()
+		}
+	})
+
+	test("approval card has no opaque backdrop: page text behind it stays visible in the same frame; CJK/emoji intact; buttons on screen", async () => {
+		const { setup, controller } = await mount(() => [], {
+			backgroundText: "BACKGROUND-CONVERSATION-TEXT",
+		})
+		try {
+			const verdict = controller.requestApproval("bash", { command: "echo 弹窗中文🎉" })
+			await settle(setup)
+			const text = frame(setup)
+			// Same frame: backdrop is transparent so the page text behind the
+			// dialog remains visible, and the card's own CJK/emoji survive.
+			expect(text).toContain("BACKGROUND-CONVERSATION-TEXT")
+			expect(text).toContain("弹窗中文🎉")
+			// The card's button row is still painted inside the screen.
+			expect(text.toLowerCase()).toContain("allow")
+			expect(text.toLowerCase()).toContain("reject")
+			controller.rejectApproval()
+			await settle(setup)
+			expect(await verdict).toBe("rejected")
 		} finally {
 			await setup.dispose()
 		}
