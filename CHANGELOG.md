@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `/prune` and `/prune-purge` confirmation prompts now list the candidate sessions (oldest first: session id, age days, size and a width-truncated title for `/prune`, with a permanent-deletion warning and rejected-entry note for `/prune-purge`) inside the dialog itself, capped by terminal height with an "N more" line. The transcript rows and the typed-confirm wording (`prune` / `purge`) are unchanged; because the opaque dialog backdrop hides the transcript (#101), the dialog is now the readable confirmation surface.
 - Admit three companions whose npm `latest` moved past their guard range (`@aiwayds/dsh-vault` -> `^0.9.0`, `@aiwayds/dsh-topics-memory` -> `^0.29.0`, `@aiwayds/dsh-feishu` -> `^0.27.0`): a fresh HOME previously skipped them (15/18 installed), breaking the Pack / cold-start gate and the scheduled companion drift check.
+- Offline e2e fixtures only (no product change): `fake-model.mjs` joins content-part message arrays when matching the E2E-ACK marker (PR #103) and logs the last user message's `contentShape`; the r6-029 mock reuses the shared `messageText` text-parts helper and its driver gates panel closure on panel-specific subagent rows instead of a global label substring (PR #104).
 
 ## [2.0.1] - 2026-12-14
 

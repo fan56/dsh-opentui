@@ -2150,11 +2150,11 @@ export function coreCommands(): SlashCommand[] {
 				let target: SeamPresetRow | undefined
 				if (arg === "") {
 					const picked = await ctx.pickOne(
-						"Select agent preset",
+						t("command.preset.pickTitle"),
 						rows.map((row) => ({
 							title: row.name,
 							value: row.id,
-							description: row.id === currentId ? "current" : row.description,
+							description: row.id === currentId ? t("command.preset.current") : row.description,
 						})),
 					)
 					if (!picked || picked === currentId) return
@@ -2178,10 +2178,13 @@ export function coreCommands(): SlashCommand[] {
 				}
 				if (!target) return
 				if (ctx.seam.status().sessionAttached) {
-					const verdict = await ctx.pickOne(`Switch preset to ${target.name}?`, [
-						{ title: `Switch to ${target.name}`, value: "switch" },
-						{ title: "Cancel", value: "cancel" },
-					])
+					const verdict = await ctx.pickOne(
+						t("command.preset.confirmTitle", { name: target.name }),
+						[
+							{ title: t("command.preset.confirmSwitch", { name: target.name }), value: "switch" },
+							{ title: t("command.preset.confirmCancel"), value: "cancel" },
+						],
+					)
 					if (verdict !== "switch") return
 				}
 				if (!(await face.select(target.id))) {
