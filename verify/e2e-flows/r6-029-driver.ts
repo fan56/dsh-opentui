@@ -249,12 +249,17 @@ function catalogSummary(): Record<string, unknown> {
   }
 }
 
-/** Persist every exit path's evidence: frames, real journal summary, catalog. */
-function persistDiagnostics(label: string) {
+/** Persist captured screen frames (both the success and failure paths). */
+function persistFrames(label: string) {
   try {
     writeFileSync(FRAMES_LOG,
       `diagnostic=${label}\n` + capturedFrames.map((f, i) => `--- frame#${i} ---\n${f}`).join('\n') + '\n')
   } catch { /* best effort */ }
+}
+
+/** Persist every exit path's evidence: frames, real journal summary, catalog. */
+function persistDiagnostics(label: string) {
+  persistFrames(label)
   let rows: JRow[] = []
   try { rows = readJournalRows() } catch { /* best effort */ }
   const errors = scanToolErrors(rows)
@@ -651,10 +656,19 @@ check('029-UI child yielded to wrap-up and the parent received its final result'
   settled.ok, `${WRAP_DONE} / ${PARENT_DONE}`,
   stripAnsi(settled.out).split('\n').filter((l) => l.includes('E2E-029-')).slice(-4))
 
+// The WRAP_DONE prefix paints while the child's wrap-up reply is still
+// streaming, so `settled` can return before the parent has received the
+// child's result and issued its final request. Wait — bounded, same 60s
+// budget as the other post-wrap-up waits — for the mock to log that parent
+// request instead of reading the log once right after `settled` (which
+// raced: cleanup then killed the mock mid-stream and the parent saw an
+// aborted subagent).
+const FINALIZE_WAIT_MS = 60_000
+const finalReached = await waitMock(() => mockOutput.includes('phase=029-final'), FINALIZE_WAIT_MS, 200)
+
 // One composite assertion so a wrap-up can never be reported as covered while
 // approval blocked it: round===cap AND child settled AND parent finalized AND
 // no approval rejection anywhere in the real journal.
-const finalReached = mockOutput.includes('phase=029-final')
 const wrapApprovalHits = scanApprovalRejections(readJournalRows())
 check(`029-UI wrap-up verified unblocked: round===cap (${capLabel()}) + child settled + parent finalized`,
   wrapped && lastLoopRound === CAP && finalReached && settled.ok && wrapApprovalHits.length === 0,
@@ -682,6 +696,10 @@ const audit = [
   `scratch-home-only=true real-home-touched=false approval-gate=off(scratch) ${SHIPPED_MAX_ROUNDS}-round-ui-run=${lastLoopRound === SHIPPED_MAX_ROUNDS}`,
 ].join('\n') + '\n'
 writeFileSync(AUDIT_LOG, audit)
+
+// Persist the captured frames on the success path too (previously only
+// failure/blocked exits wrote 22-r6-029-frames.log).
+persistFrames(failures === 0 ? 'complete' : 'assertion-failure')
 
 cleanup()
 flush()
