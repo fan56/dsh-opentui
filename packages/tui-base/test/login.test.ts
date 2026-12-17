@@ -835,6 +835,31 @@ describe("/login real provider directory (W2-4)", () => {
 		expect(lines2.some((l) => /directory unavailable|built-in provider/i.test(l))).toBe(true)
 	})
 
+	test("A-5: directory-degraded warning is inlined into the third-party picker description", async () => {
+		const face = new RecordingLoginFace()
+		const headers: (string | undefined)[] = []
+		const seam = {
+			login: face,
+			providerDirectory: {
+				registered: async () => { throw new Error("UNSUPPORTED") },
+				configurable: async () => { throw new Error("UNSUPPORTED") },
+			},
+		} as unknown as SessionSeam
+		const ctx = {
+			seam,
+			say: () => {},
+			promptText: async () => undefined,
+			pickOne: async (_title: string, _options: unknown, headerLine?: string) => {
+				headers.push(headerLine)
+				return headers.length === 1 ? "third-party" : undefined
+			},
+		} as unknown as SlashCommandContext
+		const command = coreCommands().find((c) => c.name === "/login")!
+		await command.run(ctx, "")
+		expect(headers[0]).toBeUndefined()
+		expect(headers[1]).toMatch(/directory unavailable|built-in provider/i)
+	})
+
 	test("Issue #29: directory preserves settingsNs, hides deepseek-account from API-key picker, and sets DEEPSEEK_API_KEY for deepseek-official", () => {
 		const entries = catalogEntriesFromDirectory(
 			[

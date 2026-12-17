@@ -896,6 +896,10 @@ export async function runThirdPartyLogin(
 	const picked = await ctx.pickOne(
 		LOGIN_PICKER_TITLE,
 		entries.map((e) => ({ title: e.name, value: e.id, description: e.hint })),
+		// A-5: the directory-degraded warning is inlined into the picker's
+		// description/header line (the opaque backdrop hides the transcript row
+		// printed just before this dialog opens).
+		degraded ? t("command.login.directoryDegraded") : undefined,
 	)
 	if (!picked) return
 	const entry = entries.find((e) => e.id === picked)
