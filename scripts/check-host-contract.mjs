@@ -13,6 +13,18 @@ import { existsSync, realpathSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
+/**
+ * Host package exports the bridge resolves by package name. `appendPluginRecord`
+ * moved from `dsh-session` to `dsh-session-store` in dsh 0.3.0-rc.1; the bridge
+ * probes the new owner first and falls back to the legacy package.
+ */
+const REQUIRED_HOST_EXPORTS = [
+  {
+    export: 'appendPluginRecord',
+    packages: ['dsh-session-store', 'dsh-session'],
+  },
+]
+
 const REQUIRED_HOST_METHODS = [
   {
     pkg: 'dsh-api-session-controller',
@@ -167,10 +179,33 @@ for (const group of REQUIRED_HOST_METHODS) {
   }
 }
 
+for (const group of REQUIRED_HOST_EXPORTS) {
+  const tried = []
+  let found = false
+  for (const pkg of group.packages) {
+    const entry = join(closureDir, pkg, 'lib', 'index.js')
+    if (!existsSync(entry)) {
+      tried.push(`${pkg} (missing lib/index.js)`)
+      continue
+    }
+    const mod = await import(pathToFileURL(entry).href)
+    if (typeof mod[group.export] === 'function') {
+      console.log(`PASS  ${pkg}#${group.export} -> function`)
+      found = true
+      break
+    }
+    tried.push(`${pkg} (no ${group.export} export)`)
+  }
+  if (!found) failures.push(`${group.export}: not exported by ${tried.join(' or ')}`)
+}
+
 if (failures.length > 0) {
   for (const failure of failures) console.error(`FAIL  ${failure}`)
   process.exit(1)
 }
 
 const total = REQUIRED_HOST_METHODS.reduce((sum, g) => sum + g.methods.length, 0)
-console.log(`check-host-contract: GREEN (${total}/${total} bridge host methods verified)`)
+console.log(
+  `check-host-contract: GREEN (${total}/${total} bridge host methods, ` +
+  `${REQUIRED_HOST_EXPORTS.length}/${REQUIRED_HOST_EXPORTS.length} host exports verified)`,
+)
