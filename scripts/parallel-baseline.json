@@ -1,20 +1,20 @@
 {
   "comment": "Per-layer/per-domain serial case-count baseline for scripts/test-parallel.mjs (issue #74). The runner reconciles every non-serial run against it and exits 1 on case-count drift; resolution priority is --baseline <path> > this file > the newest run-dir baseline. Update flow: run 'node scripts/test-parallel.mjs --serial-baseline --tier unit,ft', verify the numbers, then update this file via PR with the serial-run evidence cited in the commit message (docs/testing.md §1.4). Numbers are 'Ran N tests' totals; bun counts skipped tests in N, so skipIf flips on another machine do not shift totals.",
-  "generatedAt": "2026-12-16T12:14:16.479Z",
-  "source": "serial run (mode=serial, N=1) of 'node scripts/test-parallel.mjs --serial-baseline --tier unit,ft' on darwin/arm64, bun 1.4.4, branch fix/opaque-backdrop-cjk-837, worktree run .proof/testpar-01/run-20261216T121416Z, exit 0, totals 3944 cases (pass 3942 / skip 2); unit 3340 (210 files) / ft 604 (75 files). Updated for +1 test in packages/panel-kit/test/stack.test.tsx (covered layer dim coefficients keep pre-#837 values): ft-shell-panelkit 157 -> 158, tier ft 603 -> 604.",
+  "generatedAt": "2026-12-17T04:10:00.000Z",
+  "source": "serial run (mode=serial, N=1) of 'node scripts/test-parallel.mjs --serial-baseline --tier unit,ft' on darwin/arm64, bun 1.4.4, branch fix/opaque-backdrop-cjk-837, worktree run .proof/testpar-01/run-20261216T121416Z, exit 0, totals 3944 cases (pass 3942 / skip 2); unit 3340 (210 files) / ft 604 (75 files). Updated for +1 test in packages/panel-kit/test/stack.test.tsx (covered layer dim coefficients keep pre-#837 values): ft-shell-panelkit 157 -> 158, tier ft 603 -> 604. Updated for A-1 prune confirm preview: +9 tests in packages/tui-base/test/commands.test.ts (unit-tui-base 1472 -> 1481, tier unit 3340 -> 3349) and new packages/tui-base/test/prune-confirm-dialog-ft.test.tsx (+7 tests; inserting it shifts the sorted part partition, actual parallel run ft-tui-base-1 19/165 -> 20/185, ft-tui-base-2 19/101 -> 19/86, ft-tui-base-3 19/180 -> 19/182, tier ft 604 -> 611 cases and 75 -> 76 files); verified against the parallel unit,ft run recorded in the A-1 proof report.",
   "selection": { "tiers": ["unit", "ft"], "only": [] },
   "domains": {
     "unit-bridge": { "files": 48, "cases": 589 },
     "unit-shell": { "files": 73, "cases": 1183 },
-    "unit-tui-base": { "files": 81, "cases": 1472 },
+    "unit-tui-base": { "files": 81, "cases": 1481 },
     "unit-misc": { "files": 8, "cases": 96 },
-    "ft-tui-base-1": { "files": 19, "cases": 165 },
-    "ft-tui-base-2": { "files": 19, "cases": 101 },
-    "ft-tui-base-3": { "files": 19, "cases": 180 },
+    "ft-tui-base-1": { "files": 20, "cases": 185 },
+    "ft-tui-base-2": { "files": 19, "cases": 86 },
+    "ft-tui-base-3": { "files": 19, "cases": 182 },
     "ft-shell-panelkit": { "files": 18, "cases": 158 }
   },
   "totals": {
-    "unit": { "files": 210, "cases": 3340 },
-    "ft": { "files": 75, "cases": 604 }
+    "unit": { "files": 210, "cases": 3349 },
+    "ft": { "files": 76, "cases": 611 }
   }
 }
