@@ -52,15 +52,15 @@ import z from '@deepseek-ai/schemastery'
 // this module only connects them to dispatch + turn/session lifecycle.
 import { ASK_FRAME_TYPES, validateAskResponse } from './ask-frames'
 import {
-  APPEND_PLUGIN_RECORD_PACKAGES,
+  createAskJournalWriter,
   createMissingAppendPluginRecordWarn,
-  resolveAppendPluginRecordFrom,
+  resolveAppendPluginRecordFromRoots,
   type AppendPluginRecordFn,
 } from './append-plugin-record'
 import type { AskOutcome, AskRequestPayload, AskResponseParams, AskSettledPayload } from './ask-frames'
 import { AskRegistry, DEFAULT_MAX_ASK_WAIT_MS } from './ask-registry'
 // ADR-0011 T7 — redacted decision journal + session-scoped permission summary.
-import { alwaysGrantToolsFromJournal, askPluginRecordType, type AskJournalEvent } from './ask-journal'
+import { alwaysGrantToolsFromJournal } from './ask-journal'
 // M3-02 — section registration skeleton lives in append-section.ts; index.ts
 // stays assembly-only so it does not grow the overlap surface with ask (ADR-0011).
 import { registerAppendSection } from './append-section'
@@ -2033,22 +2033,7 @@ function resolveAppendPluginRecord(): AppendPluginRecordFn | undefined {
   if (process.argv[1]) {
     try { roots.push(realpathSync(process.argv[1])) } catch { /* not a path */ }
   }
-  // Package-first so a new-owner export always beats a legacy package found
-  // in an earlier resolution root.
-  for (const specifier of APPEND_PLUGIN_RECORD_PACKAGES) {
-    for (const root of roots) {
-      try {
-        const req = createRequire(root)
-        const mod = req(specifier) as Record<string, unknown>
-        if (typeof mod.appendPluginRecord === 'function') {
-          cachedAppendPluginRecord = mod.appendPluginRecord as AppendPluginRecordFn
-          return cachedAppendPluginRecord
-        }
-      } catch {
-        /* package missing in this root: try the next root */
-      }
-    }
-  }
+  cachedAppendPluginRecord = resolveAppendPluginRecordFromRoots(roots)
   return cachedAppendPluginRecord
 }
 
@@ -3315,26 +3300,12 @@ export function apply(ctx: BridgeContext, config: unknown): unknown {
    *  no tool arguments / prompts / custom answer text can reach the log here.
    *  Containment: a journal failure is a warning, never a changed verdict. */
   const warnMissingAppendPluginRecord = createMissingAppendPluginRecordWarn(logger)
-  function writeAskJournal(event: AskJournalEvent): void {
-    const session = binding?.handle.agent.session
-    if (session === undefined) return
-    const append = resolveAppendPluginRecord()
-    if (append === undefined) {
-      warnMissingAppendPluginRecord(event.eventId)
-      return
-    }
-    const type = askPluginRecordType(event.kind)
-    try {
-      append(session, type, event)
-      const bytes = Buffer.byteLength(JSON.stringify(event), 'utf8')
-      logger.info(
-        '[dsh-opentui-bridge] ask journal append type=%s eventId=%s bytes=%d session=%s',
-        type, event.eventId, bytes, event.sessionId,
-      )
-    } catch (err) {
-      logger.warn('[dsh-opentui-bridge] ask journal append failed (decision unchanged): %s', err)
-    }
-  }
+  const writeAskJournal = createAskJournalWriter({
+    resolveWriter: resolveAppendPluginRecord,
+    warnMissing: warnMissingAppendPluginRecord,
+    logger,
+    currentSession: () => binding?.handle.agent.session,
+  })
 
   // F1-A2: per-ask wall clock, overridable from the profile patch config.
   // Default stays null (no per-ask deadline) so the maxAskWaitMs hard cap

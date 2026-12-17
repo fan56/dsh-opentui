@@ -4,7 +4,7 @@
   "source": "serial run (mode=serial, N=1) of 'node scripts/test-parallel.mjs --serial-baseline --tier unit,ft' on darwin/arm64, bun 1.4.4, branch fix/rc1-model-controller, worktree run .proof/testpar-01/run-20261214T013101Z, exit 0, totals 3938 cases (pass 3936 / skip 2); unit 3340 (210 files) / ft 598 (73 files). Updated for +4 dsh 0.3.0-rc.1 modelController & dsh-base fallback regression tests in packages/bridge/test/capcontract-model.test.ts (unit-bridge: 585 -> 589).",
   "selection": { "tiers": ["unit", "ft"], "only": [] },
   "domains": {
-    "unit-bridge": { "files": 49, "cases": 594 },
+    "unit-bridge": { "files": 49, "cases": 598 },
     "unit-shell": { "files": 73, "cases": 1183 },
     "unit-tui-base": { "files": 81, "cases": 1472 },
     "unit-misc": { "files": 8, "cases": 96 },
@@ -14,7 +14,7 @@
     "ft-shell-panelkit": { "files": 17, "cases": 154 }
   },
   "totals": {
-    "unit": { "files": 211, "cases": 3345 },
+    "unit": { "files": 211, "cases": 3349 },
     "ft": { "files": 73, "cases": 598 }
   }
 }
