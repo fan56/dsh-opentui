@@ -54,6 +54,15 @@ describe("W2-3 C-1 source wiring guard — Esc cannot reach a write face", () =>
 			expect(panelSrc).toContain(`props.seam.${face}(`)
 		}
 	})
+
+	test("A-2: panel writes confirm through the panel-kit layer, not the global opaque Dialog", () => {
+		expect(panelSrc).not.toContain("dialog.replace(")
+		expect(panelSrc).not.toContain("DialogConfirm")
+		expect(panelSrc).toMatch(/panels\s*\.confirm\(/)
+		expect(panelSrc).toContain('t("panel.plugins.dialog.enableTitle"')
+		expect(panelSrc).toContain('t("panel.plugins.dialog.disableTitle"')
+		expect(panelSrc).toContain("pending().enabled")
+	})
 })
 
 type Harness = ReturnType<typeof createTestKeymap>

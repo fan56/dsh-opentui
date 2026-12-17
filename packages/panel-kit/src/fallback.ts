@@ -27,13 +27,13 @@ const user = RGBA.fromHex("#c0caf5")
 const system = RGBA.fromHex("#82aaff")
 const heading = RGBA.fromHex("#c099ff")
 
-/** No-provider palette (dialog parity: scrim is RGBA(0,0,0,150)). */
+/** No-provider palette (dialog parity: scrim is opaque RGBA(0,0,0,255); opentui #837). */
 export const FALLBACK_THEME: PanelTheme = Object.freeze({
   background: {
     surface,
     raised,
     content,
-    scrim: RGBA.fromInts(0, 0, 0, 150),
+    scrim: RGBA.fromInts(0, 0, 0, 255),
   },
   text: {
     base,

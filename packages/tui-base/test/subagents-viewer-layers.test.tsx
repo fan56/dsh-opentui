@@ -226,6 +226,27 @@ describe("/subagents transcript-layer keys on the real stack (transcriptHandle r
 		}
 	})
 
+	test("A-2: steer prompt opens as a panel layer and keeps the transcript visible", async () => {
+		const fake = fakeSeam()
+		const setup = await mount(fake.seam)
+		try {
+			await enterTranscript(setup)
+			setup.mockInput.pressEnter()
+			const flat = await waitForFrame(setup, (candidate) => candidate.includes("Steer Workhorse"))
+			// The transcript layer underneath stays in the render tree.
+			expect(flat).toContain("Subagent transcript")
+			expect(flat).toContain(`line-1-${CHILD_A}`)
+
+			setup.mockInput.pressEscape()
+			await settle(setup, 8)
+			expect(frame(setup)).not.toContain("Steer Workhorse")
+			expect(frame(setup)).toContain(`line-1-${CHILD_A}`)
+			expect(fake.steered).toHaveLength(0)
+		} finally {
+			await setup.dispose()
+		}
+	})
+
 	test("LIST layer shift+k still stops all running children (regression guard)", async () => {
 		const fake = fakeSeam()
 		const setup = await mount(fake.seam)

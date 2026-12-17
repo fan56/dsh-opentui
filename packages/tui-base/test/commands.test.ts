@@ -3,6 +3,7 @@
  * harmless unknown row, and each core command's seam/hook call.
  */
 import { describe, expect, test, beforeEach, beforeAll, afterAll } from "bun:test"
+import { readFileSync } from "node:fs"
 import { activeLanguage, bundledLocalesDir, loadLocales, setLanguage, setLanguages, t } from "@dsh-opentui/i18n"
 import {
 	MODEL_DEFAULT_EFFORT_PICK,
@@ -15,6 +16,10 @@ import {
 	formatPrunePlanRows,
 	formatPurgePrepareRows,
 	pruneReasonLabel,
+	buildPruneConfirmPreview,
+	buildPurgeConfirmPreview,
+	confirmMaxItems,
+	wrappedLineCount,
 	isRiskPermissionPreset,
 	permissionCatalogLines,
 	presetLabelFor,
@@ -26,6 +31,7 @@ import {
 import { emptyFilteredCopy } from "../src/routes/session/resume-picker"
 import { RecoveryUiController, type RecoveryTexts } from "../src/routes/session/recovery-ui"
 import { getMotionTier, setMotionTier } from "../src/skin/motion"
+import { stringWidth } from "../src/util/string-width"
 import { footerHints, hintsLocale, setFooterHints, setHintsLocale, DEFAULT_FOOTER_HINTS, HINT_LOCALES } from "../src/routes/session/hints-line"
 import type { SessionSeam, SeamPermissionCatalog, SeamPermissionSwitchResult, SeamProviderModel, SeamSessionSummary, SeamStatus, SeamSubagentView } from "../src/seams/session"
 
@@ -2516,27 +2522,35 @@ describe("retention UI — /prune and /prune-purge", () => {
 	function pruneCtx(answer?: string) {
 		const seam = new RecordingSeam()
 		const applyCalls: unknown[] = []
+		const prompts: { title: string; opts?: any }[] = []
 		;(seam.seam as any).planPrune = async () => PLAN
 		;(seam.seam as any).applyPrune = async (params: unknown) => {
 			applyCalls.push(params)
 			return { opId: "op", applied: [{ id: "old" }, { id: "new" }], failed: [], markedOrphans: 0 }
 		}
 		const ctx = makeCtx(seam)
-		;(ctx as any).promptText = async () => answer
-		return { ctx, seam, applyCalls }
+		;(ctx as any).promptText = async (title: string, opts?: any) => {
+			prompts.push({ title, opts })
+			return answer
+		}
+		return { ctx, seam, applyCalls, prompts }
 	}
 
 	function purgeCtx(answer?: string) {
 		const seam = new RecordingSeam()
 		const commitCalls: unknown[] = []
+		const prompts: { title: string; opts?: any }[] = []
 		;(seam.seam as any).preparePurge = async () => PREPARED
 		;(seam.seam as any).commitPurge = async (params: unknown) => {
 			commitCalls.push(params)
 			return { opId: "op", purged: [{ id: "trashed" }], failed: [] }
 		}
 		const ctx = makeCtx(seam)
-		;(ctx as any).promptText = async () => answer
-		return { ctx, seam, commitCalls }
+		;(ctx as any).promptText = async (title: string, opts?: any) => {
+			prompts.push({ title, opts })
+			return answer
+		}
+		return { ctx, seam, commitCalls, prompts }
 	}
 
 	test("plan rows carry counts/bytes, oldest/newest and localized skip reasons (no paths)", () => {
@@ -2610,6 +2624,294 @@ describe("retention UI — /prune and /prune-purge", () => {
 		await coreCommands().find((c) => c.name === "/prune-purge")!.run(ctx, "")
 		expect(commitCalls).toEqual([{ token: "server-issued-token" }])
 		expect(ctx.lines.at(-1)).toBe(t("command.prunePurge.done", { count: "1", failed: "0" }))
+	})
+
+	// --- A-1: typed-confirm dialogs carry their own candidate list ---
+
+	test("confirm preview sorts candidates oldest-first with days/size/title and never leaks paths", () => {
+		const planWithPaths = {
+			...PLAN,
+			entries: [
+				{ sessionId: "new", decision: "prune", ageDays: 95, location: "/host/sessions/new" },
+				{ sessionId: "old", decision: "prune", ageDays: 120, location: "/host/sessions/old" },
+				{ sessionId: "run", decision: "skip", reason: "running", location: "/host/sessions/run" },
+			],
+		}
+		const preview = buildPruneConfirmPreview(
+			planWithPaths as any,
+			new Map([["old", 2048], ["new", 1024]]),
+			new Map([["old", "Old session"], ["new", "New session"]]),
+			34,
+			120,
+		)
+		expect(preview.items.map((item) => item.id)).toEqual(["old", "new"])
+		expect(preview.items[0]!.meta).toContain("120.0")
+		expect(preview.items[0]!.meta).toContain("2.0 KB")
+		expect(preview.items[0]!.title).toBe("Old session")
+		expect(preview.items[1]!.title).toBe("New session")
+		expect(preview.summary).toBe(t("command.prune.confirmSummary", {
+			prune: "2", reclaim: "3.0 KB", skip: "1", retention: "90",
+		}))
+		expect(preview.overflow).toBeUndefined()
+		const rendered = JSON.stringify(preview)
+		expect(rendered).not.toContain("/host/")
+		expect(rendered).not.toContain("location")
+		expect(rendered).not.toContain("/sessions/")
+	})
+
+	test("confirm preview caps rows by terminal height and reports the hidden count", () => {
+		const entries = Array.from({ length: 13 }, (_, i) => ({
+			sessionId: `s-${String(i).padStart(2, "0")}`,
+			decision: "prune" as const,
+			ageDays: 100 + i,
+		}))
+		const plan = {
+			...PLAN,
+			entries,
+			counts: { prune: entries.length, skip: 0, byReason: {} },
+		}
+		expect(confirmMaxItems(34)).toBe(8)
+		expect(confirmMaxItems(24)).toBe(8)
+		expect(confirmMaxItems(18)).toBe(4)
+		expect(confirmMaxItems(8)).toBe(3)
+		const tall = buildPruneConfirmPreview(plan as any, new Map(), new Map(), 34, 120)
+		expect(tall.items).toHaveLength(8)
+		expect(tall.items[0]!.id).toBe("s-12") // oldest first
+		expect(tall.items[0]!.meta).toContain("112.0")
+		expect(tall.overflow).toBe(t("command.prune.confirmMore", { count: "5" }))
+		const short = buildPruneConfirmPreview(plan as any, new Map(), new Map(), 18, 120)
+		// 18 rows: budget = 18 - round(18/4) - 10 = 3; summary + 1 item + overflow.
+		expect(short.items).toHaveLength(1)
+		expect(short.overflow).toBe(t("command.prune.confirmMore", { count: "12" }))
+	})
+
+	test("height budget counts wrapped lines and never degrades to a silent blind confirm", () => {
+		const entries = Array.from({ length: 10 }, (_, i) => ({
+			sessionId: `s-${String(i).padStart(2, "0")}`,
+			decision: "prune" as const,
+			ageDays: 100 + i,
+		}))
+		const plan = { ...PLAN, entries, counts: { prune: entries.length, skip: 0, byReason: {} } }
+		// 16 rows: budget = 16 - round(16/4) - 10 = 2 -> summary + short notice, no items.
+		const tinyPrune = buildPruneConfirmPreview(plan as any, new Map(), new Map(), 16, 80)
+		expect(tinyPrune.items).toEqual([])
+		expect(tinyPrune.summary).toBe(t("command.prune.confirmSummary", {
+			prune: "10", reclaim: "0 B", skip: "0", retention: "90",
+		}))
+		expect(tinyPrune.overflow).toBe(t("command.prune.confirmShort", { count: "10", days: "109.0" }))
+		// 18-row /prune-purge with rejected entries: budget = 18 - round(18/4) - 10 = 3.
+		const purge = buildPurgeConfirmPreview({
+			opId: "op",
+			token: "tok",
+			candidates: entries.map((e, i) => ({ id: `trashed-${String(i).padStart(2, "0")}`, ageDays: 30 + i, appliedAt: i })),
+			rejected: [{ code: "FRESH", message: "x" }],
+		} as any, 18, 80)
+		expect(purge.items).toEqual([])
+		expect(purge.warning).toBe(t("command.prunePurge.confirmWarning"))
+		expect(purge.summary).toBe(t("command.prunePurge.confirmSummary", { count: "10" }))
+		expect(purge.overflow).toBe(t("command.prunePurge.confirmShort", { count: "10", days: "39.0" }))
+	})
+
+	test("wrappedLineCount mirrors conservative word wrap: mixed CJK, punctuation, spaces and newlines", () => {
+		// Mixed CJK + ASCII without spaces: every wide glyph is a break point.
+		expect(wrappedLineCount("一二三四五六七八九abcdefghij klmnopqrst", 20)).toBe(3)
+		// - / . , : are break-after points (old estimate under-counted this at 2).
+		expect(wrappedLineCount("a".repeat(12) + "-" + "b".repeat(12) + " " + "c".repeat(10), 20)).toBe(3)
+		for (const punct of ["-", "/", ".", ",", ":"]) {
+			expect(wrappedLineCount(`aa${punct}bb`, 4)).toBe(2)
+		}
+		// Consecutive and leading spaces keep their measured width.
+		expect(wrappedLineCount("alpha       beta gamma", 20)).toBe(2)
+		expect(wrappedLineCount("     alpha beta gamma", 20)).toBe(2)
+		// Explicit newlines split paragraphs; empty string stays zero rows.
+		expect(wrappedLineCount("line one\nline two", 40)).toBe(2)
+		expect(wrappedLineCount("a\n\nb", 40)).toBe(3)
+		expect(wrappedLineCount("", 40)).toBe(0)
+	})
+
+	test("narrow terminals keep the complete id: drop title/size first, then stack or wrap the id", () => {
+		const id = "12345678-1234-1234-1234-123456789abc"
+		const plan = {
+			...PLAN,
+			entries: [{ sessionId: id, decision: "prune", ageDays: 365 }],
+			counts: { prune: 1, skip: 0, byReason: {} },
+		}
+		const titles = new Map([[id, "Very long session title that must be dropped"]])
+		const sizes = new Map([[id, 2048]])
+		// 60 cols -> inner width 50: id(36) + days(5) fits, size + title are dropped.
+		const at60 = buildPruneConfirmPreview(plan as any, sizes, titles, 34, 60)
+		expect(at60.items[0]!.id).toBe(id)
+		expect(at60.items[0]!.meta).toBe("365.0")
+		expect(at60.items[0]!.title).toBeUndefined()
+		expect(at60.items[0]!.stacked).toBeUndefined()
+		// 44 cols -> inner width 34 < id width 36: id wraps whole, days below.
+		const at44 = buildPruneConfirmPreview(plan as any, sizes, titles, 34, 44)
+		expect(at44.items[0]!.id).toBe(id)
+		expect(at44.items[0]!.meta).toBe("365.0")
+		expect(at44.items[0]!.title).toBeUndefined()
+		expect(at44.items[0]!.stacked).toBe(true)
+		expect(at44.items[0]!.wrapId).toBe(true)
+		// 46 cols -> inner width 36: id fits its own line, days stack below.
+		const at46 = buildPruneConfirmPreview(plan as any, sizes, titles, 34, 46)
+		expect(at46.items[0]!.id).toBe(id)
+		expect(at46.items[0]!.meta).toBe("365.0")
+		expect(at46.items[0]!.stacked).toBe(true)
+		expect(at46.items[0]!.wrapId).toBeUndefined()
+	})
+
+	test("confirm preview truncates wide titles by display width without touching id or days", () => {
+		const id = "12345678-1234-1234-1234-123456789abc" // 36-char UUID
+		const plan = {
+			...PLAN,
+			entries: [{ sessionId: id, decision: "prune", ageDays: 365 }],
+			counts: { prune: 1, skip: 0, byReason: {} },
+		}
+		const cjkTitle = "这是一个非常长的中文标题用来测试按显示列宽截断而不是按字符数量截断并且包含表情符号🚀🚀🚀继续加长标题内容"
+		const preview = buildPruneConfirmPreview(
+			plan as any,
+			new Map([[id, 2048]]),
+			new Map([[id, cjkTitle]]),
+			34,
+			80,
+		)
+		const item = preview.items[0]!
+		expect(item.id).toBe(id) // UUID intact at 80 cols
+		expect(item.meta).toContain("365.0")
+		expect(item.title).toBeDefined()
+		expect(item.title!.endsWith("…")).toBe(true)
+		expect(stringWidth(item.title!)).toBeLessThanOrEqual(70 - 36 - 2 - stringWidth(item.meta) - 2)
+		expect(stringWidth(item.title!)).toBeLessThan(stringWidth(cjkTitle))
+		// No title when fewer than 6 columns remain between id/meta and the edge.
+		const narrow = buildPruneConfirmPreview(
+			plan as any,
+			new Map([[id, 2048]]),
+			new Map([[id, cjkTitle]]),
+			34,
+			34,
+		)
+		expect(narrow.items[0]!.title).toBeUndefined()
+		expect(narrow.items[0]!.meta).toContain("365.0")
+	})
+
+	test("purge confirm preview is oldest-first with warning, rejected note and overflow", () => {
+		const candidates = Array.from({ length: 10 }, (_, i) => ({
+			id: `trashed-${String(i).padStart(2, "0")}`,
+			ageDays: 30 + i,
+			appliedAt: i,
+		}))
+		const preview = buildPurgeConfirmPreview(
+			{
+				opId: "op",
+				token: "tok",
+				candidates,
+				rejected: [{ code: "FRESH", message: "x" }, { code: "FRESH", message: "y" }],
+			} as any,
+			34,
+			120,
+		)
+		expect(preview.warning).toBe(t("command.prunePurge.confirmWarning"))
+		expect(preview.summary).toBe(t("command.prunePurge.confirmSummary", { count: "10" }))
+		expect(preview.items).toHaveLength(8)
+		expect(preview.items[0]!.id).toBe("trashed-09")
+		expect(preview.items[0]!.meta).toBe("39.0")
+		expect(preview.overflow).toBe(t("command.prunePurge.confirmMore", { count: "2" }))
+		expect(preview.note).toBe(t("command.prunePurge.rejected", { count: "2", codes: "FRESH" }))
+		const clean = buildPurgeConfirmPreview({ opId: "op", token: "t", candidates: candidates.slice(0, 1), rejected: [] } as any, 34, 120)
+		expect(clean.note).toBeUndefined()
+		expect(clean.overflow).toBeUndefined()
+		expect(clean.items[0]!.meta).toBe("30.0")
+	})
+
+	test("/prune forwards size/tone/details to promptText with titles from listSessions", async () => {
+		const { ctx, seam, prompts } = pruneCtx("yes")
+		seam.sessions = [
+			{ id: "old", title: "Old session", sizeBytes: 2048 },
+			{ id: "new", title: "New session", sizeBytes: 1024 },
+		]
+		await coreCommands().find((c) => c.name === "/prune")!.run(ctx, "")
+		expect(prompts).toHaveLength(1)
+		const { title, opts } = prompts[0]!
+		expect(title).toBe(t("command.prune.confirmTitle"))
+		expect(opts.placeholder).toBe(t("command.prune.confirmPlaceholder"))
+		expect(opts.size).toBe("large")
+		expect(opts.tone).toBe("warning")
+		expect(opts.details.summary).toBe(t("command.prune.confirmSummary", {
+			prune: "2", reclaim: "3.0 KB", skip: "1", retention: "90",
+		}))
+		expect(opts.details.items.map((item: any) => item.id)).toEqual(["old", "new"])
+		expect(opts.details.items[0].meta).toContain("120.0")
+		expect(opts.details.items[0].title).toBe("Old session")
+		expect(JSON.stringify(opts.details)).not.toContain("/sessions/")
+	})
+
+	test("/prune dialog preview degrades when listSessions fails (ids and days still shown)", async () => {
+		const { ctx, seam, prompts } = pruneCtx("yes")
+		seam.listFailure = new Error("list broken")
+		await coreCommands().find((c) => c.name === "/prune")!.run(ctx, "")
+		expect(prompts).toHaveLength(1)
+		expect(prompts[0]!.opts.details.items.map((item: any) => item.id)).toEqual(["old", "new"])
+		expect(prompts[0]!.opts.details.items[0].meta).toBe("120.0")
+		expect(prompts[0]!.opts.details.items[0].title).toBeUndefined()
+		expect(prompts[0]!.opts.details.summary).toContain("2")
+		expect(ctx.lines.at(-1)).toBe(t("command.prune.cancelled"))
+	})
+
+	test("/prune-purge forwards size/tone/details to promptText with warning + rejected note", async () => {
+		const { ctx, prompts } = purgeCtx("yes")
+		await coreCommands().find((c) => c.name === "/prune-purge")!.run(ctx, "")
+		expect(prompts).toHaveLength(1)
+		const { title, opts } = prompts[0]!
+		expect(title).toBe(t("command.prunePurge.confirmTitle"))
+		expect(opts.placeholder).toBe(t("command.prunePurge.confirmPlaceholder"))
+		expect(opts.size).toBe("large")
+		expect(opts.tone).toBe("warning")
+		expect(opts.details.warning).toBe(t("command.prunePurge.confirmWarning"))
+		expect(opts.details.summary).toBe(t("command.prunePurge.confirmSummary", { count: "1" }))
+		expect(opts.details.items).toEqual([{ id: "trashed", meta: "9.0" }])
+		expect(opts.details.note).toBe(t("command.prunePurge.rejected", { count: "1", codes: "FRESH" }))
+	})
+
+	test("wiring: v2-entry promptText forwards size/tone/details to DialogPrompt and dialog.replace", () => {
+		// v2-entry.tsx carries @ts-nocheck, so a dropped forwarding field would
+		// not fail tsc. This source assertion pins the wiring; the ft render test
+		// pins that DialogPrompt actually paints the details block.
+		const entry = readFileSync(new URL("../examples/v2-entry.tsx", import.meta.url).pathname, "utf8")
+		const start = entry.indexOf("const promptText =")
+		const end = entry.indexOf("/btw side-question overlay", start)
+		expect(start).toBeGreaterThan(0)
+		expect(end).toBeGreaterThan(start)
+		const region = entry.substring(start, end)
+		expect(region).toContain("size: opts?.size")
+		expect(region).toContain("details: opts?.details")
+		expect(region).toContain("tone: opts.tone")
+		expect(region).toContain("size: opts.size")
+		expect(region).toMatch(/dialog\.replace\([\s\S]*createComponent\(DialogPrompt[\s\S]*frameOpts/)
+	})
+
+	test("new confirm i18n keys exist in en and zh-CN with identical placeholders", () => {
+		const dir = bundledLocalesDir()
+		const en = JSON.parse(readFileSync(`${dir}/en.json`, "utf8"))
+		const zh = JSON.parse(readFileSync(`${dir}/zh-CN.json`, "utf8"))
+		const keys = [
+			"command.prune.confirmSummary",
+			"command.prune.confirmMore",
+			"command.prune.confirmShort",
+			"command.prunePurge.confirmWarning",
+			"command.prunePurge.confirmSummary",
+			"command.prunePurge.confirmMore",
+			"command.prunePurge.confirmShort",
+		]
+		for (const key of keys) {
+			expect(typeof en[key]).toBe("string")
+			expect(typeof zh[key]).toBe("string")
+			expect(en[key].length).toBeGreaterThan(0)
+			expect(zh[key].length).toBeGreaterThan(0)
+			const params = (s: string) => [...s.matchAll(/\{([A-Za-z0-9_]+)\}/g)].map((m) => m[1]).sort()
+			expect(params(zh[key])).toEqual(params(en[key]))
+		}
+		// Existing e2e regex-backed copy stays untouched.
+		expect(en["command.prune.confirmTitle"]).toContain("prune")
+		expect(en["command.prunePurge.confirmTitle"]).toContain("purge")
 	})
 })
 
