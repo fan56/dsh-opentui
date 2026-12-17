@@ -1,20 +1,20 @@
 {
   "comment": "Per-layer/per-domain serial case-count baseline for scripts/test-parallel.mjs (issue #74). The runner reconciles every non-serial run against it and exits 1 on case-count drift; resolution priority is --baseline <path> > this file > the newest run-dir baseline. Update flow: run 'node scripts/test-parallel.mjs --serial-baseline --tier unit,ft', verify the numbers, then update this file via PR with the serial-run evidence cited in the commit message (docs/testing.md §1.4). Numbers are 'Ran N tests' totals; bun counts skipped tests in N, so skipIf flips on another machine do not shift totals.",
-  "generatedAt": "2026-12-14T01:31:01.839Z",
-  "source": "serial run (mode=serial, N=1) of 'node scripts/test-parallel.mjs --serial-baseline --tier unit,ft' on darwin/arm64, bun 1.4.4, branch fix/rc1-model-controller, worktree run .proof/testpar-01/run-20261214T013101Z, exit 0, totals 3938 cases (pass 3936 / skip 2); unit 3340 (210 files) / ft 598 (73 files). Updated for +4 dsh 0.3.0-rc.1 modelController & dsh-base fallback regression tests in packages/bridge/test/capcontract-model.test.ts (unit-bridge: 585 -> 589).",
-  "selection": { "tiers": ["unit", "ft"], "only": [] },
+  "generatedAt": "2026-12-17T04:09:46.779Z",
+  "source": "serial run (mode=serial, N=1) of 'node scripts/test-parallel.mjs --serial-baseline --tier unit,ft' on darwin/arm64, bun 1.4.4, branch fix/opaque-backdrop-cjk-837, run .proof/testpar-01/run-20261217T040946Z, exit 0, totals 3990 cases (pass 3988 / skip 2); unit 3362 (211 files) / ft 628 (77 files). Numbers copied from the serial baseline.json (update-baseline script); includes the origin/main merge (PR #105 ask journal fix: unit-bridge 48/589 -> 49/598) and A-1 review fixes S-1/S-1b/S-2 (unit-tui-base 1483 -> 1485, ft-tui-base-3 182 -> 187; ft-tui-base-1 190, ft-tui-base-2 86, ft-shell-panelkit 165 from main+A-2).",
+  "selection": { "tiers": ["unit","ft"], "only": [] },
   "domains": {
     "unit-bridge": { "files": 49, "cases": 598 },
     "unit-shell": { "files": 73, "cases": 1183 },
-    "unit-tui-base": { "files": 81, "cases": 1472 },
+    "unit-tui-base": { "files": 81, "cases": 1485 },
     "unit-misc": { "files": 8, "cases": 96 },
-    "ft-tui-base-1": { "files": 19, "cases": 164 },
-    "ft-tui-base-2": { "files": 19, "cases": 121 },
-    "ft-tui-base-3": { "files": 18, "cases": 159 },
-    "ft-shell-panelkit": { "files": 17, "cases": 154 }
+    "ft-tui-base-1": { "files": 20, "cases": 190 },
+    "ft-tui-base-2": { "files": 19, "cases": 86 },
+    "ft-tui-base-3": { "files": 19, "cases": 187 },
+    "ft-shell-panelkit": { "files": 19, "cases": 165 }
   },
   "totals": {
-    "unit": { "files": 211, "cases": 3349 },
-    "ft": { "files": 73, "cases": 598 }
+    "unit": { "files": 211, "cases": 3362 },
+    "ft": { "files": 77, "cases": 628 }
   }
 }
