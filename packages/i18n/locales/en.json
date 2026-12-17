@@ -1360,5 +1360,6 @@
   "settings.note.appendSystemRestart": "Off = $DSH_HOME/APPEND_SYSTEM.md is not injected into new or resumed sessions; restart the host to apply",
   "transcript.injected.folded": "ⓘ {label} · {lines} lines",
   "transcript.injected.expand": "click to expand",
-  "transcript.injected.toggle": "expand or collapse the newest injected row"
+  "transcript.injected.toggle": "expand or collapse the newest injected row",
+  "dialog.select.terminalTooShort": "Terminal too short — enlarge it to show the list"
 }

@@ -433,7 +433,7 @@ export interface SlashCommandContext {
 	 */
 	pickOne(
 		title: string,
-		options: { title: string; value: string; description?: string }[],
+		options: { title: string; value: string; description?: string; details?: string[] }[],
 		headerLine?: string,
 		/** α skin layer: marks the active row with the vendored `●` current
 		 * marker; the selection stays on row 0 unless `extras.focusCurrent`
@@ -778,7 +778,7 @@ export async function offerCorruptedLogRepair(
 export async function resolveLoginCatalog(
 	seam: SessionSeam,
 	say: (text: string) => void,
-): Promise<{ entries: CatalogEntry[]; degraded: boolean }> {
+): Promise<{ entries: CatalogEntry[]; degraded: boolean; warning?: string }> {
 	const dir = seam.providerDirectory
 	// A seam without the face at all is an older client: use the static catalog
 	// silently (no notice — there was no real-directory promise to degrade).
@@ -797,8 +797,14 @@ export async function resolveLoginCatalog(
 		failed = true
 	}
 	const real = catalogEntriesFromDirectory(registered, configurable)
-	if (real.length === 0) return { entries: [...PROVIDER_CATALOG], degraded: true }
-	if (failed) say(t("command.login.directoryPartial"))
+	if (real.length === 0) {
+		return { entries: [...PROVIDER_CATALOG], degraded: true, warning: t("command.login.directoryDegraded") }
+	}
+	if (failed) {
+		const warning = t("command.login.directoryPartial")
+		say(warning)
+		return { entries: real, degraded: false, warning }
+	}
 	return { entries: real, degraded: false }
 }
 
@@ -806,9 +812,13 @@ export async function commitCatalogLogin(
 	ctx: Pick<SlashCommandContext, "promptText" | "say" | "seam">,
 	face: LoginFace,
 	entry: CatalogEntry,
+	warning?: string,
 ): Promise<void> {
 	const keyRef = await resolveEntryKeyRef(entry, ctx.seam)
-	const key = await ctx.promptText?.(`API key for ${entry.name} (${keyRef})`, { mask: true })
+	const key = await ctx.promptText?.(
+		`API key for ${entry.name} (${keyRef})`,
+		warning === undefined ? { mask: true } : { mask: true, details: { warning, items: [] } },
+	)
 	if (key === undefined) return
 	await commitLoginRoute(
 		ctx.say,
@@ -893,20 +903,20 @@ export async function runThirdPartyLogin(
 	ctx: Pick<SlashCommandContext, "promptText" | "say" | "seam" | "pickOne">,
 	face: LoginFace,
 ): Promise<void> {
-	const { entries, degraded } = await resolveLoginCatalog(ctx.seam, ctx.say)
+	const { entries, degraded, warning } = await resolveLoginCatalog(ctx.seam, ctx.say)
 	if (degraded) ctx.say(t("command.login.directoryDegraded"))
 	const picked = await ctx.pickOne(
 		LOGIN_PICKER_TITLE,
 		entries.map((e) => ({ title: e.name, value: e.id, description: e.hint })),
-		// A-5: the directory-degraded warning is inlined into the picker's
-		// description/header line (the opaque backdrop hides the transcript row
-		// printed just before this dialog opens).
-		degraded ? t("command.login.directoryDegraded") : undefined,
+		// A-5: directory warnings (degraded or partial) are inlined into the
+		// picker's description/header line (the opaque backdrop hides the
+		// transcript row printed just before this dialog opens).
+		warning,
 	)
 	if (!picked) return
 	const entry = entries.find((e) => e.id === picked)
 	if (!entry) return
-	await commitCatalogLogin(ctx, face, entry)
+	await commitCatalogLogin(ctx, face, entry, warning)
 }
 
 /**
@@ -1319,14 +1329,14 @@ export function coreCommands(): SlashCommand[] {
 						return
 					}
 					// 025-w2-4 — real provider directory first, static catalog fallback.
-					const { entries, degraded } = await resolveLoginCatalog(ctx.seam, ctx.say)
+					const { entries, degraded, warning } = await resolveLoginCatalog(ctx.seam, ctx.say)
 					if (degraded) ctx.say(t("command.login.directoryDegraded"))
 					const entry = entries.find((e) => e.id === arg)
 					if (!entry) {
 						ctx.say(t("command.login.unknownProvider", { provider: arg }))
 						return
 					}
-					await commitCatalogLogin(ctx, face, entry)
+					await commitCatalogLogin(ctx, face, entry, warning)
 					return
 				}
 				// D8 — bare /login opens the THREE-entrance picker first. The old flat
@@ -1655,7 +1665,17 @@ export function coreCommands(): SlashCommand[] {
 				// backdrop hides the transcript). create/edit show the objective
 				// about to be saved; the other ops show the current goal's.
 				let confirmObjective: string | undefined = op.kind === "create" || op.kind === "edit" ? objective : undefined
-				if (op.kind !== "create" && op.kind !== "edit") {
+				// Bridge #goalsRequest calls #ensureSession() when no current session
+				// is bound, so a preview read on an unbound client would create/bind a
+				// session just to show the confirm. Only pre-read when the seam reports
+				// an already-bound session id (legacy/test seams without the method
+				// keep the old preview behavior).
+				const currentSessionId =
+					typeof ctx.seam.currentSessionId === "function" ? ctx.seam.currentSessionId() : undefined
+				const canPreReadGoal =
+					typeof ctx.seam.currentSessionId !== "function" ||
+					(typeof currentSessionId === "string" && currentSessionId !== "")
+				if (op.kind !== "create" && op.kind !== "edit" && canPreReadGoal) {
 					try {
 						confirmObjective = (await goals.status())?.objective
 					} catch {

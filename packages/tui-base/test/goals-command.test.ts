@@ -224,7 +224,15 @@ describe("/goal confirm carries the objective (A-3)", () => {
 		expect(line.endsWith("…")).toBe(true)
 		const body = line.slice(line.indexOf(" ") + 1)
 		expect(stringWidth(body)).toBeLessThanOrEqual(GOAL_CONFIRM_OBJECTIVE_COLS)
+		expect(stringWidth(line)).toBeLessThanOrEqual(50)
 		expect(line).not.toContain("�")
+	})
+
+	test("pure: long English objective also fits the 50-col header line (label + 38 cols = 49)", () => {
+		const long = "ship the release ".repeat(12)
+		const line = goalsConfirmObjectiveLine({ kind: "create", objective: long }, long)!
+		expect(stringWidth(line)).toBeLessThanOrEqual(50)
+		expect(line.endsWith("…")).toBe(true)
 	})
 
 	test("command: create passes the new objective in the confirm header line", async () => {
@@ -264,5 +272,89 @@ describe("/goal confirm carries the objective (A-3)", () => {
 			await runGoals(ctx, arg)
 			expect(pickedHeader, arg).toContain(expected)
 		}
+	})
+})
+
+
+describe("/goal confirm degradation and side-effect guard (A-3)", () => {
+	test("status() failure during preview degrades to no objective line and still opens the confirm", async () => {
+		const face: Face = {
+			status: async () => { throw new Error("goals.get failed") },
+			available: () => true,
+			create: async () => undefined, edit: async () => undefined,
+			complete: async () => undefined, pause: async () => undefined,
+			resume: async () => undefined, clear: async () => undefined,
+		}
+		let header: string | undefined = "unset"
+		let picked = 0
+		const { ctx } = makeCtx(face, "no")
+		ctx.pickOne = async (_title, _options, headerLine) => {
+			picked += 1
+			header = headerLine
+			return "no"
+		}
+		await runGoals(ctx, "pause")
+		expect(picked).toBe(1)
+		expect(header).toBeUndefined()
+	})
+
+	test("status() undefined during preview still confirms with no objective line", async () => {
+		const face: Face = {
+			status: async () => undefined,
+			available: () => true,
+			create: async () => undefined, edit: async () => undefined,
+			complete: async () => undefined, pause: async () => undefined,
+			resume: async () => undefined, clear: async () => undefined,
+		}
+		let header: string | undefined = "unset"
+		const { ctx } = makeCtx(face, "no")
+		ctx.pickOne = async (_title, _options, headerLine) => {
+			header = headerLine
+			return "no"
+		}
+		await runGoals(ctx, "clear")
+		expect(header).toBeUndefined()
+	})
+
+	test("pre-confirm read is skipped when no session is bound (avoids ensureSession side effect)", async () => {
+		let statusCalls = 0
+		const face: Face = {
+			status: async () => { statusCalls += 1; return VIEW },
+			available: () => true,
+			create: async () => undefined, edit: async () => undefined,
+			complete: async () => undefined, pause: async () => undefined,
+			resume: async () => undefined, clear: async () => undefined,
+		}
+		const { ctx } = makeCtx(face, "no")
+		;(ctx.seam as any).currentSessionId = () => undefined
+		let header: string | undefined = "unset"
+		ctx.pickOne = async (_title, _options, headerLine) => {
+			header = headerLine
+			return "no"
+		}
+		await runGoals(ctx, "pause")
+		expect(statusCalls).toBe(0)
+		expect(header).toBeUndefined()
+	})
+
+	test("pre-confirm read runs when a session is already bound", async () => {
+		let statusCalls = 0
+		const face: Face = {
+			status: async () => { statusCalls += 1; return VIEW },
+			available: () => true,
+			create: async () => undefined, edit: async () => undefined,
+			complete: async () => undefined, pause: async () => undefined,
+			resume: async () => undefined, clear: async () => undefined,
+		}
+		const { ctx } = makeCtx(face, "no")
+		;(ctx.seam as any).currentSessionId = () => "s-bound"
+		let header: string | undefined
+		ctx.pickOne = async (_title, _options, headerLine) => {
+			header = headerLine
+			return "no"
+		}
+		await runGoals(ctx, "pause")
+		expect(statusCalls).toBe(1)
+		expect(header).toContain("Reach 100% green")
 	})
 })

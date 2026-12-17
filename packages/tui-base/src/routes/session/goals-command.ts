@@ -100,9 +100,13 @@ export function goalsConfirmTitle(op: GoalsOp): string {
 	return t(`command.goals.confirm.${op.kind}`)
 }
 
-/** Text columns available for the objective line under the medium (60-col)
- *  confirm picker title, after the label and dialog insets. */
-export const GOAL_CONFIRM_OBJECTIVE_COLS = 44
+/**
+ * Text columns available for the objective under the medium (60-col) confirm
+ * picker title: 60 - 2 border - 6 DialogLayout inset - 2 header inset = 50
+ * columns; the widest label (`objective: `, 11 cols) leaves 39, so 38 keeps
+ * both en and zh-CN on one line.
+ */
+export const GOAL_CONFIRM_OBJECTIVE_COLS = 38
 
 /**
  * The objective line painted under the /goal confirm title (A-3): create/edit
