@@ -102,7 +102,23 @@ const streamToolCall = (res, id, model, call, { intervalMs = 40 } = {}) => {
   return streamParts(res, id, model, parts, intervalMs)
 }
 
-const messageText = (m) => (typeof m?.content === 'string' ? m.content : JSON.stringify(m?.content ?? ''))
+// dsh 0.3.0-rc.1+ sends user content as content parts
+// (`[{ type: 'text', text: '…' }]`). Join the text parts back into plain text
+// so marker matching and the generic `E2E-ACK:<last user line>` keep their
+// documented shape. Content without text parts falls back to JSON.stringify so
+// logs still show the raw payload rather than an empty string.
+const messageText = (m) => {
+  const content = m?.content
+  if (typeof content === 'string') return content
+  if (Array.isArray(content)) {
+    const text = content
+      .filter((p) => p?.type === 'text' && typeof p.text === 'string')
+      .map((p) => p.text)
+      .join('\n')
+    if (text) return text
+  }
+  return JSON.stringify(content ?? '')
+}
 
 const lastUserText = (messages = []) => {
   for (let i = messages.length - 1; i >= 0; i--) {

@@ -25,6 +25,10 @@ export type DialogPromptDetailsItem = {
   meta: string
   /** Optional display title, already width-truncated by the caller. */
   title?: string
+  /** Render id on its own line and meta below (narrow dialog: id wins the row). */
+  stacked?: boolean
+  /** Id does not fit one dialog row (dialog inner width < id width): wrap it whole. */
+  wrapId?: boolean
 }
 
 /**
@@ -75,12 +79,26 @@ function DialogPromptDetailsView(props: { details: DialogPromptDetails }) {
       </Show>
       <For each={props.details.items}>
         {(item) => (
-          <text wrapMode="none">
-            <span style={{ fg: theme.text.base }}>{item.id}</span>
-            <span style={{ fg: theme.text.muted }}>
-              {"  " + item.meta + (item.title ? "  " + item.title : "")}
-            </span>
-          </text>
+          <Show
+            when={item.stacked || item.wrapId}
+            fallback={
+              <text wrapMode="none">
+                <span style={{ fg: theme.text.base }}>{item.id}</span>
+                <span style={{ fg: theme.text.muted }}>
+                  {"  " + item.meta + (item.title ? "  " + item.title : "")}
+                </span>
+              </text>
+            }
+          >
+            <box flexDirection="column">
+              <text wrapMode={item.wrapId ? "char" : "none"}>
+                <span style={{ fg: theme.text.base }}>{item.id}</span>
+              </text>
+              <text wrapMode="none">
+                <span style={{ fg: theme.text.muted }}>{item.meta}</span>
+              </text>
+            </box>
+          </Show>
         )}
       </For>
       <Show when={props.details.overflow}>

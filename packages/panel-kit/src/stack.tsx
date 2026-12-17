@@ -14,7 +14,7 @@
  * No timers: focus restore is a microtask (spec §9.5 forbids setTimeout in this
  * package). T17-INT2.
  */
-import { useRenderer } from "@opentui/solid"
+import { useRenderer, useTerminalDimensions } from "@opentui/solid"
 import type { Renderable } from "@opentui/core"
 import {
   For,
@@ -34,7 +34,13 @@ import type {
   PanelStackProps,
 } from "./contracts"
 import { ConfirmDialog } from "./controls/confirm"
-import { Panel } from "./panel"
+import {
+  Panel,
+  resolvePanelHeightLimit,
+  resolvePanelMetrics,
+  resolvePanelWidth,
+} from "./panel"
+import { graphemes, measure, takeCells } from "./text"
 import { resolveScrimAlpha, usePanelKit, usePanelTheme } from "./theme"
 
 interface StackEntry {
@@ -65,8 +71,128 @@ function inTree(root: Renderable, node: Renderable): boolean {
   return false
 }
 
+// ---------------------------------------------------------------------------
+// Confirm frame sizing (A-2 / B-1)
+// ---------------------------------------------------------------------------
+
+/** Default frame height of a confirm layer (the pre-growth appearance). */
+export const CONFIRM_MIN_HEIGHT = 12
+/**
+ * Rows outside the confirm message: Frame border (2) + paddingTop (1) +
+ * title row (1) + paddingBottom (1) + button marginTop (1) + four-sided
+ * button frame (3) + hint row (1) = 10. The message gets the rest.
+ */
+export const CONFIRM_FRAME_OVERHEAD = 10
+/** Frame size of a confirm layer (size: "medium"; stack.tsx). */
+const CONFIRM_PANEL_SIZE = "medium" as const
+
+/** Display width available to the confirm message at this terminal size. */
+export function confirmMessageWidth(terminalWidth: number, terminalHeight: number): number {
+  const frameWidth = resolvePanelWidth(CONFIRM_PANEL_SIZE, undefined, terminalWidth)
+  const innerWidth = Math.max(1, frameWidth - 2)
+  const heightLimit = resolvePanelHeightLimit(undefined, terminalHeight)
+  const inset = resolvePanelMetrics(innerWidth, Math.max(0, heightLimit - 2)).compact ? 1 : 3
+  return Math.max(1, innerWidth - inset * 2)
+}
+
+/**
+ * Greedy word wrap mirroring `<text wrapMode="word">` for frame-height sizing.
+ * Long unspaced tokens (CJK paragraphs) are split by measured cell width.
+ */
+export function wrapConfirmMessage(message: string, width: number): string[] {
+  const limit = Math.max(1, Math.floor(width))
+  const lines: string[] = []
+  for (const paragraph of message.split("\n")) {
+    if (paragraph === "") {
+      lines.push("")
+      continue
+    }
+    const words = paragraph.split(/ +/).filter((word) => word !== "")
+    if (words.length === 0) {
+      lines.push("")
+      continue
+    }
+    let current = ""
+    let currentWidth = 0
+    const pushCurrent = () => {
+      lines.push(current)
+      current = ""
+      currentWidth = 0
+    }
+    for (const word of words) {
+      const wordWidth = measure(word)
+      if (wordWidth > limit) {
+        if (current !== "") pushCurrent()
+        let chunk = ""
+        let chunkWidth = 0
+        for (const glyph of graphemes(word)) {
+          const glyphWidth = measure(glyph)
+          if (chunk !== "" && chunkWidth + glyphWidth > limit) {
+            lines.push(chunk)
+            chunk = glyph
+            chunkWidth = glyphWidth
+          } else {
+            chunk += glyph
+            chunkWidth += glyphWidth
+          }
+        }
+        current = chunk
+        currentWidth = chunkWidth
+        continue
+      }
+      if (current === "") {
+        current = word
+        currentWidth = wordWidth
+      } else if (currentWidth + 1 + wordWidth <= limit) {
+        current += ` ${word}`
+        currentWidth += 1 + wordWidth
+      } else {
+        pushCurrent()
+        current = word
+        currentWidth = wordWidth
+      }
+    }
+    if (current !== "") pushCurrent()
+  }
+  return lines
+}
+
+/**
+ * Fit a confirm layer to its message: short messages keep the historical
+ * 12-row frame; longer ones grow by the wrapped line count up to the terminal
+ * height limit. When even the capped frame cannot hold every line, the message
+ * is shown as the first lines with an ellipsis on the last line, so the
+ * button row and hint stay on screen (omission, not scrolling, because the
+ * confirm's keyboard model reserves the arrows/enter/space/escape and a
+ * scroll container would need its own focus).
+ */
+export function fitConfirmFrame(
+  options: Pick<ConfirmOptions, "message">,
+  terminalWidth: number,
+  terminalHeight: number,
+): { height: number; message: string | JSX.Element } {
+  const maxHeight = resolvePanelHeightLimit(undefined, terminalHeight)
+  if (typeof options.message !== "string") {
+    return { height: Math.min(CONFIRM_MIN_HEIGHT, maxHeight), message: options.message }
+  }
+  const width = confirmMessageWidth(terminalWidth, terminalHeight)
+  const lines = wrapConfirmMessage(options.message, width)
+  const maxLines = Math.max(1, maxHeight - CONFIRM_FRAME_OVERHEAD)
+  const overflow = lines.length > maxLines
+  const shown = overflow ? lines.slice(0, maxLines) : lines
+  if (overflow) {
+    const last = shown[shown.length - 1] ?? ""
+    shown[shown.length - 1] = `${takeCells(last, Math.max(0, width - 1))}…`
+  }
+  const message = overflow ? shown.join("\n") : options.message
+  const desired = (overflow ? maxLines : lines.length) + CONFIRM_FRAME_OVERHEAD
+  const floor = Math.min(CONFIRM_MIN_HEIGHT, maxHeight)
+  return { height: Math.max(floor, Math.min(desired, maxHeight)), message }
+}
+
 export function PanelStack(props: PanelStackProps): JSX.Element {
   const renderer = useRenderer()
+  const dimensions = useTerminalDimensions()
   const panelTheme = usePanelTheme()
   // ADR-0008: one ownership frame per layer, pushed/popped in lockstep with
   // this stack. Absent when the host passes no bridge (standalone mounts).
@@ -279,10 +405,13 @@ export function PanelStack(props: PanelStackProps): JSX.Element {
           resolve(value)
           handle?.close()
         }
+        const dims = dimensions()
+        const fitted = fitConfirmFrame(options, dims.width, dims.height)
         handle = api.open(
           () => (
             <ConfirmDialog
               {...options}
+              message={fitted.message}
               onConfirm={() => finish(true)}
               onCancel={() => finish(false)}
             />
@@ -290,12 +419,11 @@ export function PanelStack(props: PanelStackProps): JSX.Element {
           {
             title: options.title,
             tone: options.tone ?? "warning",
-            size: "medium",
-            ...(options.scrim === false ? { scrim: false } : {}),
-            // Message (1) + gap (1) + four-sided button frame (3) + hint (1)
-            // + frame/title rows. The framed buttons need two rows more than
-            // the old side-border form, so the message keeps its line.
-            height: 12,
+            size: CONFIRM_PANEL_SIZE,
+            // Short messages keep the historical 12-row frame; longer ones
+            // grow with the wrapped line count (capped by the terminal height
+            // inside fitConfirmFrame so the button row never leaves the screen).
+            height: fitted.height,
             onClose: () => {
               if (settled) return
               settled = true

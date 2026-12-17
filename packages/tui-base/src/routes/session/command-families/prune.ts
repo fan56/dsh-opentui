@@ -1,7 +1,8 @@
 import { t } from "../../../i18n"
 import type { SessionPrunePlan, SessionPruneRestoreList, SessionPurgePrepareResult } from "../../../seams/session"
-import { truncateMiddle, truncateWidth } from "../../../util/locale"
+import { graphemes, truncateWidth } from "../../../util/locale"
 import { stringWidth } from "../../../util/string-width"
+import { dialogPaddingTop } from "../../../ui/dialog-metrics"
 import type { DialogPromptDetails, DialogPromptDetailsItem } from "../../../ui/dialog-prompt"
 
 // --------------------------------------------------------- retention UI helpers --
@@ -148,34 +149,84 @@ export function confirmInnerWidth(termCols: number = DEFAULT_TERM_COLS): number 
 }
 
 /**
- * Rows available to the dialog's description block: Dialog uses
- * paddingTop = floor(rows / 4) and the frame (borders, header, gaps, input,
- * footer, bottom padding) costs 10 more rows (verified by the 80x24 ft frame).
+ * Rows available to the dialog's description block: Dialog's top padding is
+ * shared through `dialogPaddingTop` (the same function Dialog paints with),
+ * and the frame (borders, header, gaps, input, footer, bottom padding) costs
+ * 10 more rows (verified by the 80x24/120x34 ft frames).
  */
 function descriptionLineBudget(termRows: number): number {
 	const rows = Number.isFinite(termRows) ? Math.floor(termRows) : DEFAULT_TERM_ROWS
-	return Math.max(1, rows - Math.floor(rows / 4) - 10)
+	return Math.max(1, rows - dialogPaddingTop(rows) - 10)
 }
 
 /**
- * Pick the candidate rows that fit: capped by confirmMaxItems and by the
- * terminal-height line budget (which also accounts for the fixed
- * warning/summary/note lines and, when overflowing, the "more" row).
+ * Estimate how many rows `Text` with `wrapMode="word"` will occupy at the
+ * given inner width: greedy wrap at whitespace and between wide (CJK/emoji)
+ * graphemes; ASCII runs stay together unless a single run exceeds the width.
  */
-function selectConfirmRows<T>(
-	candidates: readonly T[],
-	termRows: number,
-	baseLines: number,
-): { shown: T[]; hidden: number } {
-	const budget = descriptionLineBudget(termRows)
-	let count = Math.min(confirmMaxItems(termRows), Math.max(0, budget - baseLines))
-	if (candidates.length > count && baseLines + count + 1 > budget) count = Math.max(0, count - 1)
-	const shown: T[] = []
-	for (const candidate of candidates) {
-		if (shown.length >= count) break
-		shown.push(candidate)
+export function wrappedLineCount(text: string, width: number): number {
+	if (text === "") return 0
+	const limit = Math.max(1, Math.floor(width))
+	if (stringWidth(text) <= limit) return 1
+	interface Segment {
+		width: number
+		space: boolean
 	}
-	return { shown, hidden: candidates.length - shown.length }
+	const segments: Segment[] = []
+	let buf = ""
+	const flush = () => {
+		if (buf === "") return
+		segments.push({ width: stringWidth(buf), space: false })
+		buf = ""
+	}
+	for (const g of graphemes(text)) {
+		if (/\s/.test(g)) {
+			flush()
+			segments.push({ width: stringWidth(g), space: true })
+		} else if (stringWidth(g) >= 2) {
+			flush()
+			segments.push({ width: stringWidth(g), space: false })
+		} else {
+			buf += g
+		}
+	}
+	flush()
+	let lines = 1
+	let lineWidth = 0
+	let pendingSpace = 0
+	for (const seg of segments) {
+		if (seg.space) {
+			pendingSpace += seg.width
+			continue
+		}
+		if (lineWidth === 0) {
+			pendingSpace = 0
+			if (seg.width <= limit) {
+				lineWidth = seg.width
+			} else {
+				const extra = Math.ceil(seg.width / limit) - 1
+				lines += extra
+				lineWidth = seg.width - extra * limit
+			}
+			continue
+		}
+		if (lineWidth + pendingSpace + seg.width <= limit) {
+			lineWidth += pendingSpace + seg.width
+			pendingSpace = 0
+			continue
+		}
+		lines += 1
+		lineWidth = 0
+		pendingSpace = 0
+		if (seg.width <= limit) {
+			lineWidth = seg.width
+		} else {
+			const extra = Math.ceil(seg.width / limit) - 1
+			lines += extra
+			lineWidth = seg.width - extra * limit
+		}
+	}
+	return lines
 }
 
 function normalizeTitle(raw: string | undefined): string | undefined {
@@ -184,25 +235,149 @@ function normalizeTitle(raw: string | undefined): string | undefined {
 	return cleaned === "" ? undefined : cleaned
 }
 
+type ConfirmRowInput = {
+	id: string
+	days: string
+	sizeLabel?: string
+	title?: string
+}
+
+type PreparedConfirmItem = {
+	item: DialogPromptDetailsItem
+	lines: number
+}
+
 /**
- * Fit one row inside the dialog: the id and meta (age/size) are never
- * truncated above the row budget; the title is width-truncated (display
- * columns, not UTF-16 length) and dropped below TITLE_MIN_COLS.
+ * Width-fit one candidate row. The id is NEVER truncated: drop the title
+ * first, then the extra size column; if id + days still do not fit, put the
+ * id on its own line (`stacked`), and only when the dialog inner width is
+ * narrower than the id itself wrap the id across rows (`wrapId`).
  */
-function fitConfirmRow(
+function buildConfirmItem(
 	id: string,
-	meta: string,
+	days: string,
+	sizeLabel: string | undefined,
 	rawTitle: string | undefined,
 	innerWidth: number,
-): DialogPromptDetailsItem {
-	const metaWidth = stringWidth(meta)
-	let idText = id
-	const maxIdWidth = Math.max(8, innerWidth - metaWidth - 2)
-	if (stringWidth(idText) > maxIdWidth) idText = truncateMiddle(id, maxIdWidth)
-	const titleBudget = innerWidth - stringWidth(idText) - 2 - metaWidth - 2
-	const title = normalizeTitle(rawTitle)
-	if (title === undefined || titleBudget < TITLE_MIN_COLS) return { id: idText, meta }
-	return { id: idText, meta, title: truncateWidth(title, titleBudget) }
+): PreparedConfirmItem {
+	const width = Math.max(1, Math.floor(innerWidth))
+	const idWidth = stringWidth(id)
+	const daysWidth = stringWidth(days)
+	if (idWidth > width) {
+		return {
+			item: { id, meta: days, stacked: true, wrapId: true },
+			lines: Math.ceil(idWidth / width) + Math.max(1, Math.ceil(daysWidth / width)),
+		}
+	}
+	const fullMeta = sizeLabel ? `${days}  ${sizeLabel}` : days
+	const fullMetaWidth = stringWidth(fullMeta)
+	if (idWidth + 2 + fullMetaWidth <= width) {
+		const titleBudget = width - idWidth - 2 - fullMetaWidth - 2
+		const title = normalizeTitle(rawTitle)
+		if (title !== undefined && titleBudget >= TITLE_MIN_COLS) {
+			return { item: { id, meta: fullMeta, title: truncateWidth(title, titleBudget) }, lines: 1 }
+		}
+		return { item: { id, meta: fullMeta }, lines: 1 }
+	}
+	if (idWidth + 2 + daysWidth <= width) {
+		return { item: { id, meta: days }, lines: 1 }
+	}
+	// id fits, but id + days does not: id owns its line, days go below.
+	return {
+		item: { id, meta: days, stacked: true },
+		lines: 1 + Math.max(1, Math.ceil(daysWidth / width)),
+	}
+}
+
+/**
+ * Plan the description block against the terminal height budget. Every
+ * wrapped line (warning/summary/note/overflow/items) is accounted for with
+ * `wrappedLineCount`; when no candidate fits, the block still keeps the
+ * summary and states that the terminal is too short (never a silent blind
+ * confirm).
+ */
+function planConfirmDetails(input: {
+	rows: readonly ConfirmRowInput[]
+	totalCount: number
+	oldestDays: string | undefined
+	summary: string
+	warning?: string
+	note?: string
+	termRows: number
+	termCols: number
+	moreLabel: (hidden: number) => string
+	shortLabel: (count: number, days: string) => string
+}): DialogPromptDetails {
+	const innerWidth = confirmInnerWidth(input.termCols)
+	const budget = descriptionLineBudget(input.termRows)
+	const maxItems = confirmMaxItems(input.termRows)
+	const prepared = input.rows.map((row) =>
+		buildConfirmItem(row.id, row.days, row.sizeLabel, row.title, innerWidth),
+	)
+	const summaryLines = wrappedLineCount(input.summary, innerWidth)
+	const warningLines = input.warning ? wrappedLineCount(input.warning, innerWidth) : 0
+	const noteLines = input.note ? wrappedLineCount(input.note, innerWidth) : 0
+	const totalRows = prepared.length
+	// Prefer keeping the rejected-entry note (context) over extra candidate
+	// rows; only drop it when not even one candidate fits with it.
+	const noteModes = input.note ? [true, false] : [false]
+	for (const includeNote of noteModes) {
+		for (let count = Math.min(maxItems, totalRows); count >= 1; count -= 1) {
+			const hidden = totalRows - count
+			const overflow = hidden > 0 ? input.moreLabel(hidden) : undefined
+			const overflowLines = overflow ? wrappedLineCount(overflow, innerWidth) : 0
+			let itemLines = 0
+			for (let i = 0; i < count; i += 1) itemLines += prepared[i]!.lines
+			const used = summaryLines + warningLines + overflowLines + itemLines + (includeNote ? noteLines : 0)
+			if (used > budget) continue
+			const items: DialogPromptDetailsItem[] = []
+			for (let i = 0; i < count; i += 1) items.push(prepared[i]!.item)
+			return {
+				summary: input.summary,
+				...(input.warning ? { warning: input.warning } : {}),
+				items,
+				...(overflow ? { overflow } : {}),
+				...(includeNote && input.note ? { note: input.note } : {}),
+			}
+		}
+	}
+	if (totalRows === 0) {
+		return {
+			summary: input.summary,
+			...(input.warning ? { warning: input.warning } : {}),
+			items: [],
+		}
+	}
+	const shortText =
+		input.oldestDays !== undefined
+			? input.shortLabel(input.totalCount, input.oldestDays)
+			: input.moreLabel(input.totalCount)
+	const shortLines = wrappedLineCount(shortText, innerWidth)
+	if (summaryLines + warningLines + shortLines <= budget) {
+		return {
+			summary: input.summary,
+			...(input.warning ? { warning: input.warning } : {}),
+			items: [],
+			overflow: shortText,
+		}
+	}
+	if (warningLines + shortLines <= budget) {
+		return {
+			...(input.warning ? { warning: input.warning } : {}),
+			items: [],
+			overflow: shortText,
+		}
+	}
+	if (summaryLines + shortLines <= budget) {
+		return { summary: input.summary, items: [], overflow: shortText }
+	}
+	if (shortLines <= budget) return { items: [], overflow: shortText }
+	return {
+		summary: input.summary,
+		...(input.warning ? { warning: input.warning } : {}),
+		items: [],
+		overflow: shortText,
+	}
 }
 
 /** /prune typed-confirm preview: candidates oldest-first, id + days + size + title. */
@@ -213,7 +388,6 @@ export function buildPruneConfirmPreview(
 	termRows: number = DEFAULT_TERM_ROWS,
 	termCols: number = DEFAULT_TERM_COLS,
 ): DialogPromptDetails {
-	const innerWidth = confirmInnerWidth(termCols)
 	const candidates = plan.entries
 		.filter(
 			(entry): entry is typeof entry & { ageDays: number } =>
@@ -223,28 +397,35 @@ export function buildPruneConfirmPreview(
 			if (b.ageDays !== a.ageDays) return b.ageDays - a.ageDays
 			return a.sessionId < b.sessionId ? -1 : a.sessionId > b.sessionId ? 1 : 0
 		})
-	// Base description rows: the summary line (no warning/note for /prune).
-	const { shown, hidden } = selectConfirmRows(candidates, termRows, 1)
-	const items: DialogPromptDetailsItem[] = []
-	for (const entry of shown) {
+	const rows: ConfirmRowInput[] = []
+	for (const entry of candidates) {
 		const size = sizeById.get(entry.sessionId)
-		const days = entry.ageDays.toFixed(1)
-		const meta =
-			typeof size === "number" && Number.isFinite(size) && size > 0
-				? `${days}  ${formatPruneBytes(size)}`
-				: days
-		items.push(fitConfirmRow(entry.sessionId, meta, titleById.get(entry.sessionId), innerWidth))
+		rows.push({
+			id: entry.sessionId,
+			days: entry.ageDays.toFixed(1),
+			sizeLabel:
+				typeof size === "number" && Number.isFinite(size) && size > 0
+					? formatPruneBytes(size)
+					: undefined,
+			title: titleById.get(entry.sessionId),
+		})
 	}
-	return {
-		summary: t("command.prune.confirmSummary", {
-			prune: String(plan.counts.prune),
-			reclaim: formatPruneBytes(pruneBytes(plan, sizeById)),
-			skip: String(plan.counts.skip),
-			retention: String(plan.retentionDays),
-		}),
-		items,
-		...(hidden > 0 ? { overflow: t("command.prune.confirmMore", { count: String(hidden) }) } : {}),
-	}
+	const summary = t("command.prune.confirmSummary", {
+		prune: String(plan.counts.prune),
+		reclaim: formatPruneBytes(pruneBytes(plan, sizeById)),
+		skip: String(plan.counts.skip),
+		retention: String(plan.retentionDays),
+	})
+	return planConfirmDetails({
+		rows,
+		totalCount: candidates.length > 0 ? candidates.length : plan.counts.prune,
+		oldestDays: candidates.length > 0 ? candidates[0]!.ageDays.toFixed(1) : undefined,
+		summary,
+		termRows,
+		termCols,
+		moreLabel: (hidden) => t("command.prune.confirmMore", { count: String(hidden) }),
+		shortLabel: (count, days) => t("command.prune.confirmShort", { count: String(count), days }),
+	})
 }
 
 /** /prune-purge typed-confirm preview: irreversible warning + candidates oldest-first. */
@@ -253,33 +434,31 @@ export function buildPurgeConfirmPreview(
 	termRows: number = DEFAULT_TERM_ROWS,
 	termCols: number = DEFAULT_TERM_COLS,
 ): DialogPromptDetails {
-	const innerWidth = confirmInnerWidth(termCols)
 	const candidates = [...result.candidates].sort((a, b) => {
 		if (b.ageDays !== a.ageDays) return b.ageDays - a.ageDays
 		return a.id < b.id ? -1 : a.id > b.id ? 1 : 0
 	})
-	// Base description rows: warning + summary, plus the rejected note when present.
-	const baseLines = 2 + (result.rejected.length > 0 ? 1 : 0)
-	const { shown, hidden } = selectConfirmRows(candidates, termRows, baseLines)
-	const items: DialogPromptDetailsItem[] = []
-	for (const candidate of shown) {
-		items.push(fitConfirmRow(candidate.id, candidate.ageDays.toFixed(1), undefined, innerWidth))
-	}
+	const rows: ConfirmRowInput[] = candidates.map((candidate) => ({
+		id: candidate.id,
+		days: candidate.ageDays.toFixed(1),
+	}))
 	const codes = [...new Set(result.rejected.map((row) => row.code))].join(", ")
-	return {
-		warning: t("command.prunePurge.confirmWarning"),
+	const note =
+		result.rejected.length > 0
+			? t("command.prunePurge.rejected", { count: String(result.rejected.length), codes })
+			: undefined
+	return planConfirmDetails({
+		rows,
+		totalCount: candidates.length,
+		oldestDays: candidates.length > 0 ? candidates[0]!.ageDays.toFixed(1) : undefined,
 		summary: t("command.prunePurge.confirmSummary", { count: String(result.candidates.length) }),
-		items,
-		...(hidden > 0 ? { overflow: t("command.prunePurge.confirmMore", { count: String(hidden) }) } : {}),
-		...(result.rejected.length > 0
-			? {
-					note: t("command.prunePurge.rejected", {
-						count: String(result.rejected.length),
-						codes,
-					}),
-				}
-			: {}),
-	}
+		warning: t("command.prunePurge.confirmWarning"),
+		...(note !== undefined ? { note } : {}),
+		termRows,
+		termCols,
+		moreLabel: (hidden) => t("command.prunePurge.confirmMore", { count: String(hidden) }),
+		shortLabel: (count, days) => t("command.prunePurge.confirmShort", { count: String(count), days }),
+	})
 }
 
 /** The transcript rows /prune-restore prints. NO path is formatted here: the

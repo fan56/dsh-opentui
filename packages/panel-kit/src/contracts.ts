@@ -715,12 +715,6 @@ export interface ConfirmOptions {
   tone?: "accent" | "warning" | "danger"
   /** default false; focuses Cancel first */
   destructive?: boolean
-  /**
-   * default true; false skips the full-screen scrim so a page-level surface
-   * that is not itself a PanelKit layer (e.g. the inline /skills manager)
-   * stays visible behind the confirm.
-   */
-  scrim?: boolean
 }
 
 export type ConfirmProps = ConfirmOptions & {
