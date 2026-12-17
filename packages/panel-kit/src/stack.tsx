@@ -291,6 +291,7 @@ export function PanelStack(props: PanelStackProps): JSX.Element {
             title: options.title,
             tone: options.tone ?? "warning",
             size: "medium",
+            ...(options.scrim === false ? { scrim: false } : {}),
             // Message (1) + gap (1) + four-sided button frame (3) + hint (1)
             // + frame/title rows. The framed buttons need two rows more than
             // the old side-border form, so the message keeps its line.

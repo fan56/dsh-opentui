@@ -14,7 +14,7 @@
  * state, enter applies the whole pending batch as symlink create/deletes
  * (or toggles when nothing is pending), `/` filters, esc pops the filter
  * first and asks before discarding pending changes (the reference's Y/N
- * confirm, rendered through DialogConfirm). Batch feedback is the
+ * confirm, rendered through the PanelKit confirm layer). Batch feedback is the
  * reference's one-line summary: `applied ok/total — ok: … · failed: name
  * (reason)` with the short-reason collapse; the list rescans after every
  * batch either way (a failed batch must not leave a dead panel).
@@ -28,12 +28,12 @@ import { TextAttributes } from "@opentui/core"
 import { Keymap } from "../../context/keymap"
 import { useIsPageOwner } from "../../context/input-ownership"
 import { t } from "../../i18n"
-import { useDialog } from "../../ui/dialog"
-import { DialogConfirm } from "../../ui/dialog-confirm"
+import { usePanels } from "@dsh-opentui/panel-kit"
 import { useThemeOptional } from "../../context/theme"
 import { successColor, warningColor } from "../../skin/semantic"
 import {
 	applyOneSkillChange,
+	buildSkillsDiscardMessage,
 	ensureCuratedDir,
 	filterSkillRows,
 	scanAvailableSkills,
@@ -78,7 +78,7 @@ export function SkillsPanel(props: {
 	onClosed?: () => void
 }) {
 	const theme = useThemeOptional()
-	const dialog = useDialog()
+	const panels = usePanels()
 	// ADR-0008: this manager is a page surface (it pushes no ownership frame);
 	// its keys are off whenever a dialog, panel or dock owns the keyboard.
 	const pageOwns = useIsPageOwner()
@@ -138,24 +138,27 @@ export function SkillsPanel(props: {
 			return
 		}
 		if (pending().size > 0) {
-			// The reference's ESC-with-unsaved-changes confirm.
+			// The reference's ESC-with-unsaved-changes confirm, now through the
+			// PanelKit confirm layer (A-2/A-3) with the pending skill names in the
+			// message. `scrim: false` keeps this inline page panel visible behind
+			// the confirm (the panel is not itself a PanelKit stack layer).
 			const count = pending().size
-			dialog.replace(
-				() => (
-					<DialogConfirm
-						title={count === 1 ? t("panel.skills.dialog.discardTitleOne") : t("panel.skills.dialog.discardTitleMany", { count: String(count) })}
-						message={t("panel.skills.dialog.discardMessage")}
-						label={{ confirm: t("panel.skills.dialog.discardConfirm"), cancel: t("panel.skills.dialog.keepEditing") }}
-						onConfirm={() => {
-							setPending(new Map())
-							setOpen(false)
-							setTimeout(() => props.onClosed?.(), 3)
-						}}
-					/>
-				),
-				undefined,
-				{ tone: "warning" },
-			)
+			void panels
+				.confirm({
+					title: count === 1 ? t("panel.skills.dialog.discardTitleOne") : t("panel.skills.dialog.discardTitleMany", { count: String(count) }),
+					message: buildSkillsDiscardMessage(pending()),
+					confirmLabel: t("panel.skills.dialog.discardConfirm"),
+					cancelLabel: t("panel.skills.dialog.keepEditing"),
+					tone: "warning",
+					destructive: true,
+					scrim: false,
+				})
+				.then((discard) => {
+					if (!discard) return
+					setPending(new Map())
+					setOpen(false)
+					setTimeout(() => props.onClosed?.(), 3)
+				})
 			return
 		}
 		setOpen(false)

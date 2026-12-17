@@ -344,3 +344,40 @@ export async function ensureCuratedDir(curatedDir: string): Promise<void> {
 		// Directory exists or could not be created — the apply reports it.
 	}
 }
+
+
+/** Maximum pending skill rows shown in the discard confirm (A-3). */
+export const SKILLS_DISCARD_MAX_ROWS = 6
+
+/**
+ * Discard-confirm body lines for the pending install/uninstall batch: one
+ * `action: name` line per pending skill, capped with an "N more" line. The
+ * opaque backdrop hides the panel list, so the confirm carries the names.
+ */
+export function formatPendingSkillChanges(
+	pending: ReadonlyMap<string, boolean>,
+	maxRows: number = SKILLS_DISCARD_MAX_ROWS,
+): string[] {
+	const entries = [...pending.entries()]
+	const limit = Math.max(1, Math.floor(maxRows))
+	const lines = entries
+		.slice(0, limit)
+		.map(([name, install]) =>
+			t("panel.skills.dialog.pendingLine", {
+				action: install ? t("panel.skills.dialog.pendingInstall") : t("panel.skills.dialog.pendingUninstall"),
+				name,
+			}),
+		)
+	if (entries.length > limit) {
+		lines.push(t("panel.skills.dialog.pendingMore", { count: String(entries.length - limit) }))
+	}
+	return lines
+}
+
+/** Full discard-confirm message: the base sentence plus the pending skill names. */
+export function buildSkillsDiscardMessage(
+	pending: ReadonlyMap<string, boolean>,
+	maxRows: number = SKILLS_DISCARD_MAX_ROWS,
+): string {
+	return [t("panel.skills.dialog.discardMessage"), ...formatPendingSkillChanges(pending, maxRows)].join("\n")
+}

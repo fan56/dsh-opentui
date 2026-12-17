@@ -8,11 +8,14 @@
 import { beforeAll, describe, expect, test } from "bun:test"
 import { mkdtemp, mkdir, writeFile, symlink, rm, readFile, chmod } from "node:fs/promises"
 import { existsSync, lstatSync } from "node:fs"
+import { readFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import {
 	applyOneSkillChange,
+	buildSkillsDiscardMessage,
 	ensureCuratedDir,
+	formatPendingSkillChanges,
 	filterSkillRows,
 	installSkillSymlink,
 	scanAvailableSkills,
@@ -328,5 +331,36 @@ describe("/skills command wiring", () => {
 			},
 		)
 		expect(typeof deps.openSkills).toBe("function")
+	})
+})
+
+
+describe("A-3: /skills discard confirm carries pending skill names", () => {
+	test("formatPendingSkillChanges lists install/uninstall names and caps with N more", () => {
+		const pending = new Map<string, boolean>([
+			["alpha", true],
+			["beta", false],
+		])
+		expect(formatPendingSkillChanges(pending)).toEqual(["install: alpha", "uninstall: beta"])
+		const many = new Map<string, boolean>(Array.from({ length: 9 }, (_, i) => [`skill-${i}`, i % 2 === 0]))
+		const lines = formatPendingSkillChanges(many)
+		expect(lines.length).toBe(7)
+		expect(lines[6]).toBe("3 more")
+		expect(lines[0]).toContain("skill-0")
+		expect(lines.join("\n")).not.toContain("skill-8")
+		expect(buildSkillsDiscardMessage(pending)).toContain("install: alpha")
+		expect(buildSkillsDiscardMessage(pending)).toContain("uninstall: beta")
+	})
+
+	test("skills-panel confirms through panels.confirm with the list and keeps the inline panel visible", () => {
+		const src = readFileSync(join(import.meta.dir, "..", "src/routes/session/skills-panel.tsx"), "utf8")
+		expect(src).not.toContain("dialog.replace(")
+		expect(src).not.toContain("ui/dialog-confirm")
+		expect(src).not.toContain("<DialogConfirm")
+		expect(src).toMatch(/panels\s*\.confirm\(/)
+		expect(src).toContain("buildSkillsDiscardMessage(pending())")
+		expect(src).toContain("scrim: false")
+		const stack = readFileSync(join(import.meta.dir, "..", "..", "panel-kit", "src/stack.tsx"), "utf8")
+		expect(stack).toContain("options.scrim === false ? { scrim: false }")
 	})
 })
