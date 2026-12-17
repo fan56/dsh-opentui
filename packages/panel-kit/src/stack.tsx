@@ -95,9 +95,72 @@ export function confirmMessageWidth(terminalWidth: number, terminalHeight: numbe
   return Math.max(1, innerWidth - inset * 2)
 }
 
+/** Break-after punctuation matching OpenTUI's word wrap break opportunities. */
+const CONFIRM_WORD_BREAKS = new Set(["-", "/", ".", ",", ":"])
+
+interface ConfirmWrapToken {
+  text: string
+  width: number
+}
+
+function confirmWrapTokens(paragraph: string): ConfirmWrapToken[] {
+  const tokens: ConfirmWrapToken[] = []
+  let buf = ""
+  const flush = () => {
+    if (buf === "") return
+    tokens.push({ text: buf, width: measure(buf) })
+    buf = ""
+  }
+  for (const glyph of graphemes(paragraph)) {
+    if (/\s/.test(glyph)) {
+      flush()
+      tokens.push({ text: glyph, width: Math.max(1, measure(glyph)) })
+      continue
+    }
+    const glyphWidth = measure(glyph)
+    if (glyphWidth >= 2) {
+      // Wide (CJK/emoji) glyphs are individual break points.
+      flush()
+      tokens.push({ text: glyph, width: glyphWidth })
+      continue
+    }
+    buf += glyph
+    if (CONFIRM_WORD_BREAKS.has(glyph)) flush()
+  }
+  flush()
+  return tokens
+}
+
+function confirmWrapHard(token: ConfirmWrapToken, limit: number, lines: string[]): { text: string; width: number } {
+  let chunk = ""
+  let chunkWidth = 0
+  for (const glyph of graphemes(token.text)) {
+    const glyphWidth = Math.max(1, measure(glyph))
+    if (chunk !== "" && chunkWidth + glyphWidth > limit) {
+      lines.push(chunk)
+      chunk = glyph
+      chunkWidth = glyphWidth
+    } else {
+      chunk += glyph
+      chunkWidth += glyphWidth
+    }
+  }
+  return { text: chunk, width: chunkWidth }
+}
+
 /**
- * Greedy word wrap mirroring `<text wrapMode="word">` for frame-height sizing.
- * Long unspaced tokens (CJK paragraphs) are split by measured cell width.
+ * Conservative greedy word wrap mirroring `<text wrapMode="word">` for
+ * frame-height sizing. Rule set (kept in sync with `wrappedLineCount` in
+ * packages/tui-base/src/routes/session/command-families/prune.ts — panel-kit
+ * cannot import tui-base, so the pure function is duplicated verbatim):
+ *  - explicit `\n` paragraphs each cost at least one row;
+ *  - every wide (CJK/emoji) grapheme is its own break point (mixed CJK+ASCII
+ *    without spaces wraps instead of being hard-split as one word);
+ *  - `- / . , :` are break-after points;
+ *  - whitespace runs keep their measured width, including leading and
+ *    consecutive spaces (never collapsed);
+ *  - a single token wider than the row is hard-split by display cells.
+ * Prefer over-counting a row to silently clipping text.
  */
 export function wrapConfirmMessage(message: string, width: number): string[] {
   const limit = Math.max(1, Math.floor(width))
@@ -107,52 +170,43 @@ export function wrapConfirmMessage(message: string, width: number): string[] {
       lines.push("")
       continue
     }
-    const words = paragraph.split(/ +/).filter((word) => word !== "")
-    if (words.length === 0) {
+    const tokens = confirmWrapTokens(paragraph)
+    if (tokens.length === 0) {
       lines.push("")
       continue
     }
     let current = ""
     let currentWidth = 0
-    const pushCurrent = () => {
+    for (const token of tokens) {
+      if (current === "" && currentWidth === 0) {
+        if (token.width <= limit) {
+          current = token.text
+          currentWidth = token.width
+        } else {
+          const placed = confirmWrapHard(token, limit, lines)
+          current = placed.text
+          currentWidth = placed.width
+        }
+        continue
+      }
+      if (currentWidth + token.width <= limit) {
+        current += token.text
+        currentWidth += token.width
+        continue
+      }
       lines.push(current)
       current = ""
       currentWidth = 0
-    }
-    for (const word of words) {
-      const wordWidth = measure(word)
-      if (wordWidth > limit) {
-        if (current !== "") pushCurrent()
-        let chunk = ""
-        let chunkWidth = 0
-        for (const glyph of graphemes(word)) {
-          const glyphWidth = measure(glyph)
-          if (chunk !== "" && chunkWidth + glyphWidth > limit) {
-            lines.push(chunk)
-            chunk = glyph
-            chunkWidth = glyphWidth
-          } else {
-            chunk += glyph
-            chunkWidth += glyphWidth
-          }
-        }
-        current = chunk
-        currentWidth = chunkWidth
-        continue
-      }
-      if (current === "") {
-        current = word
-        currentWidth = wordWidth
-      } else if (currentWidth + 1 + wordWidth <= limit) {
-        current += ` ${word}`
-        currentWidth += 1 + wordWidth
+      if (token.width <= limit) {
+        current = token.text
+        currentWidth = token.width
       } else {
-        pushCurrent()
-        current = word
-        currentWidth = wordWidth
+        const placed = confirmWrapHard(token, limit, lines)
+        current = placed.text
+        currentWidth = placed.width
       }
     }
-    if (current !== "") pushCurrent()
+    lines.push(current)
   }
   return lines
 }
