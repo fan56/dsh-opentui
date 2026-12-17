@@ -301,3 +301,38 @@ export function formatRestoreListRows(list: SessionPruneRestoreList): string[] {
 	}
 	return rows
 }
+
+
+export interface RestoreConfirmPreview {
+	/** Description/header line under the picker title: rejected-entry alert + columns. */
+	headerLine: string
+	/** Picker rows: id + movedAt + size (never a host path). */
+	options: { title: string; value: string; description: string }[]
+}
+
+/**
+ * /prune-restore picker preview (A-5): carries the rejected-entry alert (which
+ * the transcript printed just before the picker opened) and each entry's size
+ * into the dialog itself. Same data discipline as the transcript rows: only
+ * id / movedAt / optional size, never a host path.
+ */
+export function buildRestoreConfirmPreview(list: SessionPruneRestoreList): RestoreConfirmPreview {
+	const header = t("command.pruneRestore.pickHeader")
+	const rejected =
+		list.rejected.length > 0
+			? t("command.pruneRestore.rejected", {
+					count: String(list.rejected.length),
+					codes: [...new Set(list.rejected.map((row) => row.code))].join(", "),
+				})
+			: undefined
+	return {
+		headerLine: rejected === undefined ? header : `${rejected} · ${header}`,
+		options: list.entries.map((entry) => ({
+			title: entry.id,
+			value: entry.id,
+			description: `${new Date(entry.movedAt).toISOString()}  ${
+				entry.size === undefined ? t("command.pruneRestore.unknownSize") : formatPruneBytes(entry.size)
+			}`,
+		})),
+	}
+}

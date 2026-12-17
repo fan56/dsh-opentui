@@ -7,7 +7,7 @@ import { beforeAll, afterAll, describe, expect, test } from "bun:test"
 import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
 import { bundledLocalesDir, loadLocales, setLanguages } from "@dsh-opentui/i18n"
-import { coreCommands, formatRestoreListRows, type SlashCommandContext } from "../src/routes/session/commands"
+import { buildRestoreConfirmPreview, coreCommands, formatRestoreListRows, type SlashCommandContext } from "../src/routes/session/commands"
 import type { SessionSeam } from "../src/seams/session"
 
 beforeAll(() => {
@@ -61,6 +61,50 @@ describe("/prune-restore", () => {
     }, "s-pick")
     await command().run(ctx, "")
     expect(restored).toBe("s-pick")
+    expect(lines.join("\n")).toContain("s-pick")
+  })
+
+  test("A-5: buildRestoreConfirmPreview carries rejected alert and entry sizes, no path", () => {
+    const preview = buildRestoreConfirmPreview({
+      entries: [
+        { id: "s-1", movedAt: Date.UTC(2026, 10, 20), size: 2048 },
+        { id: "s-2", movedAt: Date.UTC(2026, 10, 21) },
+      ],
+      rejected: [{ code: "BAD_MANIFEST", message: "bad" }],
+    })
+    expect(preview.headerLine).toContain("BAD_MANIFEST")
+    expect(preview.headerLine).toContain("1")
+    expect(preview.options[0]).toEqual({
+      title: "s-1",
+      value: "s-1",
+      description: `${new Date(Date.UTC(2026, 10, 20)).toISOString()}  2.0 KB`,
+    })
+    expect(preview.options[1]!.description).toContain("size unknown")
+    expect(JSON.stringify(preview)).not.toContain("/home/")
+  })
+
+  test("A-5: no-arg picker receives the rejected warning and sizes", async () => {
+    const lines: string[] = []
+    let headerLine: string | undefined
+    const options: { title: string; value: string; description?: string }[] = []
+    const ctx = {
+      seam: {
+        listPruneRestore: async () => ({
+          entries: [{ id: "s-pick", movedAt: Date.UTC(2026, 10, 20), size: 1024 }],
+          rejected: [{ code: "STALE", message: "stale" }],
+        }),
+        restorePrune: async (id: string) => ({ id, restored: true, opId: "op" }),
+      } as unknown as SessionSeam,
+      say: (text: string) => lines.push(text),
+      pickOne: async (_title: string, opts: typeof options, header?: string) => {
+        options.push(...opts)
+        headerLine = header
+        return "s-pick"
+      },
+    } as unknown as SlashCommandContext
+    await command().run(ctx, "")
+    expect(headerLine).toContain("STALE")
+    expect(options[0]!.description).toContain("1.0 KB")
     expect(lines.join("\n")).toContain("s-pick")
   })
 

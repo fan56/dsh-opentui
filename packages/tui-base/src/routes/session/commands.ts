@@ -91,6 +91,7 @@ import { exportTargetPath, journalToJSONL } from "./export"
 import {
 	buildPruneConfirmPreview,
 	buildPurgeConfirmPreview,
+	buildRestoreConfirmPreview,
 	formatPrunePlanRows,
 	formatPurgePrepareRows,
 	formatRestoreListRows,
@@ -109,6 +110,7 @@ export {
 	formatRestoreListRows,
 	buildPruneConfirmPreview,
 	buildPurgeConfirmPreview,
+	buildRestoreConfirmPreview,
 	confirmMaxItems,
 	confirmInnerWidth,
 } from "./command-families/prune"
@@ -2512,14 +2514,11 @@ export function coreCommands(): SlashCommand[] {
 							ctx.say(t("command.pruneRestore.promptUnavailable"))
 							return
 						}
+						const preview = buildRestoreConfirmPreview(list)
 						const picked = await ctx.pickOne(
 							t("command.pruneRestore.pickTitle"),
-							list.entries.map((entry) => ({
-								title: entry.id,
-								value: entry.id,
-								description: new Date(entry.movedAt).toISOString(),
-							})),
-							t("command.pruneRestore.pickHeader"),
+							preview.options,
+							preview.headerLine,
 						)
 						if (picked === undefined) {
 							ctx.say(t("command.pruneRestore.cancelled"))
