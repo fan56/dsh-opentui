@@ -596,10 +596,11 @@ check('029-UI third tool-output line preserved on the real pane',
 // FAIL with diagnostics, not a cue to retry.
 const ESC_LAYER_WAIT_MS = 10_000
 // TOOL_L1 is painted only on the transcript layer (asserted above); the
-// panel list row is the list layer. Both predicates are panel-specific and
-// locale-complete: `childRowVisible` matched the session dock's running-child
-// line (`… · round N`) and footer hint even after the panel closed, while the
-// list panel row paints `… · 轮次 N` / `… · rounds N`.
+// panel list row is the list layer. `subagentsPanelRowVisible` is list-row
+// specific (cursor/indent + status glyph + label + 轮次/rounds N), so it
+// stays false on the transcript header (`<label> · 状态 · 轮次 N`) and the
+// dock line (`└─ <label> · <Xs> · round N …`); a transcript layer whose
+// TOOL_L1 scrolled out of view still cannot satisfy listLayerReached.
 const transcriptClosed = (frame: string) => !transcriptLineVisible(frame, TOOL_L1)
 const listLayerReached = (frame: string) =>
   transcriptClosed(frame) && subagentsPanelRowVisible(frame, CHILD_LABEL)

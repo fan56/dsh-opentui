@@ -188,9 +188,10 @@ export function makeCleanup({ killMock, killSession, reapHost, endLog } = {}) {
 }
 
 /**
- * 0.29 Ctrl+G real-UI gates (R6-029 driver). The subagents panel paints one
- * child row as `<label> · <status> · <rounds>` and the transcript layer paints
- * the child's buffered log one line per node (multi-line tool output split).
+ * 0.29 Ctrl+G real-UI gates (R6-029 driver). The subagents LIST panel paints
+ * one child row as `› <status glyph> <label> · 轮次 N · <elapsed>`; the
+ * transcript layer paints a `<label> · <status> · 轮次 N` header plus the
+ * child's buffered log one line per node (multi-line tool output split).
  * These helpers are shared by the driver and any harness self-test so the
  * frame predicates cannot drift from the real viewer rendering.
  */
@@ -200,28 +201,33 @@ export function frameHasAll(frame, needles = []) {
   return needles.every((n) => String(text).includes(String(n)))
 }
 
-/** The Ctrl+G panel shows the child's (case-insensitive) label on a row. */
-export function childRowVisible(frame, label) {
-  return stripAnsi(frame).toLowerCase().includes(String(label).toLowerCase())
-}
-
 /**
- * The subagents LIST panel row format is `<glyph> <label> · 轮次 N[/cap] ·
- * <elapsed>` (zh) / `… · rounds N[/cap] · <elapsed>` (en) — see
- * viewerRowText in subagents-viewer.tsx. The session dock paints a similar
- * line as `└─ <label> · <Xs> · round N` (singular, no `s`), and the footer
- * hint also carries the word 子代理, so the old global label substring
- * (`childRowVisible`) stayed true after the panel closed. Matching label +
- * the pluralized rounds format on ONE line is panel-specific and
- * locale-complete; the panel hint `s 按轮次排序` / `sort by rounds` has no
- * number after the word and cannot match.
+ * The subagents LIST panel paints each child as
+ *   `› ⠋ <label> · 轮次 N · <elapsed>` (zh) / `› ⠋ <label> · rounds N · …` (en)
+ * — cursor prefix `› ` (or two spaces on non-selected rows) + status glyph +
+ * label + the pluralized rounds segment. See renderList / viewerRowText in
+ * subagents-viewer.tsx. This is deliberately narrower than "label + 轮次 N",
+ * because three other surfaces also paint `轮次 N` / `rounds N`:
+ *   - the transcript layer header paints `<label> · 运行中 · 轮次 N · 1.9s`
+ *     (headerText, same i18n key) with NO list cursor+glyph prefix;
+ *   - the session dock paints `└─ <label> · <Xs> · round N …` (singular) and
+ *     may carry a child-text tail that itself contains `rounds N`;
+ *   - the footer hint carries 子代理 and the panel hint `s 按轮次排序` /
+ *     `sort by rounds` has no number after the word.
+ * Only the list row has the glyph-led prefix, so transcript header and dock
+ * rows stay false and listLayerReached cannot be satisfied by a transcript
+ * layer whose TOOL_L1 scrolled out of the 14-row window.
+ * Known limit: external / no-transcript rows render `⠋ ext <label>` without a
+ * rounds segment and do not match (r6-029 uses a local child only).
  */
-export const SUBAGENTS_LIST_ROW_RE = /(?:轮次|rounds)\s*\d+/
+export const SUBAGENTS_LIST_ROW_RE = /^(?:›\s+)?[⠋✓✗⊘?—]\s+.*?·\s*(?:轮次|rounds)\s*\d+/i
 export function subagentsPanelRowVisible(frame, label) {
   const needle = String(label).toLowerCase()
   return stripAnsi(frame).split('\n').some((line) => {
-    const lower = line.toLowerCase()
-    return lower.includes(needle) && SUBAGENTS_LIST_ROW_RE.test(line)
+    // Drop the panel border/indent so the list prefix is at the start of the
+    // visible content (`› ⠋ …` selected, `⠋ …` non-selected).
+    const visible = line.replace(/^[\s│┃]+/, '').replace(/[\s│┃]+$/, '')
+    return visible.toLowerCase().includes(needle) && SUBAGENTS_LIST_ROW_RE.test(visible)
   })
 }
 

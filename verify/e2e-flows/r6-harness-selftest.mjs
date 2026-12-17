@@ -354,22 +354,37 @@ t('r6-029 mock: messageText reads content parts (dsh 0.3.0-rc.1+ wire)', () => {
   assert.equal(messageText(undefined), JSON.stringify(''))
 })
 
-t('r6-029 panel: list row predicate matches the panel row, not the session dock', () => {
-  // frame#17 from the kept evidence: LIST panel with the running child row.
+t('r6-029 panel: list row predicate matches only the list row (not transcript header, dock, footer)', () => {
+  // frame#16/#17 from the kept evidence: LIST panel with the running child row.
   const panelFrame = [
     '  ┃   子代理                                                                                                   esc   ┃',
     '  ┃      › ⠋ agent-1: [Fg] R6-029-Looper · 轮次 1 · 1.9s                                                             ┃',
     '  ┃                                              ↑↓ 选择 · enter 记录 · s 按轮次排序 · shift+k 全部停止 · esc 关闭   ┃',
   ].join('\n')
   assert.equal(subagentsPanelRowVisible(panelFrame, 'r6-029-looper'), true)
+  // non-selected list row has a two-space indent instead of the `› ` cursor.
+  assert.equal(subagentsPanelRowVisible('  ┃        ⠋ agent-1: [Fg] R6-029-Looper · 轮次 1 · 1.9s                                                             ┃', 'r6-029-looper'), true)
+  // en locale list row is matched too; `/i` handles a capitalised Rounds.
+  assert.equal(subagentsPanelRowVisible('› ⠋ r6-029-looper · rounds 1 · 1.9s', 'r6-029-looper'), true)
+  assert.equal(subagentsPanelRowVisible('› ⠋ r6-029-looper · Rounds 1 · 1.9s', 'r6-029-looper'), true)
+  // frame#14/#15: TRANSCRIPT layer header paints `label · status · 轮次 N`
+  // (same i18n key, no list cursor+glyph prefix) — must NOT count as list row.
+  const transcriptFrame = [
+    '  ┃   Subagent 记录                                                                                            esc   ┃',
+    '  ┃      [Fg] R6-029-Looper · 运行中 · 轮次 1 · 1.9s                                                                 ┃',
+    '  ┃      ▶ bash                                                                                                      ┃',
+    '  ┃      ⎿ E2E-029-TOOL-L1                                                                                           ┃',
+  ].join('\n')
+  assert.equal(subagentsPanelRowVisible(transcriptFrame, 'r6-029-looper'), false)
+  assert.equal(subagentsPanelRowVisible('[Fg] R6-029-Looper · running · rounds 1 · 1.9s', 'r6-029-looper'), false)
   // frame#18: panel closed; dock row + footer hint 子代理 still painted.
   const closedFrame = [
     '│└─ agent-1: [fg] r6-029-looper · 2.4s · round 1                                                                       │',
     ' ░░░░░░░▒▒▓🐳░░░ ⌨ enter 插话 · esc 停止 · ctrl+g 子代理活动面板 · ctrl+shift+f 搜索 · pgup/pgdn 滚动 · ctrl+c 打断',
   ].join('\n')
   assert.equal(subagentsPanelRowVisible(closedFrame, 'r6-029-looper'), false)
-  // en locale row is matched too (locale-complete)
-  assert.equal(subagentsPanelRowVisible('› ⠋ r6-029-looper · rounds 1 · 1.9s', 'r6-029-looper'), true)
+  // dock line whose child-text tail happens to contain `rounds N` must not match.
+  assert.equal(subagentsPanelRowVisible('│└─ agent-1: [fg] r6-029-looper · 2.4s · round 1 · finished rounds 2 │', 'r6-029-looper'), false)
   // the panel hint alone has no number after the word and cannot match
   assert.equal(subagentsPanelRowVisible('↑↓ select · enter transcript · s sort by rounds · esc close', 'r6-029-looper'), false)
   // another child's row must not satisfy the target label
