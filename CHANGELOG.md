@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-12-17
+
 ### Changed
 
 - `/plugins` enable/disable, uninstall and install confirmations and the `/subagents` subagent steer prompt now present inside PanelKit instead of via the full-screen opaque Dialog: the three plugin confirmations use the panel-kit confirm layer (`panels.confirm`), so the parent plugin panel stays visible (dimmed) while confirming, and the enable/disable confirmation names the actual action and plugin in both its title and message; the steer prompt opens as a second panel-kit layer with an inline input, so the transcript underneath stays visible (dimmed) instead of being fully covered. Behavior change: `panels.confirm` now sizes its frame to the wrapped message (still 12 rows for short messages, growing with content and capped by terminal height; overflowing messages are truncated with an ellipsis so the button row stays on screen).
