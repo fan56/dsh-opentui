@@ -1,20 +1,20 @@
 {
   "comment": "Per-layer/per-domain serial case-count baseline for scripts/test-parallel.mjs (issue #74). The runner reconciles every non-serial run against it and exits 1 on case-count drift; resolution priority is --baseline <path> > this file > the newest run-dir baseline. Update flow: run 'node scripts/test-parallel.mjs --serial-baseline --tier unit,ft', verify the numbers, then update this file via PR with the serial-run evidence cited in the commit message (docs/testing.md §1.4). Numbers are 'Ran N tests' totals; bun counts skipped tests in N, so skipIf flips on another machine do not shift totals.",
-  "generatedAt": "2026-12-16T12:14:16.479Z",
-  "source": "serial run (mode=serial, N=1) of 'node scripts/test-parallel.mjs --serial-baseline --tier unit,ft' on darwin/arm64, bun 1.4.4, branch fix/opaque-backdrop-cjk-837, worktree run .proof/testpar-01/run-20261216T121416Z, exit 0, totals 3944 cases (pass 3942 / skip 2); unit 3340 (210 files) / ft 604 (75 files). Updated for +1 test in packages/panel-kit/test/stack.test.tsx (covered layer dim coefficients keep pre-#837 values): ft-shell-panelkit 157 -> 158, tier ft 603 -> 604.",
+  "generatedAt": "2026-12-17T03:14:54.203Z",
+  "source": "parallel run of 'node scripts/test-parallel.mjs --tier unit,ft' on darwin/arm64, bun 1.4.4, branch fix/panel-confirm-visible-parent, run .proof/testpar-01/run-20261217T031454Z, exit 0, totals 3950 cases (pass 3948 / skip 2); unit 3342 (210 files) / ft 608 (75 files). Updated for A-2 panel-confirm tests: unit-tui-base 1472 -> 1474 (+2), ft-tui-base-1 165 -> 168 (+3), ft-tui-base-3 180 -> 181 (+1).",
   "selection": { "tiers": ["unit", "ft"], "only": [] },
   "domains": {
     "unit-bridge": { "files": 48, "cases": 589 },
     "unit-shell": { "files": 73, "cases": 1183 },
-    "unit-tui-base": { "files": 81, "cases": 1472 },
+    "unit-tui-base": { "files": 81, "cases": 1474 },
     "unit-misc": { "files": 8, "cases": 96 },
-    "ft-tui-base-1": { "files": 19, "cases": 165 },
+    "ft-tui-base-1": { "files": 19, "cases": 168 },
     "ft-tui-base-2": { "files": 19, "cases": 101 },
-    "ft-tui-base-3": { "files": 19, "cases": 180 },
+    "ft-tui-base-3": { "files": 19, "cases": 181 },
     "ft-shell-panelkit": { "files": 18, "cases": 158 }
   },
   "totals": {
-    "unit": { "files": 210, "cases": 3340 },
-    "ft": { "files": 75, "cases": 604 }
+    "unit": { "files": 210, "cases": 3342 },
+    "ft": { "files": 75, "cases": 608 }
   }
 }

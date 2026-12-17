@@ -43,7 +43,6 @@ import {
 import { Keymap } from "../../context/keymap"
 import { t } from "../../i18n"
 import { useDialog } from "../../ui/dialog"
-import { DialogConfirm } from "../../ui/dialog-confirm"
 import { createSyntaxStyleMemo, useThemeOptional, useThemesOptional } from "../../context/theme"
 import { successColor, warningColor } from "../../skin/semantic"
 import { createPluginWriteConfirm } from "../../seams/session"
@@ -277,7 +276,7 @@ export function installPreviewLine(inspection: Extract<PluginInspection, { statu
  * (plan §5.2 / review §4 item 4): the write OBJECT, its CONSEQUENCE, and an
  * explicit CANCEL item. These pure helpers make each element machine-assertable
  * in a unit test (no dialog/transport needed). Esc=cancel / enter=confirm is
- * DialogConfirm's existing keymap; the modal shows these lines.
+ * the panel-kit confirm layer's keymap; the confirm layer shows these lines.
  */
 export function writeConfirmObject(operation: string, target: string): string {
 	return t("panel.plugins.confirm.object", { operation: t(`panel.plugins.confirm.op.${operation}`), target })
@@ -421,6 +420,45 @@ export function createDegradedMemo(
 // Modal body (rendered inside panel-kit stack)
 // ---------------------------------------------------------------------------
 
+type ToggleConfirm = { name: string; enabled: boolean }
+type RemoveConfirm = { name: string; version: string }
+type InstallConfirm = { spec: string; accepted: Extract<PluginInspection, { status: "accepted" }> }
+
+/**
+ * One panel-kit confirm layer for the panel's writes. panels.confirm opens a
+ * stack layer above this panel; at depth >= 1 the stack paints no scrim on the
+ * confirm layer and dims this panel instead of replacing it, so the plugin
+ * rows stay visible while confirming (opentui #837 / A-2).
+ */
+function PanelConfirm(props: {
+	title: string
+	message: string
+	confirmLabel: string
+	cancelLabel: string
+	onConfirm: () => void
+	onDone: () => void
+}): JSX.Element {
+	const panels = usePanels()
+	let requested = false
+	onMount(() => {
+		if (requested) return
+		requested = true
+		void panels
+			.confirm({
+				title: props.title,
+				message: props.message,
+				confirmLabel: props.confirmLabel,
+				cancelLabel: props.cancelLabel,
+				tone: "warning",
+			})
+			.then((confirmed) => {
+				if (confirmed) props.onConfirm()
+				props.onDone()
+			})
+	})
+	return <box height={0} flexShrink={0} />
+}
+
 function PluginsPanelBody(props: {
 	seam: SessionSeam
 	open: Accessor<boolean>
@@ -454,6 +492,9 @@ function PluginsPanelBody(props: {
 	const [detailLoading, setDetailLoading] = createSignal(false)
 	const [installProgress, setInstallProgress] = createSignal<SeamInstallProgress | undefined>(undefined)
 	const [cancelArmed, setCancelArmed] = createSignal(false)
+	const [toggleConfirm, setToggleConfirm] = createSignal<ToggleConfirm | undefined>(undefined)
+	const [removeConfirm, setRemoveConfirm] = createSignal<RemoveConfirm | undefined>(undefined)
+	const [installConfirm, setInstallConfirm] = createSignal<InstallConfirm | undefined>(undefined)
 
 	let listScroll: ScrollBoxRenderable | undefined
 	let detailScroll: ScrollBoxRenderable | undefined
@@ -582,21 +623,7 @@ function PluginsPanelBody(props: {
 			)
 			return
 		}
-		const name = row.name
-		const enabled = !row.enabled
-		const operation = "setBundleEnabled"
-		dialog.replace(
-			() => (
-				<DialogConfirm
-					title={t("panel.plugins.dialog.actionTitle", { operation: t(`panel.plugins.confirm.op.${operation}`) })}
-					message={`${writeConfirmObject(operation, name)}\n${writeConfirmConsequence(operation)}`}
-					label={{ confirm: t("panel.plugins.dialog.actionConfirm"), cancel: t("panel.plugins.dialog.cancel") }}
-					onConfirm={() => void toggleApply(name, enabled, operation)}
-				/>
-			),
-			undefined,
-			{ tone: "warning" },
-		)
+		setToggleConfirm({ name: row.name, enabled: !row.enabled })
 	}
 
 	async function toggleApply(name: string, enabled: boolean, operation: string) {
@@ -622,21 +649,7 @@ function PluginsPanelBody(props: {
 			flash(t("panel.plugins.status.notRemovable", { name: row.name }), 4000)
 			return
 		}
-		const name = row.name
-		const operation = "removeBundle"
-		const dryRun = t("panel.plugins.dryRun.remove", { name, version: row.version || "?" })
-		dialog.replace(
-			() => (
-				<DialogConfirm
-					title={t("panel.plugins.dialog.uninstallTitle", { name })}
-					message={`${writeConfirmObject(operation, name)}\n${writeConfirmConsequence(operation)}\n${dryRun}`}
-					label={{ confirm: t("panel.plugins.dialog.uninstallConfirm"), cancel: t("panel.plugins.dialog.keep") }}
-					onConfirm={() => void remove(name, operation)}
-				/>
-			),
-			undefined,
-			{ tone: "warning" },
-		)
+		setRemoveConfirm({ name: row.name, version: row.version })
 	}
 
 	async function remove(name: string, operation: string) {
@@ -692,25 +705,7 @@ function PluginsPanelBody(props: {
 			flash(t("panel.plugins.status.cannotInstallRefused", { spec, problem: inspection.problem, reason: inspection.reason }), 8000)
 			return
 		}
-		const accepted = inspection
-		const operation = "installBundle"
-		const dryRun = t("panel.plugins.dryRun.install", { spec: installPreviewLine(accepted) })
-		dialog.replace(
-			() => (
-				<DialogConfirm
-					title={t("panel.plugins.dialog.installTitle")}
-					message={
-						`${writeConfirmObject(operation, installPreviewLine(accepted))}\n` +
-						`${writeConfirmConsequence(operation)}\n${dryRun}` +
-						(accepted.description ? `\n${accepted.description}` : "")
-					}
-					label={{ confirm: t("panel.plugins.dialog.installConfirm"), cancel: t("panel.plugins.dialog.cancel") }}
-					onConfirm={() => void install(spec, operation)}
-				/>
-			),
-			undefined,
-			{ tone: "warning" },
-		)
+		setInstallConfirm({ spec, accepted: inspection })
 	}
 
 	async function install(spec: string, operation: string) {
@@ -1350,6 +1345,51 @@ function PluginsPanelBody(props: {
 				</Show>
 			</PanelBody>
 			<PanelActions hint={t("panel.plugins.hint.footer")} />
+			<Show when={toggleConfirm()}>
+				{(pending) => (
+					<PanelConfirm
+						title={
+							pending().enabled
+								? t("panel.plugins.dialog.enableTitle", { name: pending().name })
+								: t("panel.plugins.dialog.disableTitle", { name: pending().name })
+						}
+						message={`${writeConfirmObject("setBundleEnabled", pending().name)}\n${writeConfirmConsequence("setBundleEnabled")}`}
+						confirmLabel={t("panel.plugins.dialog.actionConfirm")}
+						cancelLabel={t("panel.plugins.dialog.cancel")}
+						onConfirm={() => void toggleApply(pending().name, pending().enabled, "setBundleEnabled")}
+						onDone={() => setToggleConfirm(undefined)}
+					/>
+				)}
+			</Show>
+			<Show when={removeConfirm()}>
+				{(pending) => (
+					<PanelConfirm
+						title={t("panel.plugins.dialog.uninstallTitle", { name: pending().name })}
+						message={`${writeConfirmObject("removeBundle", pending().name)}\n${writeConfirmConsequence("removeBundle")}\n${t("panel.plugins.dryRun.remove", { name: pending().name, version: pending().version || "?" })}`}
+						confirmLabel={t("panel.plugins.dialog.uninstallConfirm")}
+						cancelLabel={t("panel.plugins.dialog.keep")}
+						onConfirm={() => void remove(pending().name, "removeBundle")}
+						onDone={() => setRemoveConfirm(undefined)}
+					/>
+				)}
+			</Show>
+			<Show when={installConfirm()}>
+				{(pending) => (
+					<PanelConfirm
+						title={t("panel.plugins.dialog.installTitle")}
+						message={
+							`${writeConfirmObject("installBundle", installPreviewLine(pending().accepted))}\n` +
+							`${writeConfirmConsequence("installBundle")}\n` +
+							`${t("panel.plugins.dryRun.install", { spec: installPreviewLine(pending().accepted) })}` +
+							(pending().accepted.description ? `\n${pending().accepted.description}` : "")
+						}
+						confirmLabel={t("panel.plugins.dialog.installConfirm")}
+						cancelLabel={t("panel.plugins.dialog.cancel")}
+						onConfirm={() => void install(pending().spec, "installBundle")}
+						onDone={() => setInstallConfirm(undefined)}
+					/>
+				)}
+			</Show>
 		</box>
 	)
 }
