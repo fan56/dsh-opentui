@@ -405,4 +405,155 @@ describe("prune confirm dialog under opaque backdrop (A-1)", () => {
 			setLanguages(languages, "en")
 		}
 	})
+
+	test("long rejected code list at 80x24 wraps inside the budget and keeps bottom border + input", async () => {
+		const prepared = {
+			...TALL_PREPARED,
+			rejected: [
+				{ code: "MANIFEST_CHECKSUM_MISMATCH", message: "x" },
+				{ code: "SESSION_DIRECTORY_UNREADABLE", message: "x" },
+				{ code: "STALE_LOCK_FILE", message: "x" },
+				{ code: "HEADER_ROUNDTRIP_MISMATCH", message: "x" },
+				{ code: "SIZE_LIMIT_EXCEEDED", message: "x" },
+			],
+		}
+		const details = buildPurgeConfirmPreview(prepared as any, 24, 80)
+		expect(details.note).toBeDefined()
+		expect(details.items.length).toBeGreaterThanOrEqual(1)
+		const setup = await renderConfirm(
+			80,
+			24,
+			"en",
+			t("command.prunePurge.confirmTitle"),
+			t("command.prunePurge.confirmPlaceholder"),
+			details,
+		)
+		try {
+			const frame = setup.captureCharFrame()
+			expect(frame).toContain("┗")
+			expect(frame).toContain("type purge")
+			expect(frame).toContain(t("command.prunePurge.confirmWarning"))
+			// The wrapped rejected note is present in the frame.
+			expect(frame).toContain("MANIFEST_CHECKSUM_MISMATCH")
+			expect(frame).toContain("SESSION_DIRECTORY_UNREADABLE")
+			expect(frame).toContain("SIZE_LIMIT_EXCEEDED")
+			const backdrop = backdropNode(setup, 80, 24)
+			expect(backdrop!.backgroundColor!.toInts()).toEqual([0, 0, 0, 255])
+		} finally {
+			await setup.dispose()
+		}
+	})
+
+	test("/prune at 16 rows keeps summary + too-short notice on screen (not a silent blind confirm)", async () => {
+		const details = buildPruneConfirmPreview(TALL_PLAN as any, new Map(), new Map(), 16, 80)
+		expect(details.items).toEqual([])
+		const summary = t("command.prune.confirmSummary", {
+			prune: "10", reclaim: "0 B", skip: "1", retention: "90",
+		})
+		const notice = t("command.prune.confirmShort", { count: "10", days: "365.0" })
+		const setup = await renderConfirm(
+			80,
+			16,
+			"en",
+			t("command.prune.confirmTitle"),
+			t("command.prune.confirmPlaceholder"),
+			details,
+		)
+		try {
+			const frame = setup.captureCharFrame()
+			expect(frame).toContain(summary)
+			expect(frame).toContain(notice)
+			expect(frame).toContain("365.0")
+			expect(frame).toContain("type prune")
+			expect(frame).toContain("┗")
+			const backdrop = backdropNode(setup, 80, 16)
+			expect(backdrop!.backgroundColor!.toInts()).toEqual([0, 0, 0, 255])
+		} finally {
+			await setup.dispose()
+		}
+	})
+
+	test("/prune-purge at 18 rows keeps warning, summary + too-short notice on screen", async () => {
+		const details = buildPurgeConfirmPreview(TALL_PREPARED as any, 18, 80)
+		expect(details.items).toEqual([])
+		const notice = t("command.prunePurge.confirmShort", { count: "10", days: "30.0" })
+		const setup = await renderConfirm(
+			80,
+			18,
+			"en",
+			t("command.prunePurge.confirmTitle"),
+			t("command.prunePurge.confirmPlaceholder"),
+			details,
+		)
+		try {
+			const frame = setup.captureCharFrame()
+			expect(frame).toContain(t("command.prunePurge.confirmWarning"))
+			expect(frame).toContain(t("command.prunePurge.confirmSummary", { count: "10" }))
+			expect(frame).toContain(notice)
+			expect(frame).toContain("type purge")
+			expect(frame).toContain("┗")
+			const backdrop = backdropNode(setup, 80, 18)
+			expect(backdrop!.backgroundColor!.toInts()).toEqual([0, 0, 0, 255])
+		} finally {
+			await setup.dispose()
+		}
+	})
+
+	test("full-list budget follows Dialog padding for 18, 22, 23 and 26 row terminals", async () => {
+		for (const height of [18, 22, 23, 26]) {
+			const details = buildPruneConfirmPreview(TALL_PLAN as any, new Map(), new Map(), height, 80)
+			const setup = await renderConfirm(
+				80,
+				height,
+				"en",
+				t("command.prune.confirmTitle"),
+				t("command.prune.confirmPlaceholder"),
+				details,
+			)
+			try {
+				const frame = setup.captureCharFrame()
+				expect(frame, `height ${height}: bottom border`).toContain("┗")
+				expect(frame, `height ${height}: input`).toContain("type prune")
+				expect(frame, `height ${height}: oldest candidate`).toContain("e2e-prune-old-a")
+			} finally {
+				await setup.dispose()
+			}
+		}
+	})
+
+	test("60-column terminal keeps the complete 36-char id on one row", async () => {
+		const uuid = "12345678-1234-1234-1234-123456789abc"
+		const plan = {
+			...TALL_PLAN,
+			entries: [{ sessionId: uuid, decision: "prune", ageDays: 365, location: "/host/sessions/u" }],
+			counts: { prune: 1, skip: 0, byReason: {} },
+		}
+		const details = buildPruneConfirmPreview(
+			plan as any,
+			new Map([[uuid, 2048]]),
+			new Map([[uuid, "Long narrow-terminal session title"]]),
+			34,
+			60,
+		)
+		expect(details.items[0]!.id).toBe(uuid)
+		const setup = await renderConfirm(
+			60,
+			34,
+			"en",
+			t("command.prune.confirmTitle"),
+			t("command.prune.confirmPlaceholder"),
+			details,
+		)
+		try {
+			const frame = setup.captureCharFrame()
+			const line = assertInsideDialog(frame, uuid)
+			expect(line).toContain("365.0")
+			expect(line).not.toContain("…")
+			expect(frame).toContain("type prune")
+			const backdrop = backdropNode(setup, 60, 34)
+			expect(backdrop!.backgroundColor!.toInts()).toEqual([0, 0, 0, 255])
+		} finally {
+			await setup.dispose()
+		}
+	})
 })

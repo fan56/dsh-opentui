@@ -2679,8 +2679,66 @@ describe("retention UI — /prune and /prune-purge", () => {
 		expect(tall.items[0]!.meta).toContain("112.0")
 		expect(tall.overflow).toBe(t("command.prune.confirmMore", { count: "5" }))
 		const short = buildPruneConfirmPreview(plan as any, new Map(), new Map(), 18, 120)
-		expect(short.items).toHaveLength(2)
-		expect(short.overflow).toBe(t("command.prune.confirmMore", { count: "11" }))
+		// 18 rows: budget = 18 - round(18/4) - 10 = 3; summary + 1 item + overflow.
+		expect(short.items).toHaveLength(1)
+		expect(short.overflow).toBe(t("command.prune.confirmMore", { count: "12" }))
+	})
+
+	test("height budget counts wrapped lines and never degrades to a silent blind confirm", () => {
+		const entries = Array.from({ length: 10 }, (_, i) => ({
+			sessionId: `s-${String(i).padStart(2, "0")}`,
+			decision: "prune" as const,
+			ageDays: 100 + i,
+		}))
+		const plan = { ...PLAN, entries, counts: { prune: entries.length, skip: 0, byReason: {} } }
+		// 16 rows: budget = 16 - round(16/4) - 10 = 2 -> summary + short notice, no items.
+		const tinyPrune = buildPruneConfirmPreview(plan as any, new Map(), new Map(), 16, 80)
+		expect(tinyPrune.items).toEqual([])
+		expect(tinyPrune.summary).toBe(t("command.prune.confirmSummary", {
+			prune: "10", reclaim: "0 B", skip: "0", retention: "90",
+		}))
+		expect(tinyPrune.overflow).toBe(t("command.prune.confirmShort", { count: "10", days: "109.0" }))
+		// 18-row /prune-purge with rejected entries: budget = 18 - round(18/4) - 10 = 3.
+		const purge = buildPurgeConfirmPreview({
+			opId: "op",
+			token: "tok",
+			candidates: entries.map((e, i) => ({ id: `trashed-${String(i).padStart(2, "0")}`, ageDays: 30 + i, appliedAt: i })),
+			rejected: [{ code: "FRESH", message: "x" }],
+		} as any, 18, 80)
+		expect(purge.items).toEqual([])
+		expect(purge.warning).toBe(t("command.prunePurge.confirmWarning"))
+		expect(purge.summary).toBe(t("command.prunePurge.confirmSummary", { count: "10" }))
+		expect(purge.overflow).toBe(t("command.prunePurge.confirmShort", { count: "10", days: "39.0" }))
+	})
+
+	test("narrow terminals keep the complete id: drop title/size first, then stack or wrap the id", () => {
+		const id = "12345678-1234-1234-1234-123456789abc"
+		const plan = {
+			...PLAN,
+			entries: [{ sessionId: id, decision: "prune", ageDays: 365 }],
+			counts: { prune: 1, skip: 0, byReason: {} },
+		}
+		const titles = new Map([[id, "Very long session title that must be dropped"]])
+		const sizes = new Map([[id, 2048]])
+		// 60 cols -> inner width 50: id(36) + days(5) fits, size + title are dropped.
+		const at60 = buildPruneConfirmPreview(plan as any, sizes, titles, 34, 60)
+		expect(at60.items[0]!.id).toBe(id)
+		expect(at60.items[0]!.meta).toBe("365.0")
+		expect(at60.items[0]!.title).toBeUndefined()
+		expect(at60.items[0]!.stacked).toBeUndefined()
+		// 44 cols -> inner width 34 < id width 36: id wraps whole, days below.
+		const at44 = buildPruneConfirmPreview(plan as any, sizes, titles, 34, 44)
+		expect(at44.items[0]!.id).toBe(id)
+		expect(at44.items[0]!.meta).toBe("365.0")
+		expect(at44.items[0]!.title).toBeUndefined()
+		expect(at44.items[0]!.stacked).toBe(true)
+		expect(at44.items[0]!.wrapId).toBe(true)
+		// 46 cols -> inner width 36: id fits its own line, days stack below.
+		const at46 = buildPruneConfirmPreview(plan as any, sizes, titles, 34, 46)
+		expect(at46.items[0]!.id).toBe(id)
+		expect(at46.items[0]!.meta).toBe("365.0")
+		expect(at46.items[0]!.stacked).toBe(true)
+		expect(at46.items[0]!.wrapId).toBeUndefined()
 	})
 
 	test("confirm preview truncates wide titles by display width without touching id or days", () => {
@@ -2819,9 +2877,11 @@ describe("retention UI — /prune and /prune-purge", () => {
 		const keys = [
 			"command.prune.confirmSummary",
 			"command.prune.confirmMore",
+			"command.prune.confirmShort",
 			"command.prunePurge.confirmWarning",
 			"command.prunePurge.confirmSummary",
 			"command.prunePurge.confirmMore",
+			"command.prunePurge.confirmShort",
 		]
 		for (const key of keys) {
 			expect(typeof en[key]).toBe("string")

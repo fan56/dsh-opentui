@@ -22,6 +22,7 @@ import { useClipboard } from "../context/clipboard"
 import { useConfig, useNewDesigns } from "../config"
 import { copy, copyOnSelectEnabled, copyOnSelectRelease } from "../util/selection"
 import { focusedBorderColor, warningColor } from "../skin/semantic"
+import { dialogPaddingTop } from "./dialog-metrics"
 
 export type DialogSize = "medium" | "large" | "xlarge"
 
@@ -101,7 +102,7 @@ export function Dialog(
           justifyContent={props.centered ? "center" : undefined}
           position="absolute"
           zIndex={3100}
-          paddingTop={props.centered ? 0 : dimensions().height / 4}
+          paddingTop={props.centered ? 0 : dialogPaddingTop(dimensions().height)}
           left={0}
           top={0}
           // Opaque backdrop: opentui #837 (unfixed in 0.8.1) blanks wide glyphs

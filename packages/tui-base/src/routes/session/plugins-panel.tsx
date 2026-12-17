@@ -1353,7 +1353,7 @@ function PluginsPanelBody(props: {
 								? t("panel.plugins.dialog.enableTitle", { name: pending().name })
 								: t("panel.plugins.dialog.disableTitle", { name: pending().name })
 						}
-						message={`${writeConfirmObject("setBundleEnabled", pending().name)}\n${writeConfirmConsequence("setBundleEnabled")}`}
+						message={`${writeConfirmObject(pending().enabled ? "enableBundle" : "disableBundle", pending().name)}\n${writeConfirmConsequence("setBundleEnabled")}`}
 						confirmLabel={t("panel.plugins.dialog.actionConfirm")}
 						cancelLabel={t("panel.plugins.dialog.cancel")}
 						onConfirm={() => void toggleApply(pending().name, pending().enabled, "setBundleEnabled")}
