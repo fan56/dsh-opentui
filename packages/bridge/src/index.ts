@@ -51,6 +51,12 @@ import z from '@deepseek-ai/schemastery'
 // ADR-0011 T3 — ask channel wiring. The registry shape/validators are T1/T2;
 // this module only connects them to dispatch + turn/session lifecycle.
 import { ASK_FRAME_TYPES, validateAskResponse } from './ask-frames'
+import {
+  APPEND_PLUGIN_RECORD_PACKAGES,
+  createMissingAppendPluginRecordWarn,
+  resolveAppendPluginRecordFrom,
+  type AppendPluginRecordFn,
+} from './append-plugin-record'
 import type { AskOutcome, AskRequestPayload, AskResponseParams, AskSettledPayload } from './ask-frames'
 import { AskRegistry, DEFAULT_MAX_ASK_WAIT_MS } from './ask-registry'
 // ADR-0011 T7 — redacted decision journal + session-scoped permission summary.
@@ -2001,6 +2007,8 @@ async function withHostApplyLock<T>(
  *   would create an UNKNOWN REQUIRED event and make resume refuse to reconstruct.
  * - `src/index.ts:498-504,919-946` exports `appendPluginRecord(session, type,
  *   data)`, which commits exactly such an ignorable record with the next seq.
+ *   dsh 0.3.0-rc.1 moved that export to `@deepseek-ai/dsh-session-store`
+ *   (`src/index.ts:156`); both packages are probed, new owner first.
  * - The live Session is reached through the answerer's `req.agent.session`
  *   (dsh-user-approval/src/index.ts:243 uses the same object for its own
  *   `approval/asked` / `approval/decided` audit events).
@@ -2011,7 +2019,6 @@ async function withHostApplyLock<T>(
  * host-version probe's pattern (readHostVersion above); it is contained here so
  * a host without the package degrades to "no journal write", never a crash.
  */
-type AppendPluginRecordFn = (session: unknown, type: string, data: unknown) => unknown
 let cachedAppendPluginRecord: AppendPluginRecordFn | undefined
 let appendPluginRecordResolved = false
 function resolveAppendPluginRecord(): AppendPluginRecordFn | undefined {
@@ -2020,22 +2027,26 @@ function resolveAppendPluginRecord(): AppendPluginRecordFn | undefined {
   // Resolution roots, in order:
   // 1. this bundle (dev / hoisted workspace installs);
   // 2. the running `dsh` bin — the shipped bridge lives in a profile with NO
-  //    @deepseek-ai peer closure of its own, but the host always carries
-  //    dsh-session (verified rc.4: appendPluginRecord is exported there).
+  //    @deepseek-ai peer closure of its own, but the host always carries the
+  //    session packages (0.3.0-rc.1: appendPluginRecord lives in dsh-session-store).
   const roots: string[] = [import.meta.url]
   if (process.argv[1]) {
     try { roots.push(realpathSync(process.argv[1])) } catch { /* not a path */ }
   }
-  for (const root of roots) {
-    try {
-      const req = createRequire(root)
-      const mod = req('@deepseek-ai/dsh-session') as Record<string, unknown>
-      if (typeof mod.appendPluginRecord === 'function') {
-        cachedAppendPluginRecord = mod.appendPluginRecord as AppendPluginRecordFn
-        break
+  // Package-first so a new-owner export always beats a legacy package found
+  // in an earlier resolution root.
+  for (const specifier of APPEND_PLUGIN_RECORD_PACKAGES) {
+    for (const root of roots) {
+      try {
+        const req = createRequire(root)
+        const mod = req(specifier) as Record<string, unknown>
+        if (typeof mod.appendPluginRecord === 'function') {
+          cachedAppendPluginRecord = mod.appendPluginRecord as AppendPluginRecordFn
+          return cachedAppendPluginRecord
+        }
+      } catch {
+        /* package missing in this root: try the next root */
       }
-    } catch {
-      /* try the next root */
     }
   }
   return cachedAppendPluginRecord
@@ -3303,12 +3314,13 @@ export function apply(ctx: BridgeContext, config: unknown): unknown {
    *  ignorable `plugin:` record. The registry hands us an allowlisted event, so
    *  no tool arguments / prompts / custom answer text can reach the log here.
    *  Containment: a journal failure is a warning, never a changed verdict. */
+  const warnMissingAppendPluginRecord = createMissingAppendPluginRecordWarn(logger)
   function writeAskJournal(event: AskJournalEvent): void {
     const session = binding?.handle.agent.session
     if (session === undefined) return
     const append = resolveAppendPluginRecord()
     if (append === undefined) {
-      logger.debug('[dsh-opentui-bridge] ask journal writer unavailable; event %s not persisted', event.eventId)
+      warnMissingAppendPluginRecord(event.eventId)
       return
     }
     const type = askPluginRecordType(event.kind)
