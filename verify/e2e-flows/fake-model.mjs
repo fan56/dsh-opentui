@@ -23,13 +23,16 @@
 //   E2E_LONG       — a multi-line reply that fills the transcript (scroll probes)
 //   E2E_TODO       — first request: one real todo_write-family tool_call;
 //                    after the tool message round-trips: `E2E-TODO-DONE`
-//   anything else  — `E2E-ACK:<last user line>` (stray/title/probe traffic)
+//   anything else  — `E2E-ACK:<last user text>` with whitespace collapsed to
+//                    single spaces, trimmed, first 80 chars (stray/title/probe
+//                    traffic)
 //
 // Tool arguments are calibrated from the `tools` array the HOST sends; the
 // scheme is real (a call the agent loop executes), not a canned transcript
 // row. The tool name is discovered, never guessed.
 import { createServer } from 'node:http'
 import { appendFileSync } from 'node:fs'
+import { messageText } from './r6-harness-lib.mjs'
 
 const arg = (name, def) => {
   const i = process.argv.indexOf(`--${name}`)
@@ -102,29 +105,28 @@ const streamToolCall = (res, id, model, call, { intervalMs = 40 } = {}) => {
   return streamParts(res, id, model, parts, intervalMs)
 }
 
-// dsh 0.3.0-rc.1+ sends user content as content parts
-// (`[{ type: 'text', text: '…' }]`). Join the text parts back into plain text
-// so marker matching and the generic `E2E-ACK:<last user line>` keep their
-// documented shape. Content without text parts falls back to JSON.stringify so
-// logs still show the raw payload rather than an empty string.
-const messageText = (m) => {
-  const content = m?.content
-  if (typeof content === 'string') return content
-  if (Array.isArray(content)) {
-    const text = content
-      .filter((p) => p?.type === 'text' && typeof p.text === 'string')
-      .map((p) => p.text)
-      .join('\n')
-    if (text) return text
-  }
-  return JSON.stringify(content ?? '')
-}
-
 const lastUserText = (messages = []) => {
   for (let i = messages.length - 1; i >= 0; i--) {
     if (messages[i]?.role === 'user') return messageText(messages[i])
   }
   return ''
+}
+
+/**
+ * Raw content shape of the last user message: 'parts' for the content-part
+ * array dsh 0.3.0-rc.1+ sends, 'string' for the older plain-text wire. Logged
+ * per request so the next host wire-shape change is visible at a glance
+ * ('other' / 'none' keep an unexpected or missing payload honest).
+ */
+const contentShapeOf = (messages = []) => {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i]
+    if (m?.role !== 'user') continue
+    if (Array.isArray(m.content)) return 'parts'
+    if (typeof m.content === 'string') return 'string'
+    return 'other'
+  }
+  return 'none'
 }
 
 /** The last user message that carries one of our markers. */
@@ -187,6 +189,7 @@ const server = createServer((req, res) => {
     const phase = isTitleReq ? 'title' : marker?.key ?? 'ack'
     logReq({
       t: Date.now(), phase, prompt: prompt.slice(0, 200), stream: payload.stream !== false,
+      contentShape: contentShapeOf(messages),
       toolNames, hasToolResult, msgs: messages.length,
       marker: marker?.text.slice(0, 200),
     })
