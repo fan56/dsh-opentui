@@ -544,3 +544,51 @@ export function formatRestoreListRows(list: SessionPruneRestoreList): string[] {
 	}
 	return rows
 }
+
+
+export interface RestoreConfirmPreview {
+	/** Description/header line under the picker title: rejected-entry alert + columns. */
+	headerLine: string
+	/** Picker rows: complete UUID as the title; short date/time + size stacked below. */
+	options: { title: string; value: string; details: string[] }[]
+}
+
+/** Compact trashed time for the details line: `YYYY-MM-DD HH:mm` (24-col ISO would crowd the 60-col picker). */
+function restoreMovedAtLabel(movedAt: number): string {
+	const date = new Date(movedAt)
+	if (!Number.isFinite(date.getTime())) return ""
+	const iso = date.toISOString()
+	return `${iso.slice(0, 10)} ${iso.slice(11, 16)}`
+}
+
+/**
+ * /prune-restore picker preview (A-5): carries the rejected-entry alert (which
+ * the transcript printed just before the picker opened) and each entry's size
+ * + trashed time into the dialog itself. The id stays complete as the row
+ * title; the meta line renders on its own row (`details`) so the size is
+ * never clipped beside a 36-col UUID in the medium picker. Same data
+ * discipline as the transcript rows: only id / movedAt / optional size, never
+ * a host path.
+ */
+export function buildRestoreConfirmPreview(list: SessionPruneRestoreList): RestoreConfirmPreview {
+	const header = t("command.pruneRestore.pickHeader")
+	const rejected =
+		list.rejected.length > 0
+			? t("command.pruneRestore.rejected", {
+					count: String(list.rejected.length),
+					codes: [...new Set(list.rejected.map((row) => row.code))].join(", "),
+				})
+			: undefined
+	return {
+		headerLine: rejected === undefined ? header : `${rejected} · ${header}`,
+		options: list.entries.map((entry) => {
+			const size = entry.size === undefined ? t("command.pruneRestore.unknownSize") : formatPruneBytes(entry.size)
+			const when = restoreMovedAtLabel(entry.movedAt)
+			return {
+				title: entry.id,
+				value: entry.id,
+				details: [when === "" ? size : `${when}  ${size}`],
+			}
+		}),
+	}
+}

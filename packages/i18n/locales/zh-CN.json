@@ -152,6 +152,7 @@
   "command.goals.edited": "目标已更新",
   "command.goals.updated": "目标 {op} 已应用",
   "command.goals.failed": "目标变更失败",
+  "command.goals.confirm.objective": "目标：{text}",
   "command.skills.description": "管理 skills（打开面板）",
   "command.skills.unavailable": "本会话中 /skills 不可用",
   "command.search.description": "全文搜索已存储的会话",
@@ -198,6 +199,11 @@
   "command.preset.unavailable": "本会话中 /preset 不可用",
   "command.preset.none": "没有可用的 agent preset",
   "command.preset.noOther": "没有其他 preset 可切换",
+  "command.preset.pickTitle": "选择 agent preset",
+  "command.preset.current": "当前",
+  "command.preset.confirmTitle": "切换到 preset {name}？",
+  "command.preset.confirmSwitch": "切换到 {name}",
+  "command.preset.confirmCancel": "取消",
   "command.language.description": "切换语言（打开选择器；立即生效）",
   "command.language.pickTitle": "选择语言",
   "command.language.current": "当前",
@@ -598,6 +604,10 @@
   "panel.skills.error.vanished": "skill 源已消失：\"{src}\"",
   "panel.skills.error.vanishedCode": "skill 源已消失：\"{src}\"（{code}）",
   "panel.skills.error.overwriteNotSymlink": "拒绝覆盖 \"{dest}\"：不是 symlink",
+  "panel.skills.dialog.pendingLine": "{action}：{name}",
+  "panel.skills.dialog.pendingInstall": "安装",
+  "panel.skills.dialog.pendingUninstall": "卸载",
+  "panel.skills.dialog.pendingMore": "另有 {count} 个",
   "panel.skills.error.differentSource": "已从其他来源安装：\"{dest}\" 指向 \"{destReal}\"，期望 \"{srcReal}\"",
   "panel.skills.error.installNotFound": "无法安装：\"{dir}\" 中找不到 skill",
   "panel.skills.error.installFailed": "无法安装：{error}",
@@ -1350,5 +1360,6 @@
   "settings.note.appendSystemRestart": "关闭=新建与恢复的会话都不再注入 $DSH_HOME/APPEND_SYSTEM.md；重启 host 后生效",
   "transcript.injected.folded": "ⓘ {label} · {lines} 行",
   "transcript.injected.expand": "点击展开",
-  "transcript.injected.toggle": "展开或折叠最新的注入行"
+  "transcript.injected.toggle": "展开或折叠最新的注入行",
+  "dialog.select.terminalTooShort": "终端太矮，放大后才能显示列表"
 }

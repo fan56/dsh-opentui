@@ -835,6 +835,126 @@ describe("/login real provider directory (W2-4)", () => {
 		expect(lines2.some((l) => /directory unavailable|built-in provider/i.test(l))).toBe(true)
 	})
 
+	test("A-5: directory-degraded warning is inlined into the third-party picker description", async () => {
+		const face = new RecordingLoginFace()
+		const headers: (string | undefined)[] = []
+		const seam = {
+			login: face,
+			providerDirectory: {
+				registered: async () => { throw new Error("UNSUPPORTED") },
+				configurable: async () => { throw new Error("UNSUPPORTED") },
+			},
+		} as unknown as SessionSeam
+		const ctx = {
+			seam,
+			say: () => {},
+			promptText: async () => undefined,
+			pickOne: async (_title: string, _options: unknown, headerLine?: string) => {
+				headers.push(headerLine)
+				return headers.length === 1 ? "third-party" : undefined
+			},
+		} as unknown as SlashCommandContext
+		const command = coreCommands().find((c) => c.name === "/login")!
+		await command.run(ctx, "")
+		expect(headers[0]).toBeUndefined()
+		expect(headers[1]).toMatch(/directory unavailable|built-in provider/i)
+	})
+
+	test("normal directory: third-party picker headerLine stays undefined (no inlined warning, no extra rows)", async () => {
+		const face = new RecordingLoginFace()
+		const lines: string[] = []
+		const headers: (string | undefined)[] = []
+		const seam = {
+			login: face,
+			providerDirectory: {
+				registered: async () => [{ id: "real-one", name: "Real One" }],
+				configurable: async () => [{ provider: "real-two", displayName: "Real Two" }],
+			},
+		} as unknown as SessionSeam
+		const ctx = {
+			seam,
+			say: (text: string) => lines.push(text),
+			promptText: async () => undefined,
+			pickOne: async (_title: string, _options: unknown, headerLine?: string) => {
+				headers.push(headerLine)
+				return headers.length === 1 ? "third-party" : undefined
+			},
+		} as unknown as SlashCommandContext
+		await coreCommands().find((c) => c.name === "/login")!.run(ctx, "")
+		expect(headers[0]).toBeUndefined()
+		expect(headers[1]).toBeUndefined()
+		expect(lines).toEqual([])
+	})
+
+	test("partial directory: directoryPartial warning is inlined into the third-party picker", async () => {
+		const face = new RecordingLoginFace()
+		const lines: string[] = []
+		const headers: (string | undefined)[] = []
+		const seam = {
+			login: face,
+			providerDirectory: {
+				registered: async () => [{ id: "real-one", name: "Real One" }],
+				configurable: async () => { throw new Error("UNSUPPORTED") },
+			},
+		} as unknown as SessionSeam
+		const ctx = {
+			seam,
+			say: (text: string) => lines.push(text),
+			promptText: async () => undefined,
+			pickOne: async (_title: string, _options: unknown, headerLine?: string) => {
+				headers.push(headerLine)
+				return headers.length === 1 ? "third-party" : undefined
+			},
+		} as unknown as SlashCommandContext
+		await coreCommands().find((c) => c.name === "/login")!.run(ctx, "")
+		expect(headers[1]).toMatch(/partly unavailable|部分不可用/i)
+		expect(lines.some((l) => /partly unavailable|部分不可用/i.test(l))).toBe(true)
+	})
+
+	test("/login <id>: directory warning is inlined into the API-key prompt details", async () => {
+		const face = new RecordingLoginFace()
+		const prompts: { details?: { warning?: string } }[] = []
+		const seam = {
+			login: face,
+			providerDirectory: {
+				registered: async () => { throw new Error("UNSUPPORTED") },
+				configurable: async () => { throw new Error("UNSUPPORTED") },
+			},
+		} as unknown as SessionSeam
+		const ctx = {
+			seam,
+			say: () => {},
+			promptText: async (_title: string, opts?: { details?: { warning?: string } }) => {
+				prompts.push(opts ?? {})
+				return undefined
+			},
+			pickOne: async () => undefined,
+		} as unknown as SlashCommandContext
+		await coreCommands().find((c) => c.name === "/login")!.run(ctx, "deepseek")
+		expect(prompts[0]?.details?.warning).toMatch(/directory unavailable|built-in provider/i)
+
+		const okFace = new RecordingLoginFace()
+		const okPrompts: { details?: { warning?: string } }[] = []
+		const okSeam = {
+			login: okFace,
+			providerDirectory: {
+				registered: async () => [{ id: "deepseek", name: "DeepSeek" }],
+				configurable: async () => [],
+			},
+		} as unknown as SessionSeam
+		const okCtx = {
+			seam: okSeam,
+			say: () => {},
+			promptText: async (_title: string, opts?: { details?: { warning?: string } }) => {
+				okPrompts.push(opts ?? {})
+				return undefined
+			},
+			pickOne: async () => undefined,
+		} as unknown as SlashCommandContext
+		await coreCommands().find((c) => c.name === "/login")!.run(okCtx, "deepseek")
+		expect(okPrompts[0]?.details).toBeUndefined()
+	})
+
 	test("Issue #29: directory preserves settingsNs, hides deepseek-account from API-key picker, and sets DEEPSEEK_API_KEY for deepseek-official", () => {
 		const entries = catalogEntriesFromDirectory(
 			[

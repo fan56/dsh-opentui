@@ -1701,6 +1701,28 @@ describe("/preset (batch H2, tui-pi 60-preset parity)", () => {
 		await run(failCtx, "ptc")
 		expect(failCtx.lines).toEqual(["preset switch failed: PTC"])
 	})
+
+	test("/preset picker and confirm copy are localized (zh-CN)", async () => {
+		setLanguage("zh-CN")
+		try {
+			const { ctx } = presetSeam({ currentId: "standard", pickAnswer: "cancel" })
+			await run(ctx)
+			expect(ctx.hooks.picks[0]?.title).toBe("选择 agent preset")
+			expect(ctx.hooks.picks[0]?.options[0]?.description).toBe("当前")
+
+			const second = presetSeam({ currentId: "standard" })
+			const answers = ["ptc", "cancel"]
+			second.ctx.pickOne = async (title, options, headerLine) => {
+				second.ctx.hooks.picks.push({ title, headerLine, options: options.map((o) => ({ title: o.title, description: o.description })) })
+				return answers.shift()
+			}
+			await run(second.ctx)
+			expect(second.ctx.hooks.picks[1]?.title).toBe("切换到 preset PTC？")
+			expect(second.ctx.hooks.picks[1]?.options).toEqual([{ title: "切换到 PTC" }, { title: "取消" }])
+		} finally {
+			setLanguage("en")
+		}
+	})
 })
 
 describe("batch H5 replacement: /agents opens the definition manager", () => {

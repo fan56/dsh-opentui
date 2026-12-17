@@ -8,11 +8,18 @@
 import { beforeAll, describe, expect, test } from "bun:test"
 import { mkdtemp, mkdir, writeFile, symlink, rm, readFile, chmod } from "node:fs/promises"
 import { existsSync, lstatSync } from "node:fs"
+import { readFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import {
 	applyOneSkillChange,
+	buildSkillsDiscardMessage,
+	discardConfirmFrameHeight,
+	discardConfirmLineBudget,
+	discardConfirmMessageWidth,
+	discardConfirmRowLimit,
 	ensureCuratedDir,
+	formatPendingSkillChanges,
 	filterSkillRows,
 	installSkillSymlink,
 	scanAvailableSkills,
@@ -25,6 +32,7 @@ import {
 import { coreCommands, type SlashCommandContext } from "../src/routes/session/commands"
 import { ENTRY_SLASH_HOOKS, buildSlashDeps } from "../src/routes/session/slash-deps"
 import { bundledLocalesDir, loadLocales, setLanguages } from "@dsh-opentui/i18n"
+import { stringWidth } from "../src/util/string-width"
 
 // The facet copy resolves through `t()` (T6 panel facet migration): boot the
 // bundled registry so the en-literal assertions stay hermetic in isolation.
@@ -328,5 +336,58 @@ describe("/skills command wiring", () => {
 			},
 		)
 		expect(typeof deps.openSkills).toBe("function")
+	})
+})
+
+
+describe("A-3: /skills discard confirm carries pending skill names", () => {
+	test("formatPendingSkillChanges lists install/uninstall names and caps with N more", () => {
+		const pending = new Map<string, boolean>([
+			["alpha", true],
+			["beta", false],
+		])
+		expect(formatPendingSkillChanges(pending)).toEqual(["install: alpha", "uninstall: beta"])
+		const many = new Map<string, boolean>(Array.from({ length: 9 }, (_, i) => [`skill-${i}`, i % 2 === 0]))
+		const lines = formatPendingSkillChanges(many)
+		expect(lines.length).toBe(7)
+		expect(lines[6]).toBe("3 more")
+		expect(lines[0]).toContain("skill-0")
+		expect(lines.join("\n")).not.toContain("skill-8")
+		expect(buildSkillsDiscardMessage(pending)).toContain("install: alpha")
+		expect(buildSkillsDiscardMessage(pending)).toContain("uninstall: beta")
+	})
+
+	test("long skill names truncate by display width and row caps follow terminal height", () => {
+		const longName = "中文技能名称".repeat(12)
+		const lines = formatPendingSkillChanges(new Map([[longName, true]]), { maxRows: 6, maxWidth: 30 })
+		expect(lines[0]!.endsWith("…")).toBe(true)
+		expect(lines[0]).toContain("install: ")
+		expect(stringWidth(lines[0]!)).toBeLessThanOrEqual(30)
+
+		// 80x24: frame cap 20, overhead 10, message budget 10 -> 8 skill rows + base + more.
+		expect(discardConfirmLineBudget(24)).toBe(10)
+		expect(discardConfirmRowLimit(24)).toBe(8)
+		const many = new Map<string, boolean>(Array.from({ length: 12 }, (_, i) => [`s-${i}`, true]))
+		const shown = formatPendingSkillChanges(many, { maxRows: discardConfirmRowLimit(24), maxWidth: 40 })
+		expect(shown.length).toBe(9)
+		expect(shown[8]).toBe("4 more")
+		const message = buildSkillsDiscardMessage(many, { maxRows: discardConfirmRowLimit(24), maxWidth: 40 })
+		const height = discardConfirmFrameHeight(message.split("\n").length, 24)
+		expect(height).toBe(20)
+		expect(height).toBeLessThanOrEqual(24 - 4)
+		expect(discardConfirmMessageWidth(80)).toBe(56)
+	})
+
+	test("skills-panel opens the confirm through panels.open(ConfirmDialog) without extending ConfirmOptions", () => {
+		const src = readFileSync(join(import.meta.dir, "..", "src/routes/session/skills-panel.tsx"), "utf8")
+		expect(src).not.toContain("dialog.replace(")
+		expect(src).not.toContain("ui/dialog-confirm")
+		expect(src).not.toContain("<DialogConfirm")
+		expect(src).toContain("panels.open(")
+		expect(src).toContain("ConfirmDialog")
+		expect(src).toContain("scrim: false")
+		expect(src).toContain("buildSkillsDiscardMessage(pending(), { maxRows, maxWidth })")
+		const contracts = readFileSync(join(import.meta.dir, "..", "..", "panel-kit", "src/contracts.ts"), "utf8")
+		expect(contracts).not.toContain("scrim?: boolean\n}")
 	})
 })
