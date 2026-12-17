@@ -20,6 +20,7 @@
 //                    and streams E2E-029-WRAP-DONE (soft stop, grace 0).
 //   anything else  -> short ack (stray/title/probe traffic).
 import { createServer } from 'node:http'
+import { messageText } from './r6-harness-lib.mjs'
 
 const arg = (name, def) => {
   const i = process.argv.indexOf(`--${name}`)
@@ -82,8 +83,7 @@ const streamToolCall = (res, id, model, call) => {
 /** Marker must be in the request's OWN (non-tool) prompt, not a tool snapshot. */
 const markerInOwnPrompt = (messages, key) => messages.some((m) => {
   if (m?.role === 'tool') return false
-  const text = typeof m?.content === 'string' ? m.content : JSON.stringify(m?.content ?? '')
-  return text.includes(key)
+  return messageText(m).includes(key)
 })
 
 const toolNames = (tools = []) => tools.map((t) => t?.function?.name ?? t?.name ?? '').filter(Boolean)
@@ -143,10 +143,7 @@ const server = createServer((req, res) => {
     const hasToolResult = messages.some((m) => m?.role === 'tool')
     const isChild = markerInOwnPrompt(messages, CHILD_KEY)
     const isParent = markerInOwnPrompt(messages, PARENT_KEY)
-    const gotWrapup = isChild && messages.some((m) => {
-      const text = typeof m?.content === 'string' ? m.content : ''
-      return text.includes(WRAP_TEXT)
-    })
+    const gotWrapup = isChild && messages.some((m) => messageText(m).includes(WRAP_TEXT))
     const model = payload.model ?? 'demo-1'
     const id = `chatcmpl-029-${Date.now().toString(36)}`
     const phase = gotWrapup ? '029-wrapup-settled'
@@ -183,7 +180,7 @@ const server = createServer((req, res) => {
       // looks like a transcript cap bug. This is a diagnosis line, never a
       // fabricated success.
       const badResults = messages.filter((m) => m?.role === 'tool').filter((m) => {
-        const t = typeof m.content === 'string' ? m.content : JSON.stringify(m?.content ?? '')
+        const t = messageText(m)
         return m.isError === true || /INVALID_ARGS|rejected|approval/i.test(t)
       })
       if (badResults.length > 0) {
@@ -207,7 +204,7 @@ const server = createServer((req, res) => {
       await streamText(res, id, model, PARENT_DONE)
       return
     }
-    await streamText(res, id, model, `E2E-029-ACK:${(messages.at(-1)?.content ?? '').toString().slice(0, 60)}`)
+    await streamText(res, id, model, `E2E-029-ACK:${messageText(messages.at(-1)).slice(0, 60)}`)
   })
 })
 

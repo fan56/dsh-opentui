@@ -47,9 +47,9 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  ACTIVE_PROFILE, bootIdle, childRowVisible, decideApprovalKey, frameHasAll,
+  ACTIVE_PROFILE, bootIdle, decideApprovalKey, frameHasAll,
   hasHardStopMarker, hasPaneContent, isApprovalCard, makeCleanup, stripAnsi,
-  transcriptLineVisible,
+  subagentsPanelRowVisible, transcriptLineVisible,
 } from './r6-harness-lib.mjs'
 import { run029ProtocolChecks } from './r6-029-lib.mjs'
 
@@ -564,7 +564,7 @@ failOnApprovalRejections('Ctrl+G panel')
 
 // --- 4. Ctrl+G while child runs -> panel row -> transcript layer -----------
 sendKeys('C-g')
-const panel = await waitFor((o) => childRowVisible(o, CHILD_LABEL), 25_000, 300)
+const panel = await waitFor((o) => subagentsPanelRowVisible(o, CHILD_LABEL), 25_000, 300)
 check('029-UI Ctrl+G opens subagents panel with the running child row',
   panel.ok, `${CHILD_LABEL} row`, stripAnsi(panel.out).split('\n').filter((l) => l.toLowerCase().includes('r6-029')).slice(0, 2))
 if (!panel.ok) blocked('Ctrl+G panel did not paint the running child row; UI transcript coverage unreachable')
@@ -591,10 +591,15 @@ check('029-UI third tool-output line preserved on the real pane',
 // FAIL with diagnostics, not a cue to retry.
 const ESC_LAYER_WAIT_MS = 10_000
 // TOOL_L1 is painted only on the transcript layer (asserted above); the
-// child row is the list layer. Both predicates are locale-independent.
+// panel list row is the list layer. Both predicates are panel-specific and
+// locale-complete: `childRowVisible` matched the session dock's running-child
+// line (`… · round N`) and footer hint even after the panel closed, while the
+// list panel row paints `… · 轮次 N` / `… · rounds N`.
 const transcriptClosed = (frame: string) => !transcriptLineVisible(frame, TOOL_L1)
-const listLayerReached = (frame: string) => transcriptClosed(frame) && childRowVisible(frame, CHILD_LABEL)
-const panelClosed = (frame: string) => transcriptClosed(frame) && !childRowVisible(frame, CHILD_LABEL)
+const listLayerReached = (frame: string) =>
+  transcriptClosed(frame) && subagentsPanelRowVisible(frame, CHILD_LABEL)
+const panelClosed = (frame: string) =>
+  transcriptClosed(frame) && !subagentsPanelRowVisible(frame, CHILD_LABEL)
 
 sendKeys('Escape')
 const backToList = await waitFor(listLayerReached, ESC_LAYER_WAIT_MS, 200)

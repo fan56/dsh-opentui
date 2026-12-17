@@ -30,6 +30,7 @@
 // row. The tool name is discovered, never guessed.
 import { createServer } from 'node:http'
 import { appendFileSync } from 'node:fs'
+import { messageText } from './r6-harness-lib.mjs'
 
 const arg = (name, def) => {
   const i = process.argv.indexOf(`--${name}`)
@@ -100,24 +101,6 @@ const streamToolCall = (res, id, model, call, { intervalMs = 40 } = {}) => {
   }
   parts.push({ delta: {}, finish: 'tool_calls' })
   return streamParts(res, id, model, parts, intervalMs)
-}
-
-// dsh 0.3.0-rc.1+ sends user content as content parts
-// (`[{ type: 'text', text: '…' }]`). Join the text parts back into plain text
-// so marker matching and the generic `E2E-ACK:<last user line>` keep their
-// documented shape. Content without text parts falls back to JSON.stringify so
-// logs still show the raw payload rather than an empty string.
-const messageText = (m) => {
-  const content = m?.content
-  if (typeof content === 'string') return content
-  if (Array.isArray(content)) {
-    const text = content
-      .filter((p) => p?.type === 'text' && typeof p.text === 'string')
-      .map((p) => p.text)
-      .join('\n')
-    if (text) return text
-  }
-  return JSON.stringify(content ?? '')
 }
 
 const lastUserText = (messages = []) => {

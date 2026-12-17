@@ -21,6 +21,28 @@ export function resolveProfile(source = { DEFAULT_PROFILE }) {
 export const ACTIVE_PROFILE = resolveProfile()
 
 /**
+ * Extract plain text from a chat message's content (shared by fake-model.mjs
+ * and r6-029-mock.mjs, PR #103 parity). dsh 0.3.0-rc.1+ sends user content as
+ * content parts (`[{ type: 'text', text: '…' }]`), older hosts send a plain
+ * string. Join text parts with newlines so marker / wrap-up matching and the
+ * generic `E2E-ACK:` reply keep their documented shape. Content without text
+ * parts falls back to JSON.stringify so logs still show the raw payload
+ * rather than an empty string.
+ */
+export function messageText(m) {
+  const content = m?.content
+  if (typeof content === 'string') return content
+  if (Array.isArray(content)) {
+    const text = content
+      .filter((p) => p?.type === 'text' && typeof p.text === 'string')
+      .map((p) => p.text)
+      .join('\n')
+    if (text) return text
+  }
+  return JSON.stringify(content ?? '')
+}
+
+/**
  * Build the `agent-default-model` row of the isolated e2e scratch patch.
  *
  * The fake-gw/demo-1 provider config has NO reasoning-effort catalog, so the
@@ -180,6 +202,26 @@ export function frameHasAll(frame, needles = []) {
 /** The Ctrl+G panel shows the child's (case-insensitive) label on a row. */
 export function childRowVisible(frame, label) {
   return stripAnsi(frame).toLowerCase().includes(String(label).toLowerCase())
+}
+
+/**
+ * The subagents LIST panel row format is `<glyph> <label> · 轮次 N[/cap] ·
+ * <elapsed>` (zh) / `… · rounds N[/cap] · <elapsed>` (en) — see
+ * viewerRowText in subagents-viewer.tsx. The session dock paints a similar
+ * line as `└─ <label> · <Xs> · round N` (singular, no `s`), and the footer
+ * hint also carries the word 子代理, so the old global label substring
+ * (`childRowVisible`) stayed true after the panel closed. Matching label +
+ * the pluralized rounds format on ONE line is panel-specific and
+ * locale-complete; the panel hint `s 按轮次排序` / `sort by rounds` has no
+ * number after the word and cannot match.
+ */
+export const SUBAGENTS_LIST_ROW_RE = /(?:轮次|rounds)\s*\d+/
+export function subagentsPanelRowVisible(frame, label) {
+  const needle = String(label).toLowerCase()
+  return stripAnsi(frame).split('\n').some((line) => {
+    const lower = line.toLowerCase()
+    return lower.includes(needle) && SUBAGENTS_LIST_ROW_RE.test(line)
+  })
 }
 
 /** A specific buffered child-log marker is painted on the transcript layer. */
