@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `/prune` and `/prune-purge` confirmation prompts now list the candidate sessions (oldest first: session id, age days, size and a width-truncated title for `/prune`, with a permanent-deletion warning and rejected-entry note for `/prune-purge`) inside the dialog itself, capped by terminal height with an "N more" line. The transcript rows and the typed-confirm wording (`prune` / `purge`) are unchanged; because the opaque dialog backdrop hides the transcript (#101), the dialog is now the readable confirmation surface.
 - Admit three companions whose npm `latest` moved past their guard range (`@aiwayds/dsh-vault` -> `^0.9.0`, `@aiwayds/dsh-topics-memory` -> `^0.29.0`, `@aiwayds/dsh-feishu` -> `^0.27.0`): a fresh HOME previously skipped them (15/18 installed), breaking the Pack / cold-start gate and the scheduled companion drift check.
+- Persist ask/approval journal lines on dsh `0.3.0-rc.1` again, after the host moved `appendPluginRecord` to `@deepseek-ai/dsh-session-store` (the bridge probes that package first, keeping `@deepseek-ai/dsh-session` as a fallback for hosts in the supported window that still export it there): tool grants recorded after this fix are restored as "always allowed" on resume/reopen instead of asking again. Sessions whose journal rows were already lost before the fix still need to re-authorize once; a missing writer now logs a warning instead of failing silently.
 
 ## [2.0.1] - 2026-12-14
 

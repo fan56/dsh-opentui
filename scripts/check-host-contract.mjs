@@ -10,8 +10,21 @@
  */
 import { execFileSync } from 'node:child_process'
 import { existsSync, realpathSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
+
+/**
+ * Host package exports the bridge resolves by package name. `appendPluginRecord`
+ * moved from `dsh-session` to `dsh-session-store` in dsh 0.3.0-rc.1; the bridge
+ * probes the new owner first and falls back to the legacy package.
+ */
+const REQUIRED_HOST_EXPORTS = [
+  {
+    export: 'appendPluginRecord',
+    packages: ['dsh-session-store', 'dsh-session'],
+  },
+]
 
 const REQUIRED_HOST_METHODS = [
   {
@@ -129,6 +142,31 @@ function findClosureDir({ closureDir, dshBin }) {
   return closure
 }
 
+/** Production bridge resolves host packages with createRequire from the
+ *  realpath of the running dsh bin; use the same root here. With --closure
+ *  only, derive the bin path from the known closure layouts. */
+function findResolutionRoot({ closureDir, dshBin }) {
+  if (dshBin !== undefined) {
+    try {
+      return realpathSync(dshBin)
+    } catch {
+      /* fall through to layout probing */
+    }
+  }
+  for (const candidate of [
+    join(closureDir, 'dsh', 'lib', 'bin.js'),          // flat: <prefix>/lib/node_modules/@deepseek-ai
+    resolve(closureDir, '..', '..', 'lib', 'bin.js'),  // nested: .../dsh/node_modules/@deepseek-ai
+  ]) {
+    try {
+      const real = realpathSync(candidate)
+      if (existsSync(real)) return real
+    } catch {
+      /* try the next layout */
+    }
+  }
+  return undefined
+}
+
 const args = parseArgs(process.argv.slice(2))
 const closureDir = findClosureDir(args)
 console.log(`[check-host-contract] closure: ${closureDir}`)
@@ -167,10 +205,38 @@ for (const group of REQUIRED_HOST_METHODS) {
   }
 }
 
+const resolutionRoot = findResolutionRoot({ closureDir, dshBin: args.dshBin })
+for (const group of REQUIRED_HOST_EXPORTS) {
+  const tried = []
+  let found = false
+  if (resolutionRoot === undefined) {
+    failures.push(`${group.export}: could not derive a dsh bin path to resolve host exports (pass --dsh-bin)`)
+    continue
+  }
+  const req = createRequire(resolutionRoot)
+  for (const pkg of group.packages) {
+    try {
+      const mod = req(`@deepseek-ai/${pkg}`)
+      if (mod !== null && typeof mod === 'object' && typeof mod[group.export] === 'function') {
+        console.log(`PASS  ${pkg}#${group.export} -> function`)
+        found = true
+        break
+      }
+      tried.push(`${pkg} (no ${group.export} export)`)
+    } catch (err) {
+      tried.push(`${pkg} (load failed: ${err instanceof Error ? err.message : String(err)})`)
+    }
+  }
+  if (!found) failures.push(`${group.export}: not exported by ${tried.join(' or ')}`)
+}
+
 if (failures.length > 0) {
   for (const failure of failures) console.error(`FAIL  ${failure}`)
   process.exit(1)
 }
 
 const total = REQUIRED_HOST_METHODS.reduce((sum, g) => sum + g.methods.length, 0)
-console.log(`check-host-contract: GREEN (${total}/${total} bridge host methods verified)`)
+console.log(
+  `check-host-contract: GREEN (${total}/${total} bridge host methods, ` +
+  `${REQUIRED_HOST_EXPORTS.length}/${REQUIRED_HOST_EXPORTS.length} host exports verified)`,
+)
