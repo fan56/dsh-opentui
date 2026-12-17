@@ -19,6 +19,7 @@ import {
 	buildPruneConfirmPreview,
 	buildPurgeConfirmPreview,
 	confirmMaxItems,
+	wrappedLineCount,
 	isRiskPermissionPreset,
 	permissionCatalogLines,
 	presetLabelFor,
@@ -2709,6 +2710,23 @@ describe("retention UI — /prune and /prune-purge", () => {
 		expect(purge.warning).toBe(t("command.prunePurge.confirmWarning"))
 		expect(purge.summary).toBe(t("command.prunePurge.confirmSummary", { count: "10" }))
 		expect(purge.overflow).toBe(t("command.prunePurge.confirmShort", { count: "10", days: "39.0" }))
+	})
+
+	test("wrappedLineCount mirrors conservative word wrap: mixed CJK, punctuation, spaces and newlines", () => {
+		// Mixed CJK + ASCII without spaces: every wide glyph is a break point.
+		expect(wrappedLineCount("一二三四五六七八九abcdefghij klmnopqrst", 20)).toBe(3)
+		// - / . , : are break-after points (old estimate under-counted this at 2).
+		expect(wrappedLineCount("a".repeat(12) + "-" + "b".repeat(12) + " " + "c".repeat(10), 20)).toBe(3)
+		for (const punct of ["-", "/", ".", ",", ":"]) {
+			expect(wrappedLineCount(`aa${punct}bb`, 4)).toBe(2)
+		}
+		// Consecutive and leading spaces keep their measured width.
+		expect(wrappedLineCount("alpha       beta gamma", 20)).toBe(2)
+		expect(wrappedLineCount("     alpha beta gamma", 20)).toBe(2)
+		// Explicit newlines split paragraphs; empty string stays zero rows.
+		expect(wrappedLineCount("line one\nline two", 40)).toBe(2)
+		expect(wrappedLineCount("a\n\nb", 40)).toBe(3)
+		expect(wrappedLineCount("", 40)).toBe(0)
 	})
 
 	test("narrow terminals keep the complete id: drop title/size first, then stack or wrap the id", () => {

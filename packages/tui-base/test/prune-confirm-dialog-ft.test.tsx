@@ -556,4 +556,34 @@ describe("prune confirm dialog under opaque backdrop (A-1)", () => {
 			await setup.dispose()
 		}
 	})
+
+	test("narrow terminals account for the wrapped dialog title and keep the bottom border on screen", async () => {
+		const sizes: readonly [number, number][] = [
+			[44, 19],
+			[44, 23],
+			[44, 24],
+			[44, 27],
+			[60, 24],
+		]
+		for (const [width, height] of sizes) {
+			const details = buildPruneConfirmPreview(TALL_PLAN as any, new Map(), new Map(), height, width)
+			const setup = await renderConfirm(
+				width,
+				height,
+				"en",
+				t("command.prune.confirmTitle"),
+				t("command.prune.confirmPlaceholder"),
+				details,
+			)
+			try {
+				const frame = setup.captureCharFrame()
+				expect(frame, `${width}x${height}: bottom border`).toContain("┗")
+				expect(frame, `${width}x${height}: input`).toContain("type prune")
+				const backdrop = backdropNode(setup, width, height)
+				expect(backdrop!.backgroundColor!.toInts()).toEqual([0, 0, 0, 255])
+			} finally {
+				await setup.dispose()
+			}
+		}
+	})
 })
