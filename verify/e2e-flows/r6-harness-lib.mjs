@@ -25,7 +25,8 @@ export const ACTIVE_PROFILE = resolveProfile()
  * and r6-029-mock.mjs, PR #103 parity). dsh 0.3.0-rc.1+ sends user content as
  * content parts (`[{ type: 'text', text: '…' }]`), older hosts send a plain
  * string. Join text parts with newlines so marker / wrap-up matching and the
- * generic `E2E-ACK:` reply keep their documented shape. Content without text
+ * generic `E2E-ACK:` reply (last user text, whitespace collapsed to single
+ * spaces, trimmed, first 80 chars) keep their documented shape. Content without text
  * parts falls back to JSON.stringify so logs still show the raw payload
  * rather than an empty string.
  */

@@ -23,7 +23,9 @@
 //   E2E_LONG       — a multi-line reply that fills the transcript (scroll probes)
 //   E2E_TODO       — first request: one real todo_write-family tool_call;
 //                    after the tool message round-trips: `E2E-TODO-DONE`
-//   anything else  — `E2E-ACK:<last user line>` (stray/title/probe traffic)
+//   anything else  — `E2E-ACK:<last user text>` with whitespace collapsed to
+//                    single spaces, trimmed, first 80 chars (stray/title/probe
+//                    traffic)
 //
 // Tool arguments are calibrated from the `tools` array the HOST sends; the
 // scheme is real (a call the agent loop executes), not a canned transcript
