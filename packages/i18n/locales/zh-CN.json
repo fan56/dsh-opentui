@@ -152,6 +152,7 @@
   "command.goals.edited": "目标已更新",
   "command.goals.updated": "目标 {op} 已应用",
   "command.goals.failed": "目标变更失败",
+  "command.goals.confirm.objective": "目标：{text}",
   "command.skills.description": "管理 skills（打开面板）",
   "command.skills.unavailable": "本会话中 /skills 不可用",
   "command.search.description": "全文搜索已存储的会话",

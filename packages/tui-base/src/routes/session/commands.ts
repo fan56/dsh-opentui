@@ -41,6 +41,7 @@ import {
 import { formatSessionInfoPanel, sessionInfoRows } from "./session-info"
 import {
 	formatGoalStatus,
+	goalsConfirmObjectiveLine,
 	goalsConfirmOptions,
 	goalsConfirmTitle,
 	goalsUnknownOp,
@@ -1644,8 +1645,20 @@ export function coreCommands(): SlashCommand[] {
 					ctx.say(t("command.goals.aborted"))
 					return
 				}
+				// A-3: carry the goal text into the confirm picker (the opaque
+				// backdrop hides the transcript). create/edit show the objective
+				// about to be saved; the other ops show the current goal's.
+				let confirmObjective: string | undefined = op.kind === "create" || op.kind === "edit" ? objective : undefined
+				if (op.kind !== "create" && op.kind !== "edit") {
+					try {
+						confirmObjective = (await goals.status())?.objective
+					} catch {
+						confirmObjective = undefined
+					}
+				}
+				const confirmLine = goalsConfirmObjectiveLine(op, confirmObjective)
 				const confirmed = ctx.pickOne
-					? (await ctx.pickOne(goalsConfirmTitle(op), goalsConfirmOptions())) === "yes"
+					? (await ctx.pickOne(goalsConfirmTitle(op), goalsConfirmOptions(), confirmLine)) === "yes"
 					: false
 				if (!confirmed) {
 					ctx.say(t("command.goals.aborted"))

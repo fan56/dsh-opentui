@@ -152,6 +152,7 @@
   "command.goals.edited": "goal updated",
   "command.goals.updated": "goal {op} applied",
   "command.goals.failed": "goal change failed",
+  "command.goals.confirm.objective": "objective: {text}",
   "command.skills.description": "manage skills (opens the panel)",
   "command.skills.unavailable": "/skills unavailable in this session",
   "command.search.description": "full-text search over stored sessions",

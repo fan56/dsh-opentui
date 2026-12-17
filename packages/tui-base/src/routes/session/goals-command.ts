@@ -10,6 +10,7 @@
  * change). On service absence / no active session the command degrades honestly.
  */
 import { t } from "../../i18n"
+import { truncateWidth } from "../../util/locale"
 import type { SeamGoalView } from "../../seams/session"
 
 export type GoalsOp =
@@ -97,4 +98,26 @@ export function goalsConfirmOptions(): { title: string; value: string }[] {
 export function goalsConfirmTitle(op: GoalsOp): string {
 	if (op.kind === "status") return ""
 	return t(`command.goals.confirm.${op.kind}`)
+}
+
+/** Text columns available for the objective line under the medium (60-col)
+ *  confirm picker title, after the label and dialog insets. */
+export const GOAL_CONFIRM_OBJECTIVE_COLS = 44
+
+/**
+ * The objective line painted under the /goal confirm title (A-3): create/edit
+ * carry the objective about to be saved; pause/resume/complete/clear carry the
+ * current goal's objective. Long text is truncated by DISPLAY width
+ * (truncateWidth — never `.length`/`.slice()`, so CJK/emoji stay aligned).
+ * Returns undefined when there is no objective text to show.
+ */
+export function goalsConfirmObjectiveLine(
+	op: GoalsOp,
+	objective: string | undefined,
+	maxCols: number = GOAL_CONFIRM_OBJECTIVE_COLS,
+): string | undefined {
+	if (op.kind === "status") return undefined
+	const text = (objective ?? "").replace(/\s+/g, " ").trim()
+	if (text === "") return undefined
+	return t("command.goals.confirm.objective", { text: truncateWidth(text, maxCols) })
 }

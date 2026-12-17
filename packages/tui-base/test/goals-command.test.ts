@@ -9,12 +9,15 @@ import { describe, expect, test, beforeAll, afterAll } from "bun:test"
 import { bundledLocalesDir, loadLocales, setLanguages } from "@dsh-opentui/i18n"
 import { coreCommands, type SlashCommandContext } from "../src/routes/session/commands"
 import {
+	GOAL_CONFIRM_OBJECTIVE_COLS,
 	formatGoalStatus,
+	goalsConfirmObjectiveLine,
 	goalsUnknownOp,
 	goalsUnknownOpHint,
 	isGoalsWriteOp,
 	parseGoalsArgs,
 } from "../src/routes/session/goals-command"
+import { stringWidth } from "../src/util/string-width"
 import type { SeamGoalRef, SeamGoalView, SessionSeam } from "../src/seams/session"
 
 beforeAll(() => {
@@ -202,5 +205,64 @@ describe("/goal command — status / degrade / explicit confirm", () => {
 		await runGoals(ctx, "create ship it now")
 		expect(captured).toBe("ship it now")
 		expect(lines.join("\n")).toContain("g-2")
+	})
+})
+
+
+describe("/goal confirm carries the objective (A-3)", () => {
+	test("pure: create/edit/current ops format the objective; status returns undefined", () => {
+		expect(goalsConfirmObjectiveLine({ kind: "status" }, "x")).toBeUndefined()
+		const line = goalsConfirmObjectiveLine({ kind: "create", objective: "make it green" }, "make it green")
+		expect(line).toContain("make it green")
+		expect(goalsConfirmObjectiveLine({ kind: "pause" }, undefined)).toBeUndefined()
+		expect(goalsConfirmObjectiveLine({ kind: "clear" }, "   ")).toBeUndefined()
+	})
+
+	test("pure: long CJK/emoji objective truncates by display width, not UTF-16 length", () => {
+		const long = "目标".repeat(60) + "🎯".repeat(20)
+		const line = goalsConfirmObjectiveLine({ kind: "create", objective: long }, long)!
+		expect(line.endsWith("…")).toBe(true)
+		const body = line.slice(line.indexOf(" ") + 1)
+		expect(stringWidth(body)).toBeLessThanOrEqual(GOAL_CONFIRM_OBJECTIVE_COLS)
+		expect(line).not.toContain("�")
+	})
+
+	test("command: create passes the new objective in the confirm header line", async () => {
+		let pickedHeader: string | undefined
+		const face: Face = {
+			status: async () => VIEW,
+			available: () => true,
+			create: async () => ({ id: "g-9", revision: 1 }),
+			edit: async () => VIEW, complete: async () => VIEW, pause: async () => VIEW,
+			resume: async () => VIEW, clear: async () => ({ id: "g-1", revision: 3 }),
+		}
+		const { ctx } = makeCtx(face, "yes")
+		const orig = ctx.pickOne
+		ctx.pickOne = async (title, options, headerLine) => {
+			pickedHeader = headerLine
+			return orig(title, options, headerLine)
+		}
+		await runGoals(ctx, "create ship the release")
+		expect(pickedHeader).toContain("ship the release")
+	})
+
+	test("command: edit passes the NEW objective; pause shows the CURRENT goal objective", async () => {
+		const face: Face = {
+			status: async () => VIEW,
+			available: () => true,
+			create: async () => undefined,
+			edit: async () => VIEW, complete: async () => VIEW, pause: async () => VIEW,
+			resume: async () => VIEW, clear: async () => ({ id: "g-1", revision: 3 }),
+		}
+		for (const [arg, expected] of [["edit new text", "new text"], ["pause", "Reach 100% green"], ["resume", "Reach 100% green"], ["complete", "Reach 100% green"], ["clear", "Reach 100% green"]] as const) {
+			let pickedHeader: string | undefined
+			const { ctx } = makeCtx(face, "no")
+			ctx.pickOne = async (_title, _options, headerLine) => {
+				pickedHeader = headerLine
+				return "no"
+			}
+			await runGoals(ctx, arg)
+			expect(pickedHeader, arg).toContain(expected)
+		}
 	})
 })
