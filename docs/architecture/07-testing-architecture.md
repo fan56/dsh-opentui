@@ -22,6 +22,7 @@
 ## 7.3 已知 flake 与「70 vs 64」口径
 
 - verify 门禁既存 flake：5 复跑中 1 次 63/64（composer branch segment 首帧 paint 时序，非能力面回归；`024-tag-premise-adjudication-oldfox.md:87`）。处理按 w4 分档法，不自判豁免。
+- shell ft 层已知 flake（2026-12-16，CI Ubuntu，PR #101 头 `9373f09`）：`key routing vs focus scopes (Home/End, pure transcript state) > session.first ctrl+home leg jumps to the top; ctrl+g no longer routes there`（`packages/shell/test/key-routing-ft.test.tsx`）首跑失败一次，单文件重跑通过，同代码 macOS 通过。CI 若再现先单独重跑该文件一次再判失败。
 - **verify70 终态 64/64**：波3 w3-1 boot 有界轮询修复后首跑 `verify70.log` 即 `exit 0 (all 64 items)`，`item 60` 以真分支名画在顶边框；w1b 遗留 3 项 NOT RUN（2× `autoResume:"last"` + composer-git）全转绿（`.proof/025-w3-1/03-gate-wrapper.log`、`:verify70.log:91-98`；`025-w3-review-oldfox.md` §3.2）。禁区不重跑，64/64 已终裁。
 - `real-client-gate.sh` 的「70 items」是陈旧文案（现脚本头已统一 64，:368 分节尾巴属无害注释），实际 64 项（`024-s6-review-oldfox.md:63-73`）；`docs/workflows/README.md` 已如实登记。
 - CI `real-client` job skipped 是 workflow 条件（`vars.DSH_REAL_CLIENT_GATE` 未开），非失败；本地 `real-client-gate.sh` 实跑 PASS，两者不互相冒充（`024-tag-premise-adjudication-oldfox.md:88`）。
