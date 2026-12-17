@@ -9,7 +9,7 @@
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test"
 import { testRender } from "@opentui/solid"
-import { Show } from "solid-js"
+import { createSignal, onMount, Show } from "solid-js"
 import { bundledLocalesDir, loadLocales, setLanguages } from "@dsh-opentui/i18n"
 import { Keymap } from "../src/context/keymap"
 import { InputOwnershipProvider, useIsPageOwner } from "../src/context/input-ownership"
@@ -17,7 +17,7 @@ import { ClipboardProvider, type ClipboardService } from "../src/context/clipboa
 import { ThemeProvider, createThemeSource } from "../src/context/theme"
 import { ConfigProvider, resolve } from "../src/config"
 import { ToastProvider } from "../src/ui/toast"
-import { DialogProvider } from "../src/ui/dialog"
+import { DialogProvider, useDialog } from "../src/ui/dialog"
 import { DockProvider } from "../src/routes/session/dock-host"
 import { TurnOverlayHost } from "../src/routes/session/turn-overlays"
 import { TurnCancelKeys, resetNonArmingInterrupt } from "../src/routes/session/turn-cancel"
@@ -66,6 +66,7 @@ async function mount(
 		height?: number
 		subagentLabel?: (childSessionId: string) => string | undefined
 		rows?: () => readonly SeamRow[]
+		opaqueDialog?: boolean
 	} = {},
 ) {
 	const controller = new TurnOverlayController()
@@ -80,6 +81,9 @@ async function mount(
 							<ToastProvider>
 								<InputOwnershipProvider>
 									<DialogProvider>
+										<Show when={options.opaqueDialog}>
+											<OpaqueDialogProbe />
+										</Show>
 										<DockProvider>
 											<Show when={options.backgroundText !== undefined}>
 												<box width="100%">
@@ -115,6 +119,35 @@ async function settle(setup: Setup, rounds = 6): Promise<void> {
 }
 
 const frame = (setup: Setup): string => setup.captureCharFrame()
+
+function OpaqueDialogProbe() {
+	const dialog = useDialog()
+	onMount(() => {
+		dialog.replace(() => <text>opaque probe body</text>, () => {})
+	})
+	return null
+}
+
+interface NodeLike {
+	zIndex: number
+	width: number
+	height: number
+	backgroundColor?: { toInts(): number[] }
+	border?: boolean | string[]
+	getChildren(): readonly NodeLike[]
+}
+
+function walk(node: NodeLike, out: NodeLike[] = []): NodeLike[] {
+	out.push(node)
+	for (const child of node.getChildren()) walk(child, out)
+	return out
+}
+
+function outerFrameNode(setup: Setup, width: number, height: number): NodeLike | undefined {
+	return walk(setup.renderer.root as unknown as NodeLike).find(
+		(node) => node.zIndex === 3100 && node.width === width && node.height === height,
+	)
+}
 
 describe("approval card keys (ADR-0011 T5a)", () => {
 	test("card renders tool name + arg summary; Enter confirms, closes the card", async () => {
@@ -341,24 +374,108 @@ describe("approval card keys (ADR-0011 T5a)", () => {
 		}
 	})
 
-	test("approval card has no opaque backdrop: page text behind it stays visible in the same frame; CJK/emoji intact; buttons on screen", async () => {
+	test("80x24: a long reason keeps the command summary and the escalation hints on screen", async () => {
+		const snapshot: BridgeAskSnapshot[] = [
+			{
+				eventId: "t1:ask-priority",
+				kind: "approval",
+				toolName: "bash",
+				callId: "c-priority",
+				escalation: true,
+			},
+		]
+		const { setup, controller } = await mount(() => snapshot, { width: 80, height: 24 })
+		try {
+			const verdict = controller.requestApproval("bash", {
+				callId: "c-priority",
+				command: "echo SAFE-COMMAND",
+				reason: `please approve ${"details ".repeat(40)}`,
+			})
+			await settle(setup)
+			const text = frame(setup)
+			// Priority cap: the summary and both escalation legends survive a long reason.
+			expect(text).toContain("echo SAFE-COMMAND")
+			expect(text).toContain("[a] this tool")
+			expect(text).toContain("[s] all write tools")
+			expect(text).toContain("more lines")
+			expect(text.toLowerCase()).toContain("allow")
+			expect(text.toLowerCase()).toContain("reject")
+			controller.rejectApproval()
+			expect(await verdict).toBe("rejected")
+		} finally {
+			await setup.dispose()
+		}
+	})
+
+	test("subagent label is read reactively at render time: a late roster still names the source", async () => {
+		const [lateLabel, setLateLabel] = createSignal<string | undefined>(undefined)
+		const snapshot: BridgeAskSnapshot[] = [
+			{
+				eventId: "t1:ask-late",
+				kind: "approval",
+				toolName: "bash",
+				callId: "c-late",
+				childSessionId: "child-123456",
+				parentSessionId: "s1",
+			},
+		]
+		const { setup, controller } = await mount(() => snapshot, {
+			subagentLabel: () => lateLabel(),
+		})
+		try {
+			const verdict = controller.requestApproval("bash", { callId: "c-late", eventId: "t1:ask-late" })
+			await settle(setup)
+			expect(frame(setup)).toContain("source: child-12")
+			setLateLabel("late-agent")
+			await settle(setup)
+			expect(frame(setup)).toContain("source: late-agent")
+			controller.rejectApproval()
+			expect(await verdict).toBe("rejected")
+		} finally {
+			await setup.dispose()
+		}
+	})
+
+	test("approval card has no opaque backdrop: page CJK/emoji behind it stays visible; outer frame has no fill/border; click outside closes; buttons on screen", async () => {
 		const { setup, controller } = await mount(() => [], {
-			backgroundText: "BACKGROUND-CONVERSATION-TEXT",
+			backgroundText: "背景中文🎉 BACKGROUND-CONVERSATION-TEXT",
 		})
 		try {
 			const verdict = controller.requestApproval("bash", { command: "echo 弹窗中文🎉" })
 			await settle(setup)
 			const text = frame(setup)
 			// Same frame: backdrop is transparent so the page text behind the
-			// dialog remains visible, and the card's own CJK/emoji survive.
+			// dialog remains visible, CJK/emoji included, and the card's own
+			// CJK/emoji survive.
+			expect(text).toContain("背景中文🎉")
 			expect(text).toContain("BACKGROUND-CONVERSATION-TEXT")
 			expect(text).toContain("弹窗中文🎉")
+			// The outer full-screen box skips the fill and border.
+			const outer = outerFrameNode(setup, 80, 30)
+			expect(outer).toBeDefined()
+			const bg = outer!.backgroundColor?.toInts()
+			expect(bg === undefined || bg[3] === 0).toBe(true)
+			expect(outer!.border ?? false).toBe(false)
 			// The card's button row is still painted inside the screen.
 			expect(text.toLowerCase()).toContain("allow")
 			expect(text.toLowerCase()).toContain("reject")
-			controller.rejectApproval()
+			// Click outside the card dismisses it (reject, fail-closed).
+			await setup.mockMouse.click(1, 1)
 			await settle(setup)
 			expect(await verdict).toBe("rejected")
+			expect(frame(setup)).not.toContain("Approval: bash")
+		} finally {
+			await setup.dispose()
+		}
+	})
+
+	test("default opaque dialog still paints the full-screen backgroundColor", async () => {
+		const { setup } = await mount(() => [], { opaqueDialog: true })
+		try {
+			expect(frame(setup)).toContain("opaque probe body")
+			const outer = outerFrameNode(setup, 80, 30)
+			expect(outer).toBeDefined()
+			expect(outer!.backgroundColor?.toInts()).toEqual([0, 0, 0, 255])
 		} finally {
 			await setup.dispose()
 		}

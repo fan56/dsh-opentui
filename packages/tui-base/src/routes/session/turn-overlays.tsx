@@ -28,14 +28,14 @@
  * itself, by ref, after layout (spec §10).
  */
 import { createEffect, createSignal, onCleanup, onMount, Show, type JSX } from "solid-js"
-import { onAnimationTick } from "@opentui/solid"
+import { onAnimationTick, useTerminalDimensions } from "@opentui/solid"
 import type { SeamAskPick, SeamAskQuestion, SeamSessionEvent } from "../../seams/session"
 import type { SeamRow } from "./seam-rows"
 import { graphemes } from "../../util/locale"
 import { stringWidth } from "../../util/string-width"
 import type { BridgeApprovalVerdict, BridgeAskSnapshot } from "./turn-overlay-controller"
 import { DialogConfirm } from "../../ui/dialog-confirm"
-import { useDialog } from "../../ui/dialog"
+import { dialogContentWidth, useDialog } from "../../ui/dialog"
 import { useIsPageOwner } from "../../context/input-ownership"
 import { TurnOverlayController } from "./turn-overlay-controller"
 import { useThemeOptional } from "../../context/theme"
@@ -63,8 +63,16 @@ export function shortSessionId(id: string): string {
 /** Max visual body rows on the approval card: the 80x24 Dialog pins the top at
  *  height/4 (6 rows) and the fixed frame/header/footer leave ~8 rows, so 6
  *  keeps the button row on screen with a margin. Overflow becomes a count line. */
-export const APPROVAL_BODY_WIDTH = 52
 export const APPROVAL_BODY_MAX_LINES = 6
+/** Same 160-char cap as summarizeArgs: reason must not dump a whole blob. */
+const APPROVAL_REASON_LIMIT = 160
+const APPROVAL_REASON_MAX_ROWS = 2
+const APPROVAL_SUMMARY_MAX_ROWS = 2
+
+export function truncateReason(text: string, limit = APPROVAL_REASON_LIMIT): string {
+	const trimmed = text.trim()
+	return trimmed.length > limit ? trimmed.slice(0, limit - 1) + "…" : trimmed
+}
 
 /** Machine identifiers carried by the approval args — never painted as the
  *  human-readable body. */
@@ -158,13 +166,84 @@ export function wrapDisplayLines(text: string, width: number): string[] {
 	return out
 }
 
-function capBodyLines(lines: readonly string[]): string {
-	const wrapped = lines.flatMap((line) => wrapDisplayLines(line, APPROVAL_BODY_WIDTH))
-	if (wrapped.length <= APPROVAL_BODY_MAX_LINES) return wrapped.join("\n")
-	const kept = wrapped.slice(0, APPROVAL_BODY_MAX_LINES - 1)
-	const hidden = wrapped.length - kept.length
-	kept.push(t("overlay.ask.overflowLines", { count: String(hidden) }))
-	return kept.join("\n")
+/**
+ * Priority-ordered body layout. The source line and fixed notes (subagent args
+ * note, escalation hints) stay; the command summary keeps at least one row; the
+ * reason is capped to a few rows first. Any dropped rows collapse into one
+ * overflow hint line so the text fits `maxLines` and the button row stays on
+ * screen.
+ */
+export function layoutApprovalBody(
+	parts: { source: string; reason?: string; summary?: string; notes?: readonly string[] },
+	width: number,
+	maxLines: number = APPROVAL_BODY_MAX_LINES,
+): string {
+	const rowsOf = (text: string | undefined) => (text === undefined ? [] : wrapDisplayLines(text, width))
+	const sourceRows = rowsOf(parts.source)
+	const noteRows = (parts.notes ?? []).flatMap((note) => rowsOf(note))
+	const summaryRows = rowsOf(parts.summary)
+	const reasonRows = rowsOf(parts.reason)
+
+	const out: string[] = []
+	let hidden = 0
+	let budget = Math.max(1, maxLines)
+	const sourceTaken = sourceRows.slice(0, Math.min(1, budget))
+	out.push(...sourceTaken)
+	budget -= sourceTaken.length
+	hidden += Math.max(0, sourceRows.length - sourceTaken.length)
+
+	const notesTaken = noteRows.slice(0, budget)
+	hidden += Math.max(0, noteRows.length - notesTaken.length)
+	budget -= notesTaken.length
+
+	let summaryTaken: string[] = []
+	let reasonTaken: string[] = []
+	const totalContent = summaryRows.length + reasonRows.length
+	if (totalContent <= budget) {
+		summaryTaken = summaryRows
+		reasonTaken = reasonRows
+	} else {
+		// Reserve one row for the overflow hint before handing rows to content.
+		const contentBudget = Math.max(0, budget - (budget >= 1 ? 1 : 0))
+		let summaryMax = 0
+		let reasonMax = 0
+		if (summaryRows.length > 0 && reasonRows.length > 0) {
+			if (contentBudget >= 1) {
+				summaryMax = 1
+				reasonMax = Math.min(APPROVAL_REASON_MAX_ROWS, contentBudget - 1)
+				let used = summaryMax + reasonMax
+				const extraSummary = Math.min(
+					summaryRows.length - summaryMax,
+					APPROVAL_SUMMARY_MAX_ROWS - summaryMax,
+					contentBudget - used,
+				)
+				if (extraSummary > 0) {
+					summaryMax += extraSummary
+					used += extraSummary
+				}
+				const extraReason = Math.min(
+					reasonRows.length - reasonMax,
+					APPROVAL_REASON_MAX_ROWS - reasonMax,
+					contentBudget - used,
+				)
+				if (extraReason > 0) reasonMax += extraReason
+			}
+		} else if (summaryRows.length > 0) {
+			summaryMax = Math.min(APPROVAL_SUMMARY_MAX_ROWS, contentBudget)
+		} else if (reasonRows.length > 0) {
+			reasonMax = Math.min(APPROVAL_REASON_MAX_ROWS, contentBudget)
+		}
+		summaryTaken = summaryRows.slice(0, summaryMax)
+		reasonTaken = reasonRows.slice(0, reasonMax)
+		hidden += (summaryRows.length - summaryTaken.length) + (reasonRows.length - reasonTaken.length)
+	}
+	out.push(...reasonTaken, ...summaryTaken, ...notesTaken)
+	if (hidden > 0) {
+		const overflow = wrapDisplayLines(t("overlay.ask.overflowLines", { count: String(hidden) }), width)[0] ?? ""
+		if (out.length >= maxLines) out.length = Math.max(0, maxLines - 1)
+		out.push(overflow)
+	}
+	return out.slice(0, maxLines).join("\n")
 }
 
 export function ApprovalCard(props: {
@@ -173,9 +252,10 @@ export function ApprovalCard(props: {
 	/** F1-A3: source identity — absent on a main-session ask. */
 	childSessionId?: string
 	parentSessionId?: string
-	/** Resolved subagent display label for `childSessionId`; falls back to a
-	 *  short id when the roster has no row for it. */
-	subagentLabel?: string
+	/** Resolved subagent display label accessor; read at render time so a
+	 *  roster that arrives after the card mounts can still name the source.
+	 *  Falls back to a short id when no row matches. */
+	subagentLabel?: () => string | undefined
 	/** Page projection rows, used to reverse-look a main-session tool call's
 	 *  args by callId (the wire ask carries none). */
 	rows?: () => readonly SeamRow[]
@@ -186,18 +266,19 @@ export function ApprovalCard(props: {
 	invalidatedReason?: string
 	onVerdict: (verdict: BridgeApprovalVerdict) => void
 }) {
+	const dimensions = useTerminalDimensions()
+	const bodyWidth = () => dialogContentWidth("medium", dimensions().width)
 	const invalidated = () => props.invalidatedReason !== undefined
 	const isChild = () => props.childSessionId !== undefined
 	const sourceText = () => {
 		if (props.childSessionId === undefined) return t("overlay.ask.sourceMain")
-		return props.subagentLabel !== undefined && props.subagentLabel !== ""
-			? props.subagentLabel
-			: shortSessionId(props.childSessionId)
+		const label = props.subagentLabel?.()
+		return label !== undefined && label !== "" ? label : shortSessionId(props.childSessionId)
 	}
 	const sourceLine = () => t("overlay.ask.sourceLine", { source: sourceText() })
 	const reasonText = () => {
 		const value = props.args.reason
-		return typeof value === "string" && value.trim() !== "" ? value.trim() : undefined
+		return typeof value === "string" && value.trim() !== "" ? truncateReason(value) : undefined
 	}
 	const summaryText = () => {
 		if (isChild()) return undefined
@@ -208,20 +289,30 @@ export function ApprovalCard(props: {
 	}
 	const bodyMessage = () => {
 		if (invalidated()) {
-			return capBodyLines([sourceLine(), t("overlay.ask.invalidated", { reason: props.invalidatedReason ?? "" })])
+			return layoutApprovalBody(
+				{
+					source: sourceLine(),
+					reason: t("overlay.ask.invalidated", { reason: props.invalidatedReason ?? "" }),
+				},
+				bodyWidth(),
+			)
 		}
-		const lines = [sourceLine()]
-		const reason = reasonText()
-		if (reason !== undefined) lines.push(reason)
-		const summary = summaryText()
-		if (summary !== undefined) lines.push(summary)
-		if (isChild()) lines.push(t("overlay.ask.childArgsNote"))
 		// 真机布局裁决（80 列英文帧坐实）：60 列卡内 4 按钮行可用
 		// 约 54 列，放不下带短句的 a/s 标签，连 Reject/Allow 都被
 		// 拦腰折断。故按钮回退为短词 always/session，大白话语义
 		// 改在正文图例两行展示（只在授予 escalation 时出现）。
-		if (props.escalation === true) lines.push(t("overlay.ask.alwaysHint"), t("overlay.ask.sessionHint"))
-		return capBodyLines(lines)
+		const notes: string[] = []
+		if (isChild()) notes.push(t("overlay.ask.childArgsNote"))
+		if (props.escalation === true) notes.push(t("overlay.ask.alwaysHint"), t("overlay.ask.sessionHint"))
+		return layoutApprovalBody(
+			{
+				source: sourceLine(),
+				reason: reasonText(),
+				summary: summaryText(),
+				notes,
+			},
+			bodyWidth(),
+		)
 	}
 	return (
 		<DialogConfirm
@@ -396,7 +487,7 @@ export function TurnOverlayHost(props: {
 							parentSessionId={approval.parentSessionId}
 							subagentLabel={
 								approval.childSessionId !== undefined
-									? props.subagentLabel?.(approval.childSessionId)
+									? () => props.subagentLabel?.(approval.childSessionId!)
 									: undefined
 							}
 							rows={props.rows}

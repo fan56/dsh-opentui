@@ -211,6 +211,12 @@ export class TurnOverlayController {
 				(entry) => entry.request.invalidatedReason !== undefined && entry.request.eventId === eventId,
 			)
 		) return
+		// Remember the source identity before the open card is dropped so the
+		// terminal card keeps showing the right trigger (subagent vs main).
+		const previous = this.#approvals.find((entry) => entry.request.eventId === eventId)?.request
+		const snapshot = this.#pendingAsks?.().find((ask) => ask.eventId === eventId && ask.kind === "approval")
+		const childSessionId = previous?.childSessionId ?? snapshot?.childSessionId
+		const parentSessionId = previous?.parentSessionId ?? snapshot?.parentSessionId
 		// Drop any open card for this ask without treating it as a verdict/pick.
 		this.#approvals = this.#approvals.filter((entry) => {
 			if (entry.request.eventId !== eventId) return true
@@ -228,6 +234,8 @@ export class TurnOverlayController {
 				name: "ask",
 				args: {},
 				eventId,
+				...(childSessionId !== undefined ? { childSessionId } : {}),
+				...(parentSessionId !== undefined ? { parentSessionId } : {}),
 				escalation: false,
 				invalidatedReason: reason,
 			},

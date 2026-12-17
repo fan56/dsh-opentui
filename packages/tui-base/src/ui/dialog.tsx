@@ -52,6 +52,14 @@ export function dialogWidth(size: DialogSize) {
   return 60
 }
 
+/** Usable content width inside a dialog card: clamp the card to the terminal
+ *  (`maxWidth = terminalWidth - 2`), then subtract the two border columns and
+ *  the DIALOG_INSET padding on both sides. */
+export function dialogContentWidth(size: DialogSize, terminalWidth: number): number {
+  const cardWidth = Math.min(dialogWidth(size), terminalWidth - 2)
+  return Math.max(8, cardWidth - 2 - DIALOG_INSET * 2)
+}
+
 export function Dialog(
   props: ParentProps<{
     size?: DialogSize
