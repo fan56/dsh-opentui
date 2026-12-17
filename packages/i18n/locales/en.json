@@ -669,6 +669,8 @@
   "panel.plugins.notice.failedNoError": "{target}: change failed",
   "panel.plugins.confirm.object": "{operation}: {target}",
   "panel.plugins.confirm.op.setBundleEnabled": "enable/disable bundle",
+  "panel.plugins.confirm.op.enableBundle": "enable bundle",
+  "panel.plugins.confirm.op.disableBundle": "disable bundle",
   "panel.plugins.confirm.op.removeBundle": "uninstall bundle",
   "panel.plugins.confirm.op.installBundle": "install plugin",
   "panel.plugins.confirm.op.updateBundle": "update bundle",

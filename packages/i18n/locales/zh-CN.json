@@ -669,6 +669,8 @@
   "panel.plugins.notice.failedNoError": "{target}：变更失败",
   "panel.plugins.confirm.object": "{operation}：{target}",
   "panel.plugins.confirm.op.setBundleEnabled": "启用/停用插件包",
+  "panel.plugins.confirm.op.enableBundle": "启用插件包",
+  "panel.plugins.confirm.op.disableBundle": "停用插件包",
   "panel.plugins.confirm.op.removeBundle": "卸载插件包",
   "panel.plugins.confirm.op.installBundle": "安装插件",
   "panel.plugins.confirm.op.updateBundle": "更新插件包",
