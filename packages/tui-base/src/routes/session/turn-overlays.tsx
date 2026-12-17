@@ -30,6 +30,9 @@
 import { createEffect, createSignal, onCleanup, onMount, Show, type JSX } from "solid-js"
 import { onAnimationTick } from "@opentui/solid"
 import type { SeamAskPick, SeamAskQuestion, SeamSessionEvent } from "../../seams/session"
+import type { SeamRow } from "./seam-rows"
+import { graphemes } from "../../util/locale"
+import { stringWidth } from "../../util/string-width"
 import type { BridgeApprovalVerdict, BridgeAskSnapshot } from "./turn-overlay-controller"
 import { DialogConfirm } from "../../ui/dialog-confirm"
 import { useDialog } from "../../ui/dialog"
@@ -57,6 +60,113 @@ export function shortSessionId(id: string): string {
 	return id.length > 8 ? id.slice(0, 8) : id
 }
 
+/** Max visual body rows on the approval card: the 80x24 Dialog pins the top at
+ *  height/4 (6 rows) and the fixed frame/header/footer leave ~8 rows, so 6
+ *  keeps the button row on screen with a margin. Overflow becomes a count line. */
+export const APPROVAL_BODY_WIDTH = 52
+export const APPROVAL_BODY_MAX_LINES = 6
+
+/** Machine identifiers carried by the approval args — never painted as the
+ *  human-readable body. */
+const MACHINE_ARG_KEYS = new Set(["callId", "eventId", "reason", "childSessionId", "parentSessionId"])
+/** Readable tool-call fields preferred for the summary (command/path/etc). */
+const READABLE_ARG_KEYS = [
+	"command",
+	"file_path",
+	"path",
+	"pattern",
+	"query",
+	"url",
+	"description",
+	"agent",
+	"agent_id",
+	"prompt",
+	"message",
+]
+
+/** Drop machine ids and keep the readable tool fields; undefined when the
+ *  args carry nothing human (e.g. only `{callId, reason, eventId}`). */
+export function readableArgsFrom(args: Record<string, unknown>): Record<string, unknown> | undefined {
+	const rest: Record<string, unknown> = {}
+	for (const [key, value] of Object.entries(args)) {
+		if (!MACHINE_ARG_KEYS.has(key)) rest[key] = value
+	}
+	if (Object.keys(rest).length === 0) return undefined
+	const picked: Record<string, unknown> = {}
+	for (const key of READABLE_ARG_KEYS) {
+		if (key in rest) picked[key] = rest[key]
+	}
+	return Object.keys(picked).length > 0 ? picked : rest
+}
+
+function parseToolArgs(raw: string): Record<string, unknown> | undefined {
+	try {
+		const parsed: unknown = JSON.parse(raw)
+		if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return undefined
+		return parsed as Record<string, unknown>
+	} catch {
+		return undefined
+	}
+}
+
+/** Main-session approval fallback: reverse-look the live tool row by callId
+ *  and extract readable fields from its args JSON. The wire ask itself has no
+ *  tool args, so the projection row is the only source. */
+export function findToolCallArgs(
+	rows: readonly SeamRow[] | undefined,
+	callId: unknown,
+): Record<string, unknown> | undefined {
+	if (rows === undefined || typeof callId !== "string" || callId === "") return undefined
+	const key = `tool:live:${callId}`
+	for (let index = rows.length - 1; index >= 0; index -= 1) {
+		const row = rows[index]!
+		if (row.kind !== "tool" || row.key !== key) continue
+		const parsed = parseToolArgs(row.args)
+		if (parsed === undefined) return undefined
+		const rest: Record<string, unknown> = {}
+		for (const field of READABLE_ARG_KEYS) {
+			if (field in parsed) rest[field] = parsed[field]
+		}
+		return Object.keys(rest).length > 0 ? rest : parsed
+	}
+	return undefined
+}
+
+/** Wrap text to display columns, splitting on newlines and grapheme widths so
+ *  CJK/emoji never overflow the card width. */
+export function wrapDisplayLines(text: string, width: number): string[] {
+	const out: string[] = []
+	for (const raw of text.split("\n")) {
+		if (raw === "") {
+			out.push("")
+			continue
+		}
+		let line = ""
+		let used = 0
+		for (const segment of graphemes(raw)) {
+			const next = stringWidth(segment)
+			if (used + next > width && line !== "") {
+				out.push(line)
+				line = ""
+				used = 0
+			}
+			line += segment
+			used += next
+		}
+		out.push(line)
+	}
+	return out
+}
+
+function capBodyLines(lines: readonly string[]): string {
+	const wrapped = lines.flatMap((line) => wrapDisplayLines(line, APPROVAL_BODY_WIDTH))
+	if (wrapped.length <= APPROVAL_BODY_MAX_LINES) return wrapped.join("\n")
+	const kept = wrapped.slice(0, APPROVAL_BODY_MAX_LINES - 1)
+	const hidden = wrapped.length - kept.length
+	kept.push(t("overlay.ask.overflowLines", { count: String(hidden) }))
+	return kept.join("\n")
+}
+
 export function ApprovalCard(props: {
 	name: string
 	args: Record<string, unknown>
@@ -66,6 +176,9 @@ export function ApprovalCard(props: {
 	/** Resolved subagent display label for `childSessionId`; falls back to a
 	 *  short id when the roster has no row for it. */
 	subagentLabel?: string
+	/** Page projection rows, used to reverse-look a main-session tool call's
+	 *  args by callId (the wire ask carries none). */
+	rows?: () => readonly SeamRow[]
 	/** ADR-0011: only true when the host granted escalation on this ask. */
 	escalation?: boolean
 	/** A6: a rebuilt card whose ask.response failed (ask/turn gone). Terminal
@@ -74,6 +187,7 @@ export function ApprovalCard(props: {
 	onVerdict: (verdict: BridgeApprovalVerdict) => void
 }) {
 	const invalidated = () => props.invalidatedReason !== undefined
+	const isChild = () => props.childSessionId !== undefined
 	const sourceText = () => {
 		if (props.childSessionId === undefined) return t("overlay.ask.sourceMain")
 		return props.subagentLabel !== undefined && props.subagentLabel !== ""
@@ -81,6 +195,34 @@ export function ApprovalCard(props: {
 			: shortSessionId(props.childSessionId)
 	}
 	const sourceLine = () => t("overlay.ask.sourceLine", { source: sourceText() })
+	const reasonText = () => {
+		const value = props.args.reason
+		return typeof value === "string" && value.trim() !== "" ? value.trim() : undefined
+	}
+	const summaryText = () => {
+		if (isChild()) return undefined
+		const direct = readableArgsFrom(props.args)
+		if (direct !== undefined) return summarizeArgs(props.name, direct)
+		const fromRows = findToolCallArgs(props.rows?.(), props.args.callId)
+		return fromRows !== undefined ? summarizeArgs(props.name, fromRows) : undefined
+	}
+	const bodyMessage = () => {
+		if (invalidated()) {
+			return capBodyLines([sourceLine(), t("overlay.ask.invalidated", { reason: props.invalidatedReason ?? "" })])
+		}
+		const lines = [sourceLine()]
+		const reason = reasonText()
+		if (reason !== undefined) lines.push(reason)
+		const summary = summaryText()
+		if (summary !== undefined) lines.push(summary)
+		if (isChild()) lines.push(t("overlay.ask.childArgsNote"))
+		// 真机布局裁决（80 列英文帧坐实）：60 列卡内 4 按钮行可用
+		// 约 54 列，放不下带短句的 a/s 标签，连 Reject/Allow 都被
+		// 拦腰折断。故按钮回退为短词 always/session，大白话语义
+		// 改在正文图例两行展示（只在授予 escalation 时出现）。
+		if (props.escalation === true) lines.push(t("overlay.ask.alwaysHint"), t("overlay.ask.sessionHint"))
+		return capBodyLines(lines)
+	}
 	return (
 		<DialogConfirm
 			// Reminder marker (skin contract §1 提醒脉冲): `⚠` marks the card.
@@ -92,17 +234,7 @@ export function ApprovalCard(props: {
 			title={invalidated()
 				? t("overlay.ask.invalidatedTitle")
 				: t("overlay.ask.approvalTitle", { name: props.name })}
-			message={invalidated()
-				? `${sourceLine()}\n${t("overlay.ask.invalidated", { reason: props.invalidatedReason ?? "" })}`
-				: `${sourceLine()}\n${summarizeArgs(props.name, props.args)}${
-						// 真机布局裁决（80 列英文帧坐实）：60 列卡内 4 按钮行可用
-						// 约 54 列，放不下带短句的 a/s 标签，连 Reject/Allow 都被
-						// 拦腰折断。故按钮回退为短词 always/session，大白话语义
-						// 改在正文图例两行展示（只在授予 escalation 时出现）。
-						props.escalation === true
-							? `\n${t("overlay.ask.alwaysHint")}\n${t("overlay.ask.sessionHint")}`
-							: ""
-					}`}
+			message={bodyMessage()}
 			label={invalidated()
 				? { confirm: t("overlay.ask.invalidatedAck"), cancel: t("overlay.ask.invalidatedAck") }
 				: { confirm: t("overlay.ask.allow"), cancel: t("overlay.ask.reject") }}
@@ -169,6 +301,8 @@ export function TurnOverlayHost(props: {
 	/** Resolve a subagent display label for a `childSessionId` (the page reads
 	 *  the seam's subagent roster); absent → the card falls back to a short id. */
 	subagentLabel?: (childSessionId: string) => string | undefined
+	/** Page projection rows for main-session tool-arg reverse lookup. */
+	rows?: () => readonly SeamRow[]
 }) {
 	const dialog = useDialog()
 	const dock = useDock()
@@ -265,6 +399,7 @@ export function TurnOverlayHost(props: {
 									? props.subagentLabel?.(approval.childSessionId)
 									: undefined
 							}
+							rows={props.rows}
 							escalation={approval.escalation}
 							invalidatedReason={approval.invalidatedReason}
 							onVerdict={(verdict) => {

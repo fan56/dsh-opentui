@@ -1263,6 +1263,7 @@ function V2SessionPageBody(props: {
 			if (view === undefined) return undefined
 			return `${subagentNamePrefix(view.name, view.label)}${view.label}`
 		},
+		rows: () => projection.rows,
 	})
 
 	// R1b/oldfox-R1: the shipped client mounts SessionComposer (v2), not the

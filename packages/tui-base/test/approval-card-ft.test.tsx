@@ -25,6 +25,7 @@ import {
 	TurnOverlayController,
 	type BridgeAskSnapshot,
 } from "../src/routes/session/turn-overlay-controller"
+import type { SeamRow } from "../src/routes/session/seam-rows"
 
 beforeAll(() => {
 	const { languages } = loadLocales({ bundledDir: bundledLocalesDir() })
@@ -64,6 +65,7 @@ async function mount(
 		width?: number
 		height?: number
 		subagentLabel?: (childSessionId: string) => string | undefined
+		rows?: () => readonly SeamRow[]
 	} = {},
 ) {
 	const controller = new TurnOverlayController()
@@ -84,7 +86,11 @@ async function mount(
 													<text wrapMode="none">{options.backgroundText}</text>
 												</box>
 											</Show>
-											<TurnOverlayHost controller={controller} subagentLabel={options.subagentLabel} />
+											<TurnOverlayHost
+												controller={controller}
+												subagentLabel={options.subagentLabel}
+												rows={options.rows}
+											/>
 											<PageAndCancelKeys calls={calls} />
 										</DockProvider>
 									</DialogProvider>
@@ -214,6 +220,114 @@ describe("approval card keys (ADR-0011 T5a)", () => {
 			expect(frame(setup)).toContain("source: orphan-s")
 			controller.rejectApproval()
 			expect(await orphan).toBe("rejected")
+		} finally {
+			await setup.dispose()
+		}
+	})
+
+	test("body is human-readable: reason preferred, machine ids hidden, main-session tool args reverse-looked from projection rows, child note shown", async () => {
+		const rows: SeamRow[] = [
+			{
+				key: "tool:live:c-rows",
+				kind: "tool",
+				name: "bash",
+				args: JSON.stringify({ command: "pnpm test" }),
+				status: "running",
+			},
+		]
+		const snapshot: BridgeAskSnapshot[] = [
+			{
+				eventId: "t1:ask-child",
+				kind: "approval",
+				toolName: "bash",
+				callId: "c-child",
+				childSessionId: "child-1",
+				parentSessionId: "s1",
+			},
+		]
+		const { setup, controller } = await mount(() => snapshot, {
+			rows: () => rows,
+			subagentLabel: () => "helper",
+		})
+		try {
+			// Main-session ask: reason + readable args from the matching tool row;
+			// callId/eventId are NOT painted.
+			const main = controller.requestApproval("bash", {
+				callId: "c-rows",
+				eventId: "t1:ask-main",
+				reason: "run the test suite",
+			})
+			await settle(setup)
+			const mainFrame = frame(setup)
+			expect(mainFrame).toContain("run the test suite")
+			expect(mainFrame).toContain("pnpm test")
+			expect(mainFrame).not.toContain("c-rows")
+			expect(mainFrame).not.toContain("t1:ask-main")
+			controller.confirmApproval()
+			expect(await main).toBe("allowed-once")
+			await settle(setup)
+
+			// Child ask: reason + the i18n note; no subagent args summary.
+			const child = controller.requestApproval("bash", {
+				callId: "c-child",
+				eventId: "t1:ask-child",
+				reason: "write config",
+			})
+			await settle(setup)
+			const childFrame = frame(setup)
+			expect(childFrame).toContain("source: helper")
+			expect(childFrame).toContain("write config")
+			expect(childFrame).toContain("Subagent tool arguments are not included")
+			expect(childFrame).not.toContain("c-child")
+			controller.rejectApproval()
+			expect(await child).toBe("rejected")
+			await settle(setup)
+
+			// Missing projection row: only the reason is shown, no machine id.
+			const missing = controller.requestApproval("bash", {
+				callId: "c-missing",
+				eventId: "t1:ask-missing",
+				reason: "fallback reason only",
+			})
+			await settle(setup)
+			const missingFrame = frame(setup)
+			expect(missingFrame).toContain("fallback reason only")
+			expect(missingFrame).not.toContain("c-missing")
+			expect(missingFrame).not.toContain("t1:ask-missing")
+			controller.rejectApproval()
+			expect(await missing).toBe("rejected")
+		} finally {
+			await setup.dispose()
+		}
+	})
+
+	test("80x24: long body is line-capped with an overflow hint and the button row stays on screen", async () => {
+		const snapshot: BridgeAskSnapshot[] = [
+			{
+				eventId: "t1:ask-1",
+				kind: "approval",
+				toolName: "bash",
+				callId: "c-1",
+				escalation: true,
+			},
+		]
+		const { setup, controller } = await mount(() => snapshot, { width: 80, height: 24 })
+		try {
+			const verdict = controller.requestApproval("bash", {
+				callId: "c-1",
+				time: Date.now(),
+				command: `echo ${"long-argument-".repeat(20)}`,
+				reason: `please approve ${"details ".repeat(30)}`,
+			})
+			// Direct extra args route through readableArgsFrom; use a long reason to
+			// force wrapping without relying on unknown fields.
+			await settle(setup)
+			const frameText = frame(setup)
+			expect(frameText.toLowerCase()).toContain("allow")
+			expect(frameText.toLowerCase()).toContain("reject")
+			expect(frameText).toContain("more lines")
+			controller.rejectApproval()
+			expect(await verdict).toBe("rejected")
 		} finally {
 			await setup.dispose()
 		}
