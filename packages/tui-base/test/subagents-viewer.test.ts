@@ -5,6 +5,8 @@
  * pinned entry hook — the /agents incident law).
  */
 import { beforeAll, describe, expect, test } from "bun:test"
+import { readFileSync } from "node:fs"
+import { join } from "node:path"
 import {
 	doublePressArmed,
 	externalDetailText,
@@ -309,6 +311,16 @@ describe("steer / stop echoes", () => {
 		expect(doublePressArmed(100, 100 + 49)).toBe(false) // auto-repeat pace
 		expect(doublePressArmed(100, 100 + MIN_DOUBLE_PRESS_GAP_MS - 1)).toBe(false)
 		expect(doublePressArmed(100, 100 + MIN_DOUBLE_PRESS_GAP_MS)).toBe(true)
+	})
+})
+
+describe("A-2 source wiring: steer prompt stays in panel-kit", () => {
+	test("the viewer no longer replaces the screen with DialogPrompt", () => {
+		const src = readFileSync(join(import.meta.dir, "..", "src/routes/session/subagents-viewer.tsx"), "utf8")
+		expect(src).not.toContain("dialog.replace(")
+		expect(src).not.toContain("DialogPrompt")
+		expect(src).toContain("renderSteer")
+		expect(src).toMatch(/panels\.open\(\(\) => renderSteer\(/)
 	})
 })
 
