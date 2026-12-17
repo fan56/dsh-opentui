@@ -192,6 +192,14 @@ describe("approval card keys (ADR-0011 T5a)", () => {
 				childSessionId: "child-123456",
 				parentSessionId: "s1",
 			},
+			{
+				eventId: "t1:ask-orphan",
+				kind: "approval",
+				toolName: "bash",
+				callId: "c-orphan",
+				childSessionId: "orphan-session-123456",
+				parentSessionId: "s1",
+			},
 		]
 		const { setup, controller } = await mount(() => snapshot, {
 			subagentLabel: (id) => (id === "child-123456" ? "helper-agent" : undefined),
@@ -214,7 +222,7 @@ describe("approval card keys (ADR-0011 T5a)", () => {
 			// A child ask with no roster label falls back to a short id.
 			const orphan = controller.requestApproval("bash", {
 				callId: "c-orphan",
-				childSessionId: "orphan-session-123456",
+				eventId: "t1:ask-orphan",
 			})
 			await settle(setup)
 			expect(frame(setup)).toContain("source: orphan-s")

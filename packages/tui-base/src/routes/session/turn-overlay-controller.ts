@@ -339,17 +339,13 @@ export class TurnOverlayController {
 	/** View-side entry — what `SeamTurnCallbacks.onApprove` awaits. The bridge
 	 *  seam calls this with `(toolName, {callId, reason})` when an
 	 *  `ask.request{kind:"approval"}` lands mid-turn; the matching snapshot row
-	 *  supplies `eventId` (for cancellation sync) and `escalation` (for the
-	 *  optional always/session actions). No snapshot / no match → a plain
-	 *  allow-once/reject card, never an implicit widen. */
+	 *  supplies `eventId` (for cancellation sync), `escalation` (for the
+	 *  optional always/session actions) and the child/parent source ids
+	 *  (`childSessionId` / `parentSessionId` are carried by the wire ask and
+	 *  its snapshot row). No snapshot / no match → a plain allow-once/reject
+	 *  card, never an implicit widen. */
 	requestApproval(name: string, args: Record<string, unknown>): Promise<SeamApprovalVerdict> {
 		const ask = this.#matchApproval(name, args)
-		const argString = (key: string): string | undefined => {
-			const value = args[key]
-			return typeof value === "string" && value !== "" ? value : undefined
-		}
-		const childSessionId = ask?.childSessionId ?? argString("childSessionId")
-		const parentSessionId = ask?.parentSessionId ?? argString("parentSessionId")
 		const promise = new Promise<BridgeApprovalVerdict>((resolve) => {
 			this.#approvals.push({
 				request: {
@@ -358,8 +354,8 @@ export class TurnOverlayController {
 					args,
 					escalation: ask?.escalation === true,
 					...(ask !== undefined ? { eventId: ask.eventId } : {}),
-					...(childSessionId !== undefined ? { childSessionId } : {}),
-					...(parentSessionId !== undefined ? { parentSessionId } : {}),
+					...(ask?.childSessionId !== undefined ? { childSessionId: ask.childSessionId } : {}),
+					...(ask?.parentSessionId !== undefined ? { parentSessionId: ask.parentSessionId } : {}),
 				},
 				resolve,
 			})
