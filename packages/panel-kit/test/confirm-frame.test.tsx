@@ -85,6 +85,51 @@ describe("confirm frame sizing (pure)", () => {
     expect(String(fitted.message).split("\n").length).toBe(24 - 4 - CONFIRM_FRAME_OVERHEAD)
   })
 
+  test("wrapConfirmMessage: mixed CJK + ASCII without spaces breaks at wide glyphs", () => {
+    expect(
+      wrapConfirmMessage("一二三四五六七八九abcdefghij klmnopqrst", 20).map((line) => line.trimEnd()),
+    ).toEqual(["一二三四五六七八九", "abcdefghij", "klmnopqrst"])
+  })
+
+  test("wrapConfirmMessage: - / . , : are break points", () => {
+    const lines = wrapConfirmMessage("a".repeat(12) + "-" + "b".repeat(12) + " " + "c".repeat(10), 20)
+    expect(lines.map((line) => line.trimEnd())).toEqual([
+      "aaaaaaaaaaaa-",
+      "bbbbbbbbbbbb",
+      "cccccccccc",
+    ])
+    for (const punct of ["-", "/", ".", ",", ":"]) {
+      expect(wrapConfirmMessage(`aa${punct}bb`, 4)).toEqual([`aa${punct}`, "bb"])
+    }
+  })
+
+  test("wrapConfirmMessage: keeps consecutive and leading spaces", () => {
+    const mid = wrapConfirmMessage("alpha       beta gamma", 20)
+    expect(mid).toHaveLength(2)
+    expect(mid[0]!.startsWith("alpha       beta")).toBe(true)
+    const lead = wrapConfirmMessage("     alpha beta gamma", 20)
+    expect(lead).toHaveLength(2)
+    expect(lead[0]!.startsWith("     alpha")).toBe(true)
+  })
+
+  test("wrapConfirmMessage: explicit newlines and empty paragraphs", () => {
+    expect(wrapConfirmMessage("line one\nline two", 40)).toEqual(["line one", "line two"])
+    expect(wrapConfirmMessage("a\n\nb", 40)).toEqual(["a", "", "b"])
+  })
+
+  test("fitConfirmFrame: conservative wrap overflows with an ellipsis instead of silently clipping", () => {
+    const line = "a".repeat(12) + "-" + "b".repeat(12) + " " + "c".repeat(10)
+    // 11 hyphenated paragraphs -> 33 estimated lines > maxLines (20 - 10 = 10 at 80x24).
+    const message = Array.from({ length: 11 }, () => line).join("\n")
+    const fitted = fitConfirmFrame({ message }, 80, 24)
+    expect(fitted.height).toBe(20)
+    expect(String(fitted.message).endsWith("…")).toBe(true)
+    expect(String(fitted.message).split("\n")).toHaveLength(20 - CONFIRM_FRAME_OVERHEAD)
+    // Short hyphenated message that fits is passed through unchanged.
+    const short = fitConfirmFrame({ message: line }, 80, 24)
+    expect(short.message).toBe(line)
+  })
+
   test("JSX messages keep the historical 12-row frame", () => {
     const message = { custom: true } as unknown as JSX.Element
     const fitted = fitConfirmFrame({ message }, 80, 24)

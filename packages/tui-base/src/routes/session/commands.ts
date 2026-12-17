@@ -113,6 +113,7 @@ export {
 	buildRestoreConfirmPreview,
 	confirmMaxItems,
 	confirmInnerWidth,
+	wrappedLineCount,
 } from "./command-families/prune"
 
 export { presetNextRow, findPresetRow, presetLabelFor } from "./command-families/preset"
