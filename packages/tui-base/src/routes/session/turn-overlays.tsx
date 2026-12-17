@@ -53,9 +53,19 @@ export function summarizeArgs(name: string, args: Record<string, unknown>, limit
 	return `${name} ${body}`.trim()
 }
 
+export function shortSessionId(id: string): string {
+	return id.length > 8 ? id.slice(0, 8) : id
+}
+
 export function ApprovalCard(props: {
 	name: string
 	args: Record<string, unknown>
+	/** F1-A3: source identity — absent on a main-session ask. */
+	childSessionId?: string
+	parentSessionId?: string
+	/** Resolved subagent display label for `childSessionId`; falls back to a
+	 *  short id when the roster has no row for it. */
+	subagentLabel?: string
 	/** ADR-0011: only true when the host granted escalation on this ask. */
 	escalation?: boolean
 	/** A6: a rebuilt card whose ask.response failed (ask/turn gone). Terminal
@@ -64,6 +74,13 @@ export function ApprovalCard(props: {
 	onVerdict: (verdict: BridgeApprovalVerdict) => void
 }) {
 	const invalidated = () => props.invalidatedReason !== undefined
+	const sourceText = () => {
+		if (props.childSessionId === undefined) return t("overlay.ask.sourceMain")
+		return props.subagentLabel !== undefined && props.subagentLabel !== ""
+			? props.subagentLabel
+			: shortSessionId(props.childSessionId)
+	}
+	const sourceLine = () => t("overlay.ask.sourceLine", { source: sourceText() })
 	return (
 		<DialogConfirm
 			// Reminder marker (skin contract §1 提醒脉冲): `⚠` marks the card.
@@ -76,8 +93,8 @@ export function ApprovalCard(props: {
 				? t("overlay.ask.invalidatedTitle")
 				: t("overlay.ask.approvalTitle", { name: props.name })}
 			message={invalidated()
-				? t("overlay.ask.invalidated", { reason: props.invalidatedReason ?? "" })
-				: `${summarizeArgs(props.name, props.args)}${
+				? `${sourceLine()}\n${t("overlay.ask.invalidated", { reason: props.invalidatedReason ?? "" })}`
+				: `${sourceLine()}\n${summarizeArgs(props.name, props.args)}${
 						// 真机布局裁决（80 列英文帧坐实）：60 列卡内 4 按钮行可用
 						// 约 54 列，放不下带短句的 a/s 标签，连 Reject/Allow 都被
 						// 拦腰折断。故按钮回退为短词 always/session，大白话语义
@@ -149,6 +166,9 @@ export function ReminderBadge(): JSX.Element {
 export function TurnOverlayHost(props: {
 	controller: TurnOverlayController
 	reclaimFocus?: () => void
+	/** Resolve a subagent display label for a `childSessionId` (the page reads
+	 *  the seam's subagent roster); absent → the card falls back to a short id. */
+	subagentLabel?: (childSessionId: string) => string | undefined
 }) {
 	const dialog = useDialog()
 	const dock = useDock()
@@ -238,6 +258,13 @@ export function TurnOverlayHost(props: {
 						<ApprovalCard
 							name={approval.name}
 							args={approval.args}
+							childSessionId={approval.childSessionId}
+							parentSessionId={approval.parentSessionId}
+							subagentLabel={
+								approval.childSessionId !== undefined
+									? props.subagentLabel?.(approval.childSessionId)
+									: undefined
+							}
 							escalation={approval.escalation}
 							invalidatedReason={approval.invalidatedReason}
 							onVerdict={(verdict) => {

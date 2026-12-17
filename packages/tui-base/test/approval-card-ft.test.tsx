@@ -59,7 +59,12 @@ function PageAndCancelKeys(props: { calls: string[] }) {
 
 async function mount(
 	snapshot: () => readonly BridgeAskSnapshot[] = () => [],
-	options: { backgroundText?: string; width?: number; height?: number } = {},
+	options: {
+		backgroundText?: string
+		width?: number
+		height?: number
+		subagentLabel?: (childSessionId: string) => string | undefined
+	} = {},
 ) {
 	const controller = new TurnOverlayController()
 	controller.attachPendingAsks(snapshot)
@@ -79,7 +84,7 @@ async function mount(
 													<text wrapMode="none">{options.backgroundText}</text>
 												</box>
 											</Show>
-											<TurnOverlayHost controller={controller} />
+											<TurnOverlayHost controller={controller} subagentLabel={options.subagentLabel} />
 											<PageAndCancelKeys calls={calls} />
 										</DockProvider>
 									</DialogProvider>
@@ -165,6 +170,50 @@ describe("approval card keys (ADR-0011 T5a)", () => {
 			await settle(setup)
 			expect(await second).toBe("session")
 			expect(calls).not.toContain("interrupt")
+		} finally {
+			await setup.dispose()
+		}
+	})
+
+	test("source line: main-session ask shows main session; subagent ask shows its label or short id", async () => {
+		const snapshot: BridgeAskSnapshot[] = [
+			{ eventId: "t1:ask-main", kind: "approval", toolName: "bash", callId: "c-main" },
+			{
+				eventId: "t1:ask-child",
+				kind: "approval",
+				toolName: "bash",
+				callId: "c-child",
+				childSessionId: "child-123456",
+				parentSessionId: "s1",
+			},
+		]
+		const { setup, controller } = await mount(() => snapshot, {
+			subagentLabel: (id) => (id === "child-123456" ? "helper-agent" : undefined),
+		})
+		try {
+			const main = controller.requestApproval("bash", { callId: "c-main" })
+			await settle(setup)
+			expect(frame(setup)).toContain("source: main session")
+			controller.confirmApproval()
+			expect(await main).toBe("allowed-once")
+			await settle(setup)
+
+			const child = controller.requestApproval("bash", { callId: "c-child", eventId: "t1:ask-child" })
+			await settle(setup)
+			expect(frame(setup)).toContain("source: helper-agent")
+			controller.rejectApproval()
+			expect(await child).toBe("rejected")
+			await settle(setup)
+
+			// A child ask with no roster label falls back to a short id.
+			const orphan = controller.requestApproval("bash", {
+				callId: "c-orphan",
+				childSessionId: "orphan-session-123456",
+			})
+			await settle(setup)
+			expect(frame(setup)).toContain("source: orphan-s")
+			controller.rejectApproval()
+			expect(await orphan).toBe("rejected")
 		} finally {
 			await setup.dispose()
 		}

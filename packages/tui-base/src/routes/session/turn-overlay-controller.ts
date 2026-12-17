@@ -57,6 +57,10 @@ export type PendingApproval = {
 	/** ADR-0011: the bridge ask this card answers, when one is attached. Used
 	 *  by `syncPendingAsks()` to close a card the host cancelled/settled. */
 	eventId?: string
+	/** F1-A3: requesting child / parent session on a subagent ask (absent on a
+	 *  main-session ask). The card uses these to name the trigger source. */
+	childSessionId?: string
+	parentSessionId?: string
 	/** Host granted escalation: the card may offer `always` / `session`. Never
 	 *  inferred from args (the seam's approval args carry no escalation bit). */
 	escalation: boolean
@@ -261,6 +265,8 @@ export class TurnOverlayController {
 					name: "ask",
 					args: {},
 					...(entry.request.eventId !== undefined ? { eventId: entry.request.eventId } : {}),
+					...(entry.request.childSessionId !== undefined ? { childSessionId: entry.request.childSessionId } : {}),
+					...(entry.request.parentSessionId !== undefined ? { parentSessionId: entry.request.parentSessionId } : {}),
 					escalation: false,
 					invalidatedReason: reason,
 				},
@@ -338,6 +344,12 @@ export class TurnOverlayController {
 	 *  allow-once/reject card, never an implicit widen. */
 	requestApproval(name: string, args: Record<string, unknown>): Promise<SeamApprovalVerdict> {
 		const ask = this.#matchApproval(name, args)
+		const argString = (key: string): string | undefined => {
+			const value = args[key]
+			return typeof value === "string" && value !== "" ? value : undefined
+		}
+		const childSessionId = ask?.childSessionId ?? argString("childSessionId")
+		const parentSessionId = ask?.parentSessionId ?? argString("parentSessionId")
 		const promise = new Promise<BridgeApprovalVerdict>((resolve) => {
 			this.#approvals.push({
 				request: {
@@ -346,6 +358,8 @@ export class TurnOverlayController {
 					args,
 					escalation: ask?.escalation === true,
 					...(ask !== undefined ? { eventId: ask.eventId } : {}),
+					...(childSessionId !== undefined ? { childSessionId } : {}),
+					...(parentSessionId !== undefined ? { parentSessionId } : {}),
 				},
 				resolve,
 			})

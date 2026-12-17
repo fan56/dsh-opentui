@@ -41,6 +41,7 @@ import { WelcomeHero } from "../src/routes/welcome-hero"
 import { useTerminalSize } from "../src/routes/session/terminal-size"
 import { pickDailyQuote } from "../src/routes/quotes"
 import { registerSubagentSteerFeedback } from "../src/routes/session/subagent-markers"
+import { subagentNamePrefix } from "../src/routes/session/subagent-name"
 import { createSeamRows } from "../src/routes/session/seam-rows"
 import {
 	initialFooterProbeState,
@@ -1254,6 +1255,13 @@ function V2SessionPageBody(props: {
 		controller: overlays,
 		reclaimFocus: () => {
 			if (composerRef && !composerRef.focused()) composerRef.focus()
+		},
+		// F1-A3 source line: name the subagent from the seam's roster (same
+		// name-prefix rule as the /subagents rows); absent → short id fallback.
+		subagentLabel: (childSessionId: string) => {
+			const view = (seam.subagentViews?.() ?? []).find((row) => row.id === childSessionId)
+			if (view === undefined) return undefined
+			return `${subagentNamePrefix(view.name, view.label)}${view.label}`
 		},
 	})
 

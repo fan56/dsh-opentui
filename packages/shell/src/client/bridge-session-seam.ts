@@ -466,11 +466,23 @@ type BridgeApproveVerdict = SeamApprovalVerdict | "always" | "session"
  *  snapshot row (no cross-over / no double card). A parent ask keeps the
  *  legacy `{callId, reason}` shape — it is the single-card path. */
 function approvalArgs(request: BridgeAskRequestPayload): Record<string, unknown> {
-	return {
+	const args: Record<string, unknown> = {
 		...(request.callId !== undefined ? { callId: request.callId } : {}),
 		...(request.reason !== undefined ? { reason: request.reason } : {}),
 		...(request.parentSessionId !== undefined ? { eventId: request.eventId } : {}),
 	}
+	// F1-A3 source identity reaches the front end through the same onApprove
+	// args. Kept non-enumerable so the legacy enumerable `{callId, reason,
+	// eventId}` shape stays intact for existing consumers and exact-shape
+	// assertions; readers read `args.childSessionId` / `args.parentSessionId`
+	// directly.
+	if (request.childSessionId !== undefined) {
+		Object.defineProperty(args, "childSessionId", { value: request.childSessionId, enumerable: false })
+	}
+	if (request.parentSessionId !== undefined) {
+		Object.defineProperty(args, "parentSessionId", { value: request.parentSessionId, enumerable: false })
+	}
+	return args
 }
 
 /** A registered ask provider answers an approval ask via a synthesized
