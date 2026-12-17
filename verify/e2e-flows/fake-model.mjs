@@ -110,6 +110,23 @@ const lastUserText = (messages = []) => {
   return ''
 }
 
+/**
+ * Raw content shape of the last user message: 'parts' for the content-part
+ * array dsh 0.3.0-rc.1+ sends, 'string' for the older plain-text wire. Logged
+ * per request so the next host wire-shape change is visible at a glance
+ * ('other' / 'none' keep an unexpected or missing payload honest).
+ */
+const contentShapeOf = (messages = []) => {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i]
+    if (m?.role !== 'user') continue
+    if (Array.isArray(m.content)) return 'parts'
+    if (typeof m.content === 'string') return 'string'
+    return 'other'
+  }
+  return 'none'
+}
+
 /** The last user message that carries one of our markers. */
 const lastMarker = (messages, markers) => {
   for (let i = messages.length - 1; i >= 0; i--) {
@@ -170,6 +187,7 @@ const server = createServer((req, res) => {
     const phase = isTitleReq ? 'title' : marker?.key ?? 'ack'
     logReq({
       t: Date.now(), phase, prompt: prompt.slice(0, 200), stream: payload.stream !== false,
+      contentShape: contentShapeOf(messages),
       toolNames, hasToolResult, msgs: messages.length,
       marker: marker?.text.slice(0, 200),
     })
