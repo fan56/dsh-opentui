@@ -28,12 +28,16 @@ import { TextAttributes } from "@opentui/core"
 import { Keymap } from "../../context/keymap"
 import { useIsPageOwner } from "../../context/input-ownership"
 import { t } from "../../i18n"
-import { usePanels } from "@dsh-opentui/panel-kit"
+import { ConfirmDialog, usePanels, type PanelHandle } from "@dsh-opentui/panel-kit"
+import { useTerminalDimensions } from "@opentui/solid"
 import { useThemeOptional } from "../../context/theme"
 import { successColor, warningColor } from "../../skin/semantic"
 import {
 	applyOneSkillChange,
 	buildSkillsDiscardMessage,
+	discardConfirmFrameHeight,
+	discardConfirmMessageWidth,
+	discardConfirmRowLimit,
 	ensureCuratedDir,
 	filterSkillRows,
 	scanAvailableSkills,
@@ -70,6 +74,55 @@ export function formatSkillLine(row: { name: string }, selected: boolean): strin
 	return `${selected ? "› " : "  "}${row.name.padEnd(30)}`
 }
 
+/**
+ * Open the discard confirm as a PanelKit layer using the exported
+ * ConfirmDialog control directly (same keyboard model as panels.confirm:
+ * Panel router + ConfirmDialog's control keys, no point-outside dismiss) with
+ * `scrim: false` so this inline page panel stays visible behind the confirm.
+ * `panels.open` also lets the caller size the frame to the message lines.
+ */
+function openSkillsDiscardConfirm(
+	panels: ReturnType<typeof usePanels>,
+	options: { title: string; message: string; confirmLabel: string; cancelLabel: string; height: number },
+): Promise<boolean> {
+	return new Promise<boolean>((resolve) => {
+		let settled = false
+		let handle: PanelHandle | undefined
+		const finish = (value: boolean) => {
+			if (settled) return
+			settled = true
+			resolve(value)
+			handle?.close()
+		}
+		handle = panels.open(
+			() => (
+				<ConfirmDialog
+					title={options.title}
+					message={options.message}
+					confirmLabel={options.confirmLabel}
+					cancelLabel={options.cancelLabel}
+					tone="warning"
+					destructive
+					onConfirm={() => finish(true)}
+					onCancel={() => finish(false)}
+				/>
+			),
+			{
+				title: options.title,
+				tone: "warning",
+				size: "medium",
+				scrim: false,
+				height: options.height,
+				onClose: () => {
+					if (settled) return
+					settled = true
+					resolve(false)
+				},
+			},
+		)
+	})
+}
+
 export function SkillsPanel(props: {
 	/** GETTER props (reactive-prop law): the source (public) skill root. */
 	source: () => string
@@ -79,6 +132,7 @@ export function SkillsPanel(props: {
 }) {
 	const theme = useThemeOptional()
 	const panels = usePanels()
+	const dimensions = useTerminalDimensions()
 	// ADR-0008: this manager is a page surface (it pushes no ownership frame);
 	// its keys are off whenever a dialog, panel or dock owns the keyboard.
 	const pageOwns = useIsPageOwner()
@@ -138,27 +192,29 @@ export function SkillsPanel(props: {
 			return
 		}
 		if (pending().size > 0) {
-			// The reference's ESC-with-unsaved-changes confirm, now through the
-			// PanelKit confirm layer (A-2/A-3) with the pending skill names in the
+			// The reference's ESC-with-unsaved-changes confirm, through the PanelKit
+			// member confirm layer (A-2/A-3) with the pending skill names in the
 			// message. `scrim: false` keeps this inline page panel visible behind
-			// the confirm (the panel is not itself a PanelKit stack layer).
+			// the confirm (the panel is not itself a PanelKit stack layer); the
+			// frame height follows the terminal-height budget.
 			const count = pending().size
-			void panels
-				.confirm({
-					title: count === 1 ? t("panel.skills.dialog.discardTitleOne") : t("panel.skills.dialog.discardTitleMany", { count: String(count) }),
-					message: buildSkillsDiscardMessage(pending()),
-					confirmLabel: t("panel.skills.dialog.discardConfirm"),
-					cancelLabel: t("panel.skills.dialog.keepEditing"),
-					tone: "warning",
-					destructive: true,
-					scrim: false,
-				})
-				.then((discard) => {
-					if (!discard) return
-					setPending(new Map())
-					setOpen(false)
-					setTimeout(() => props.onClosed?.(), 3)
-				})
+			const term = dimensions()
+			const maxWidth = discardConfirmMessageWidth(term.width)
+			const maxRows = discardConfirmRowLimit(term.height)
+			const message = buildSkillsDiscardMessage(pending(), { maxRows, maxWidth })
+			const height = discardConfirmFrameHeight(message.split("\n").length, term.height)
+			void openSkillsDiscardConfirm(panels, {
+				title: count === 1 ? t("panel.skills.dialog.discardTitleOne") : t("panel.skills.dialog.discardTitleMany", { count: String(count) }),
+				message,
+				confirmLabel: t("panel.skills.dialog.discardConfirm"),
+				cancelLabel: t("panel.skills.dialog.keepEditing"),
+				height,
+			}).then((discard) => {
+				if (!discard) return
+				setPending(new Map())
+				setOpen(false)
+				setTimeout(() => props.onClosed?.(), 3)
+			})
 			return
 		}
 		setOpen(false)
