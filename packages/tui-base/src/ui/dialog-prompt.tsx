@@ -2,7 +2,7 @@ import { TextareaRenderable } from "@opentui/core"
 import { Keymap } from "../context/keymap"
 import { useTheme } from "../context/theme"
 import { DialogFooter, DialogHeader, DialogLayout, useDialog, type DialogSize } from "./dialog"
-import { Show, createEffect, createSignal, onMount, type JSX } from "solid-js"
+import { For, Show, createEffect, createSignal, onMount, type JSX } from "solid-js"
 import { Spinner } from "../component/spinner"
 import { useCursorStyle } from "../config"
 import { useRenderer } from "@opentui/solid"
@@ -17,12 +17,38 @@ export type DialogPromptAction = {
   onTrigger: (prompt: { setValue: (value: string) => void }) => void
 }
 
+/** One candidate row of a confirmation preview (pure data; no JSX at callers). */
+export type DialogPromptDetailsItem = {
+  /** Stable identifier, never truncated above the row width budget. */
+  id: string
+  /** Short meta columns (age / size), already width-budgeted by the caller. */
+  meta: string
+  /** Optional display title, already width-truncated by the caller. */
+  title?: string
+}
+
+/**
+ * Pure-data description block rendered above the prompt input so destructive
+ * confirmations stay self-contained under the opaque backdrop. `items` are
+ * pre-sorted/pre-truncated by the command's pure builder; no scrolling and no
+ * keyboard focus (the textarea keeps the keyboard).
+ */
+export type DialogPromptDetails = {
+  summary?: string
+  warning?: string
+  items: readonly DialogPromptDetailsItem[]
+  overflow?: string
+  note?: string
+}
+
 export type DialogPromptProps = {
   title: string
   size?: DialogSize
   /** Muted line below the title, under the "new-designs" experiment. */
   subtitle?: string
   description?: () => JSX.Element
+  /** Structured confirmation preview rendered in the description area. */
+  details?: DialogPromptDetails
   placeholder?: string
   mask?: boolean
   value?: string
@@ -31,6 +57,44 @@ export type DialogPromptProps = {
   actions?: DialogPromptAction[]
   onConfirm?: (value: string) => void
   onCancel?: () => void
+}
+
+function DialogPromptDetailsView(props: { details: DialogPromptDetails }) {
+  const theme = useTheme().surface("dialog")
+  return (
+    <box flexDirection="column">
+      <Show when={props.details.warning}>
+        <text fg={theme.text.feedback.error.base} wrapMode="word">
+          {props.details.warning}
+        </text>
+      </Show>
+      <Show when={props.details.summary}>
+        <text fg={theme.text.base} wrapMode="word">
+          {props.details.summary}
+        </text>
+      </Show>
+      <For each={props.details.items}>
+        {(item) => (
+          <text wrapMode="none">
+            <span style={{ fg: theme.text.base }}>{item.id}</span>
+            <span style={{ fg: theme.text.muted }}>
+              {"  " + item.meta + (item.title ? "  " + item.title : "")}
+            </span>
+          </text>
+        )}
+      </For>
+      <Show when={props.details.overflow}>
+        <text fg={theme.text.muted} wrapMode="word">
+          {props.details.overflow}
+        </text>
+      </Show>
+      <Show when={props.details.note}>
+        <text fg={theme.text.muted} wrapMode="word">
+          {props.details.note}
+        </text>
+      </Show>
+    </box>
+  )
 }
 
 export function DialogPrompt(props: DialogPromptProps) {
@@ -163,6 +227,9 @@ export function DialogPrompt(props: DialogPromptProps) {
     >
       <box gap={1}>
         {props.description?.()}
+        <Show when={props.details}>
+          <DialogPromptDetailsView details={props.details!} />
+        </Show>
         <Show
           when={props.mask}
           fallback={

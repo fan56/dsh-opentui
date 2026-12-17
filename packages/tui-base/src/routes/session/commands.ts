@@ -88,6 +88,8 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { dirname } from "node:path"
 import { exportTargetPath, journalToJSONL } from "./export"
 import {
+	buildPruneConfirmPreview,
+	buildPurgeConfirmPreview,
 	formatPrunePlanRows,
 	formatPurgePrepareRows,
 	formatRestoreListRows,
@@ -104,6 +106,10 @@ export {
 	formatPrunePlanRows,
 	formatPurgePrepareRows,
 	formatRestoreListRows,
+	buildPruneConfirmPreview,
+	buildPurgeConfirmPreview,
+	confirmMaxItems,
+	confirmInnerWidth,
 } from "./command-families/prune"
 
 export { presetNextRow, findPresetRow, presetLabelFor } from "./command-families/preset"
@@ -376,6 +382,27 @@ export interface PickOneExtras {
 	focusCurrent?: boolean
 }
 
+/**
+ * Optional prompt-text dialog options. `size`/`tone` map to the Dialog frame;
+ * `details` is a pure data preview rendered above the input (confirmation
+ * dialogs carry their own candidate list under the opaque backdrop).
+ */
+export interface PromptTextOptions {
+	placeholder?: string
+	mask?: boolean
+	initial?: string
+	size?: "medium" | "large" | "xlarge"
+	tone?: "accent" | "warning"
+	details?: import("../../ui/dialog-prompt").DialogPromptDetails
+}
+
+/** Terminal rows/cols for dialog preview budgeting (non-TTY falls back). */
+function terminalMetrics(): { rows: number; cols: number } {
+	const rows = typeof process !== "undefined" && process.stdout?.rows ? process.stdout.rows : 40
+	const cols = typeof process !== "undefined" && process.stdout?.columns ? process.stdout.columns : 120
+	return { rows, cols }
+}
+
 /** Host-side effects a command may ask for; the page owns each hook. */
 export interface SlashCommandContext {
 	seam: SessionSeam
@@ -419,10 +446,7 @@ export interface SlashCommandContext {
 	 * the transcript and every persisted surface (the title carries the
 	 * masked note; the textarea itself paints plaintext).
 	 */
-	promptText?(
-		title: string,
-		opts?: { placeholder?: string; mask?: boolean; initial?: string },
-	): Promise<string | undefined>
+	promptText?(title: string, opts?: PromptTextOptions): Promise<string | undefined>
 	/**
 	 * Open the /btw side-question overlay (feature batch F3). Optional: an
 	 * entry without the overlay host gets the "unavailable" notice.
@@ -2341,13 +2365,17 @@ export function coreCommands(): SlashCommand[] {
 					// Sizes are a display-only read of the already-wired session
 					// list; an unavailable list leaves the byte count unknown.
 					const sizeById = new Map<string, number>()
+					const titleById = new Map<string, string>()
 					try {
 						for (const row of await ctx.seam.listSessions(10_000)) {
 							if (typeof row.sizeBytes === "number" && Number.isFinite(row.sizeBytes)) {
 								sizeById.set(row.id, row.sizeBytes)
 							}
+							if (typeof row.title === "string" && row.title.trim() !== "") {
+								titleById.set(row.id, row.title)
+							}
 						}
-					} catch { /* bytes unknown; counts/ages still print */ }
+					} catch { /* bytes/titles unknown; counts/ages still print */ }
 					for (const line of formatPrunePlanRows(plan, sizeById)) ctx.say(line)
 					if (plan.counts.prune === 0) {
 						ctx.say(t("command.prune.nothingToApply"))
@@ -2361,8 +2389,12 @@ export function coreCommands(): SlashCommand[] {
 						ctx.say(t("command.prune.stalePlan"))
 						return
 					}
+					const term = terminalMetrics()
 					const answer = await ctx.promptText(t("command.prune.confirmTitle"), {
 						placeholder: t("command.prune.confirmPlaceholder"),
+						size: "large",
+						tone: "warning",
+						details: buildPruneConfirmPreview(plan, sizeById, titleById, term.rows, term.cols),
 					})
 					if (answer?.trim() !== "prune") {
 						ctx.say(t("command.prune.cancelled"))
@@ -2411,8 +2443,12 @@ export function coreCommands(): SlashCommand[] {
 						ctx.say(t("command.prunePurge.promptUnavailable"))
 						return
 					}
+					const term = terminalMetrics()
 					const answer = await ctx.promptText(t("command.prunePurge.confirmTitle"), {
 						placeholder: t("command.prunePurge.confirmPlaceholder"),
+						size: "large",
+						tone: "warning",
+						details: buildPurgeConfirmPreview(prepared, term.rows, term.cols),
 					})
 					if (answer?.trim() !== "purge") {
 						ctx.say(t("command.prunePurge.cancelled"))

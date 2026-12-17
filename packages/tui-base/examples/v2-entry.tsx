@@ -895,7 +895,14 @@ function V2SessionPageBody(props: {
 	// commits, esc resolves undefined (the chain aborts).
 	const promptText = (
 		title: string,
-		opts?: { placeholder?: string; mask?: boolean; initial?: string },
+		opts?: {
+			placeholder?: string
+			mask?: boolean
+			initial?: string
+			size?: "medium" | "large" | "xlarge"
+			tone?: "accent" | "warning"
+			details?: import("../src/ui/dialog-prompt").DialogPromptDetails
+		},
 	) =>
 		new Promise<string | undefined>((resolvePrompt) => {
 			let settled = false
@@ -905,6 +912,13 @@ function V2SessionPageBody(props: {
 				dialog.clear()
 				resolvePrompt(value)
 			}
+			const frameOpts =
+				opts?.size !== undefined || opts?.tone !== undefined
+					? {
+							...(opts.size !== undefined ? { size: opts.size } : {}),
+							...(opts.tone !== undefined ? { tone: opts.tone } : {}),
+						}
+					: undefined
 			dialog.replace(
 				() =>
 					createComponent(DialogPrompt, {
@@ -912,10 +926,13 @@ function V2SessionPageBody(props: {
 						placeholder: opts?.placeholder,
 						mask: opts?.mask,
 						value: opts?.initial,
+						size: opts?.size,
+						details: opts?.details,
 						onConfirm: (value: string) => done(value),
 						onCancel: () => done(undefined),
 					}),
 				() => done(undefined),
+				frameOpts,
 			)
 		})
 	// /btw side-question overlay (feature batch F3) — host-entry-v2 parity.
