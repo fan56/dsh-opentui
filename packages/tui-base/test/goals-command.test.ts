@@ -9,12 +9,15 @@ import { describe, expect, test, beforeAll, afterAll } from "bun:test"
 import { bundledLocalesDir, loadLocales, setLanguages } from "@dsh-opentui/i18n"
 import { coreCommands, type SlashCommandContext } from "../src/routes/session/commands"
 import {
+	GOAL_CONFIRM_OBJECTIVE_COLS,
 	formatGoalStatus,
+	goalsConfirmObjectiveLine,
 	goalsUnknownOp,
 	goalsUnknownOpHint,
 	isGoalsWriteOp,
 	parseGoalsArgs,
 } from "../src/routes/session/goals-command"
+import { stringWidth } from "../src/util/string-width"
 import type { SeamGoalRef, SeamGoalView, SessionSeam } from "../src/seams/session"
 
 beforeAll(() => {
@@ -202,5 +205,156 @@ describe("/goal command — status / degrade / explicit confirm", () => {
 		await runGoals(ctx, "create ship it now")
 		expect(captured).toBe("ship it now")
 		expect(lines.join("\n")).toContain("g-2")
+	})
+})
+
+
+describe("/goal confirm carries the objective (A-3)", () => {
+	test("pure: create/edit/current ops format the objective; status returns undefined", () => {
+		expect(goalsConfirmObjectiveLine({ kind: "status" }, "x")).toBeUndefined()
+		const line = goalsConfirmObjectiveLine({ kind: "create", objective: "make it green" }, "make it green")
+		expect(line).toContain("make it green")
+		expect(goalsConfirmObjectiveLine({ kind: "pause" }, undefined)).toBeUndefined()
+		expect(goalsConfirmObjectiveLine({ kind: "clear" }, "   ")).toBeUndefined()
+	})
+
+	test("pure: long CJK/emoji objective truncates by display width, not UTF-16 length", () => {
+		const long = "目标".repeat(60) + "🎯".repeat(20)
+		const line = goalsConfirmObjectiveLine({ kind: "create", objective: long }, long)!
+		expect(line.endsWith("…")).toBe(true)
+		const body = line.slice(line.indexOf(" ") + 1)
+		expect(stringWidth(body)).toBeLessThanOrEqual(GOAL_CONFIRM_OBJECTIVE_COLS)
+		expect(stringWidth(line)).toBeLessThanOrEqual(50)
+		expect(line).not.toContain("�")
+	})
+
+	test("pure: long English objective also fits the 50-col header line (label + 38 cols = 49)", () => {
+		const long = "ship the release ".repeat(12)
+		const line = goalsConfirmObjectiveLine({ kind: "create", objective: long }, long)!
+		expect(stringWidth(line)).toBeLessThanOrEqual(50)
+		expect(line.endsWith("…")).toBe(true)
+	})
+
+	test("command: create passes the new objective in the confirm header line", async () => {
+		let pickedHeader: string | undefined
+		const face: Face = {
+			status: async () => VIEW,
+			available: () => true,
+			create: async () => ({ id: "g-9", revision: 1 }),
+			edit: async () => VIEW, complete: async () => VIEW, pause: async () => VIEW,
+			resume: async () => VIEW, clear: async () => ({ id: "g-1", revision: 3 }),
+		}
+		const { ctx } = makeCtx(face, "yes")
+		const orig = ctx.pickOne
+		ctx.pickOne = async (title, options, headerLine) => {
+			pickedHeader = headerLine
+			return orig(title, options, headerLine)
+		}
+		await runGoals(ctx, "create ship the release")
+		expect(pickedHeader).toContain("ship the release")
+	})
+
+	test("command: edit passes the NEW objective; pause shows the CURRENT goal objective", async () => {
+		const face: Face = {
+			status: async () => VIEW,
+			available: () => true,
+			create: async () => undefined,
+			edit: async () => VIEW, complete: async () => VIEW, pause: async () => VIEW,
+			resume: async () => VIEW, clear: async () => ({ id: "g-1", revision: 3 }),
+		}
+		for (const [arg, expected] of [["edit new text", "new text"], ["pause", "Reach 100% green"], ["resume", "Reach 100% green"], ["complete", "Reach 100% green"], ["clear", "Reach 100% green"]] as const) {
+			let pickedHeader: string | undefined
+			const { ctx } = makeCtx(face, "no")
+			ctx.pickOne = async (_title, _options, headerLine) => {
+				pickedHeader = headerLine
+				return "no"
+			}
+			await runGoals(ctx, arg)
+			expect(pickedHeader, arg).toContain(expected)
+		}
+	})
+})
+
+
+describe("/goal confirm degradation and side-effect guard (A-3)", () => {
+	test("status() failure during preview degrades to no objective line and still opens the confirm", async () => {
+		const face: Face = {
+			status: async () => { throw new Error("goals.get failed") },
+			available: () => true,
+			create: async () => undefined, edit: async () => undefined,
+			complete: async () => undefined, pause: async () => undefined,
+			resume: async () => undefined, clear: async () => undefined,
+		}
+		let header: string | undefined = "unset"
+		let picked = 0
+		const { ctx } = makeCtx(face, "no")
+		ctx.pickOne = async (_title, _options, headerLine) => {
+			picked += 1
+			header = headerLine
+			return "no"
+		}
+		await runGoals(ctx, "pause")
+		expect(picked).toBe(1)
+		expect(header).toBeUndefined()
+	})
+
+	test("status() undefined during preview still confirms with no objective line", async () => {
+		const face: Face = {
+			status: async () => undefined,
+			available: () => true,
+			create: async () => undefined, edit: async () => undefined,
+			complete: async () => undefined, pause: async () => undefined,
+			resume: async () => undefined, clear: async () => undefined,
+		}
+		let header: string | undefined = "unset"
+		const { ctx } = makeCtx(face, "no")
+		ctx.pickOne = async (_title, _options, headerLine) => {
+			header = headerLine
+			return "no"
+		}
+		await runGoals(ctx, "clear")
+		expect(header).toBeUndefined()
+	})
+
+	test("pre-confirm read is skipped when no session is bound (avoids ensureSession side effect)", async () => {
+		let statusCalls = 0
+		const face: Face = {
+			status: async () => { statusCalls += 1; return VIEW },
+			available: () => true,
+			create: async () => undefined, edit: async () => undefined,
+			complete: async () => undefined, pause: async () => undefined,
+			resume: async () => undefined, clear: async () => undefined,
+		}
+		const { ctx } = makeCtx(face, "no")
+		;(ctx.seam as any).currentSessionId = () => undefined
+		let header: string | undefined = "unset"
+		ctx.pickOne = async (_title, _options, headerLine) => {
+			header = headerLine
+			return "no"
+		}
+		await runGoals(ctx, "pause")
+		expect(statusCalls).toBe(0)
+		expect(header).toBeUndefined()
+	})
+
+	test("pre-confirm read runs when a session is already bound", async () => {
+		let statusCalls = 0
+		const face: Face = {
+			status: async () => { statusCalls += 1; return VIEW },
+			available: () => true,
+			create: async () => undefined, edit: async () => undefined,
+			complete: async () => undefined, pause: async () => undefined,
+			resume: async () => undefined, clear: async () => undefined,
+		}
+		const { ctx } = makeCtx(face, "no")
+		;(ctx.seam as any).currentSessionId = () => "s-bound"
+		let header: string | undefined
+		ctx.pickOne = async (_title, _options, headerLine) => {
+			header = headerLine
+			return "no"
+		}
+		await runGoals(ctx, "pause")
+		expect(statusCalls).toBe(1)
+		expect(header).toContain("Reach 100% green")
 	})
 })

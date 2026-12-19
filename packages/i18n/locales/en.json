@@ -152,6 +152,7 @@
   "command.goals.edited": "goal updated",
   "command.goals.updated": "goal {op} applied",
   "command.goals.failed": "goal change failed",
+  "command.goals.confirm.objective": "objective: {text}",
   "command.skills.description": "manage skills (opens the panel)",
   "command.skills.unavailable": "/skills unavailable in this session",
   "command.search.description": "full-text search over stored sessions",
@@ -198,6 +199,11 @@
   "command.preset.unavailable": "/preset unavailable in this session",
   "command.preset.none": "no agent presets available",
   "command.preset.noOther": "no other preset to switch to",
+  "command.preset.pickTitle": "Select agent preset",
+  "command.preset.current": "current",
+  "command.preset.confirmTitle": "Switch preset to {name}?",
+  "command.preset.confirmSwitch": "Switch to {name}",
+  "command.preset.confirmCancel": "Cancel",
   "command.language.description": "switch language (opens the picker; applies immediately)",
   "command.language.pickTitle": "Select language",
   "command.language.current": "current",
@@ -598,6 +604,10 @@
   "panel.skills.error.vanished": "skill source vanished: \"{src}\"",
   "panel.skills.error.vanishedCode": "skill source vanished: \"{src}\" ({code})",
   "panel.skills.error.overwriteNotSymlink": "refusing to overwrite \"{dest}\": not a symlink",
+  "panel.skills.dialog.pendingLine": "{action}: {name}",
+  "panel.skills.dialog.pendingInstall": "install",
+  "panel.skills.dialog.pendingUninstall": "uninstall",
+  "panel.skills.dialog.pendingMore": "{count} more",
   "panel.skills.error.differentSource": "already installed from a different source: \"{dest}\" points to \"{destReal}\", expected \"{srcReal}\"",
   "panel.skills.error.installNotFound": "cannot install: skill not found in \"{dir}\"",
   "panel.skills.error.installFailed": "cannot install: {error}",
@@ -1354,5 +1364,6 @@
   "settings.note.appendSystemRestart": "Off = $DSH_HOME/APPEND_SYSTEM.md is not injected into new or resumed sessions; restart the host to apply",
   "transcript.injected.folded": "ⓘ {label} · {lines} lines",
   "transcript.injected.expand": "click to expand",
-  "transcript.injected.toggle": "expand or collapse the newest injected row"
+  "transcript.injected.toggle": "expand or collapse the newest injected row",
+  "dialog.select.terminalTooShort": "Terminal too short — enlarge it to show the list"
 }

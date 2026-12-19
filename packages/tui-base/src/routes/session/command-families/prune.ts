@@ -133,6 +133,8 @@ const DIALOG_BORDER_COLS = 2
 const DIALOG_INSET_COLS = 6
 /** A title is only shown when this many columns remain after id + meta. */
 const TITLE_MIN_COLS = 6
+/** DialogHeader's right-hand close label ("esc"). */
+const DIALOG_CLOSE_LABEL_COLS = 3
 const DEFAULT_TERM_ROWS = 40
 const DEFAULT_TERM_COLS = 120
 
@@ -151,82 +153,139 @@ export function confirmInnerWidth(termCols: number = DEFAULT_TERM_COLS): number 
 /**
  * Rows available to the dialog's description block: Dialog's top padding is
  * shared through `dialogPaddingTop` (the same function Dialog paints with),
- * and the frame (borders, header, gaps, input, footer, bottom padding) costs
- * 10 more rows (verified by the 80x24/120x34 ft frames).
+ * the frame (borders, header row, gaps, input, footer, bottom padding) costs
+ * 10 more rows (verified by the 80x24/120x34 ft frames), plus any extra
+ * header rows beyond the single default row (DialogHeader's title wraps at
+ * innerWidth - "esc").
  */
-function descriptionLineBudget(termRows: number): number {
+function descriptionLineBudget(termRows: number, headerLines: number): number {
 	const rows = Number.isFinite(termRows) ? Math.floor(termRows) : DEFAULT_TERM_ROWS
-	return Math.max(1, rows - dialogPaddingTop(rows) - 10)
+	return Math.max(1, rows - dialogPaddingTop(rows) - 10 - Math.max(0, headerLines - 1))
 }
 
-/**
- * Estimate how many rows `Text` with `wrapMode="word"` will occupy at the
- * given inner width: greedy wrap at whitespace and between wide (CJK/emoji)
- * graphemes; ASCII runs stay together unless a single run exceeds the width.
- */
-export function wrappedLineCount(text: string, width: number): number {
-	if (text === "") return 0
-	const limit = Math.max(1, Math.floor(width))
-	if (stringWidth(text) <= limit) return 1
-	interface Segment {
-		width: number
-		space: boolean
-	}
-	const segments: Segment[] = []
+/** Break-after punctuation matching OpenTUI's word wrap break opportunities. */
+const PREVIEW_WORD_BREAKS = new Set(["-", "/", ".", ",", ":"])
+
+interface PreviewWrapToken {
+	text: string
+	width: number
+}
+
+function previewWrapTokens(paragraph: string): PreviewWrapToken[] {
+	const tokens: PreviewWrapToken[] = []
 	let buf = ""
 	const flush = () => {
 		if (buf === "") return
-		segments.push({ width: stringWidth(buf), space: false })
+		tokens.push({ text: buf, width: stringWidth(buf) })
 		buf = ""
 	}
-	for (const g of graphemes(text)) {
-		if (/\s/.test(g)) {
+	for (const glyph of graphemes(paragraph)) {
+		if (/\s/.test(glyph)) {
 			flush()
-			segments.push({ width: stringWidth(g), space: true })
-		} else if (stringWidth(g) >= 2) {
-			flush()
-			segments.push({ width: stringWidth(g), space: false })
-		} else {
-			buf += g
+			tokens.push({ text: glyph, width: Math.max(1, stringWidth(glyph)) })
+			continue
 		}
+		const glyphWidth = stringWidth(glyph)
+		if (glyphWidth >= 2) {
+			// Wide (CJK/emoji) glyphs are individual break points.
+			flush()
+			tokens.push({ text: glyph, width: glyphWidth })
+			continue
+		}
+		buf += glyph
+		if (PREVIEW_WORD_BREAKS.has(glyph)) flush()
 	}
 	flush()
-	let lines = 1
-	let lineWidth = 0
-	let pendingSpace = 0
-	for (const seg of segments) {
-		if (seg.space) {
-			pendingSpace += seg.width
-			continue
-		}
-		if (lineWidth === 0) {
-			pendingSpace = 0
-			if (seg.width <= limit) {
-				lineWidth = seg.width
-			} else {
-				const extra = Math.ceil(seg.width / limit) - 1
-				lines += extra
-				lineWidth = seg.width - extra * limit
-			}
-			continue
-		}
-		if (lineWidth + pendingSpace + seg.width <= limit) {
-			lineWidth += pendingSpace + seg.width
-			pendingSpace = 0
-			continue
-		}
-		lines += 1
-		lineWidth = 0
-		pendingSpace = 0
-		if (seg.width <= limit) {
-			lineWidth = seg.width
+	return tokens
+}
+
+function previewWrapHard(
+	token: PreviewWrapToken,
+	limit: number,
+	lines: string[],
+): { text: string; width: number } {
+	let chunk = ""
+	let chunkWidth = 0
+	for (const glyph of graphemes(token.text)) {
+		const glyphWidth = Math.max(1, stringWidth(glyph))
+		if (chunk !== "" && chunkWidth + glyphWidth > limit) {
+			lines.push(chunk)
+			chunk = glyph
+			chunkWidth = glyphWidth
 		} else {
-			const extra = Math.ceil(seg.width / limit) - 1
-			lines += extra
-			lineWidth = seg.width - extra * limit
+			chunk += glyph
+			chunkWidth += glyphWidth
 		}
 	}
+	return { text: chunk, width: chunkWidth }
+}
+
+/**
+ * Conservative greedy wrap mirroring `<text wrapMode="word">`. Kept in sync
+ * with `wrapConfirmMessage` in packages/panel-kit/src/stack.tsx (panel-kit
+ * cannot import tui-base, so the pure function is duplicated verbatim):
+ *  - explicit `\n` paragraphs each cost at least one row;
+ *  - every wide (CJK/emoji) grapheme is its own break point (mixed CJK+ASCII
+ *    without spaces wraps instead of being hard-split as one word);
+ *  - `- / . , :` are break-after points;
+ *  - whitespace runs keep their measured width, including leading and
+ *    consecutive spaces (never collapsed);
+ *  - a single token wider than the row is hard-split by display cells.
+ * Prefer over-counting a row to silently clipping text.
+ */
+function wrapPreviewLines(text: string, width: number): string[] {
+	const limit = Math.max(1, Math.floor(width))
+	const lines: string[] = []
+	for (const paragraph of text.split("\n")) {
+		if (paragraph === "") {
+			lines.push("")
+			continue
+		}
+		const tokens = previewWrapTokens(paragraph)
+		if (tokens.length === 0) {
+			lines.push("")
+			continue
+		}
+		let current = ""
+		let currentWidth = 0
+		for (const token of tokens) {
+			if (current === "" && currentWidth === 0) {
+				if (token.width <= limit) {
+					current = token.text
+					currentWidth = token.width
+				} else {
+					const placed = previewWrapHard(token, limit, lines)
+					current = placed.text
+					currentWidth = placed.width
+				}
+				continue
+			}
+			if (currentWidth + token.width <= limit) {
+				current += token.text
+				currentWidth += token.width
+				continue
+			}
+			lines.push(current)
+			current = ""
+			currentWidth = 0
+			if (token.width <= limit) {
+				current = token.text
+				currentWidth = token.width
+			} else {
+				const placed = previewWrapHard(token, limit, lines)
+				current = placed.text
+				currentWidth = placed.width
+			}
+		}
+		lines.push(current)
+	}
 	return lines
+}
+
+/** Rows that `text` occupies under `wrapMode="word"` at `width` cells. */
+export function wrappedLineCount(text: string, width: number): number {
+	if (text === "") return 0
+	return wrapPreviewLines(text, width).length
 }
 
 function normalizeTitle(raw: string | undefined): string | undefined {
@@ -297,6 +356,7 @@ function buildConfirmItem(
  * confirm).
  */
 function planConfirmDetails(input: {
+	title: string
 	rows: readonly ConfirmRowInput[]
 	totalCount: number
 	oldestDays: string | undefined
@@ -309,7 +369,9 @@ function planConfirmDetails(input: {
 	shortLabel: (count: number, days: string) => string
 }): DialogPromptDetails {
 	const innerWidth = confirmInnerWidth(input.termCols)
-	const budget = descriptionLineBudget(input.termRows)
+	const headerTitleWidth = Math.max(1, innerWidth - DIALOG_CLOSE_LABEL_COLS)
+	const headerLines = Math.max(1, wrappedLineCount(input.title, headerTitleWidth))
+	const budget = descriptionLineBudget(input.termRows, headerLines)
 	const maxItems = confirmMaxItems(input.termRows)
 	const prepared = input.rows.map((row) =>
 		buildConfirmItem(row.id, row.days, row.sizeLabel, row.title, innerWidth),
@@ -417,6 +479,7 @@ export function buildPruneConfirmPreview(
 		retention: String(plan.retentionDays),
 	})
 	return planConfirmDetails({
+		title: t("command.prune.confirmTitle"),
 		rows,
 		totalCount: candidates.length > 0 ? candidates.length : plan.counts.prune,
 		oldestDays: candidates.length > 0 ? candidates[0]!.ageDays.toFixed(1) : undefined,
@@ -448,6 +511,7 @@ export function buildPurgeConfirmPreview(
 			? t("command.prunePurge.rejected", { count: String(result.rejected.length), codes })
 			: undefined
 	return planConfirmDetails({
+		title: t("command.prunePurge.confirmTitle"),
 		rows,
 		totalCount: candidates.length,
 		oldestDays: candidates.length > 0 ? candidates[0]!.ageDays.toFixed(1) : undefined,
@@ -479,4 +543,52 @@ export function formatRestoreListRows(list: SessionPruneRestoreList): string[] {
 		}))
 	}
 	return rows
+}
+
+
+export interface RestoreConfirmPreview {
+	/** Description/header line under the picker title: rejected-entry alert + columns. */
+	headerLine: string
+	/** Picker rows: complete UUID as the title; short date/time + size stacked below. */
+	options: { title: string; value: string; details: string[] }[]
+}
+
+/** Compact trashed time for the details line: `YYYY-MM-DD HH:mm` (24-col ISO would crowd the 60-col picker). */
+function restoreMovedAtLabel(movedAt: number): string {
+	const date = new Date(movedAt)
+	if (!Number.isFinite(date.getTime())) return ""
+	const iso = date.toISOString()
+	return `${iso.slice(0, 10)} ${iso.slice(11, 16)}`
+}
+
+/**
+ * /prune-restore picker preview (A-5): carries the rejected-entry alert (which
+ * the transcript printed just before the picker opened) and each entry's size
+ * + trashed time into the dialog itself. The id stays complete as the row
+ * title; the meta line renders on its own row (`details`) so the size is
+ * never clipped beside a 36-col UUID in the medium picker. Same data
+ * discipline as the transcript rows: only id / movedAt / optional size, never
+ * a host path.
+ */
+export function buildRestoreConfirmPreview(list: SessionPruneRestoreList): RestoreConfirmPreview {
+	const header = t("command.pruneRestore.pickHeader")
+	const rejected =
+		list.rejected.length > 0
+			? t("command.pruneRestore.rejected", {
+					count: String(list.rejected.length),
+					codes: [...new Set(list.rejected.map((row) => row.code))].join(", "),
+				})
+			: undefined
+	return {
+		headerLine: rejected === undefined ? header : `${rejected} · ${header}`,
+		options: list.entries.map((entry) => {
+			const size = entry.size === undefined ? t("command.pruneRestore.unknownSize") : formatPruneBytes(entry.size)
+			const when = restoreMovedAtLabel(entry.movedAt)
+			return {
+				title: entry.id,
+				value: entry.id,
+				details: [when === "" ? size : `${when}  ${size}`],
+			}
+		}),
+	}
 }

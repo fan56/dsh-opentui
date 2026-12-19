@@ -800,7 +800,7 @@ function V2SessionPageBody(props: {
 	// their header painted without per-caller title hacks.
 	const pickOne = (
 		title: string,
-		options: { title: string; value: string; description?: string }[],
+		options: { title: string; value: string; description?: string; details?: string[] }[],
 		headerLine?: string,
 		currentValue?: string,
 		extras?: PickOneExtras,
@@ -857,6 +857,7 @@ function V2SessionPageBody(props: {
 									title: option.title,
 									value: option.value,
 									description: option.description,
+									details: option.details,
 								}))
 							}
 							extrasTick()
