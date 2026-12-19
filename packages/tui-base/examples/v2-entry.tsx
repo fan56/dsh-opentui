@@ -41,6 +41,7 @@ import { WelcomeHero } from "../src/routes/welcome-hero"
 import { useTerminalSize } from "../src/routes/session/terminal-size"
 import { pickDailyQuote } from "../src/routes/quotes"
 import { registerSubagentSteerFeedback } from "../src/routes/session/subagent-markers"
+import { subagentNamePrefix } from "../src/routes/session/subagent-name"
 import { createSeamRows } from "../src/routes/session/seam-rows"
 import {
 	initialFooterProbeState,
@@ -1256,6 +1257,19 @@ function V2SessionPageBody(props: {
 		reclaimFocus: () => {
 			if (composerRef && !composerRef.focused()) composerRef.focus()
 		},
+		// F1-A3 source line: name the subagent from the reactive projection
+		// roster (same name-prefix rule as the /subagents rows); absent → short
+		// id fallback. Reading projection.rows inside the card render tracks
+		// roster updates, so a label arriving after the card mounts paints.
+		subagentLabel: (childSessionId: string) => {
+			for (const row of projection.rows) {
+				if (row.kind !== "subagents") continue
+				const child = row.children.find((item) => item.id === childSessionId)
+				if (child !== undefined) return `${subagentNamePrefix(child.name, child.label)}${child.label}`
+			}
+			return undefined
+		},
+		rows: () => projection.rows,
 	})
 
 	// R1b/oldfox-R1: the shipped client mounts SessionComposer (v2), not the

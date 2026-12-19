@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, test } from "bun:test"
 import { NullSessionSeam, type SeamApprovalVerdict, type SeamAskPick } from "../src/seams/session"
 import { TurnOverlayController } from "../src/routes/session/turn-overlay-controller"
-import { registerTurnOverlays, summarizeArgs } from "../src/routes/session/turn-overlays"
+import { registerTurnOverlays, summarizeArgs, truncateReason } from "../src/routes/session/turn-overlays"
 import {
 	askNeedsReview,
 	askTabStrip,
@@ -616,5 +616,34 @@ describe("overlay wiring through the seam", () => {
 		const long = summarizeArgs("x", { blob: "y".repeat(300) })
 		expect(long.length).toBe(162)
 		expect(long.endsWith("…")).toBe(true)
+	})
+
+	test("truncateReason caps reason at 160 chars with an ellipsis", () => {
+		expect(truncateReason("  run tests  ")).toBe("run tests")
+		expect(truncateReason("short")).toBe("short")
+		const long = truncateReason("r".repeat(500))
+		expect(long.length).toBe(160)
+		expect(long.endsWith("…")).toBe(true)
+	})
+
+	test("invalidateAsk copies child/parent source onto the terminal invalidated card", async () => {
+		const c = new TurnOverlayController()
+		c.attachPendingAsks(() => [
+			{
+				eventId: "t1:ask-child",
+				kind: "approval",
+				toolName: "bash",
+				callId: "c-child",
+				childSessionId: "child-9",
+				parentSessionId: "s1",
+			},
+		])
+		const pending = c.requestApproval("bash", { callId: "c-child", eventId: "t1:ask-child" })
+		c.invalidateAsk("t1:ask-child", "ASK_UNKNOWN_REQUEST: gone")
+		expect(c.pendingApproval?.invalidatedReason).toContain("ASK_UNKNOWN_REQUEST")
+		expect(c.pendingApproval?.eventId).toBe("t1:ask-child")
+		expect(c.pendingApproval?.childSessionId).toBe("child-9")
+		expect(c.pendingApproval?.parentSessionId).toBe("s1")
+		expect(await pending).toBe<SeamApprovalVerdict>("rejected")
 	})
 })

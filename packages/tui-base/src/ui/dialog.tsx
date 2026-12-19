@@ -26,6 +26,12 @@ import { dialogPaddingTop } from "./dialog-metrics"
 
 export type DialogSize = "medium" | "large" | "xlarge"
 
+/** Full-screen dialog backdrop mode. "opaque" paints the #837-safe black
+ *  backdrop (alpha 255). "none" skips the outer fill and border so the dialog
+ *  floats over the page without hiding it; z-order, modal keys and
+ *  click-outside dismissal are unchanged. */
+export type DialogBackdrop = "opaque" | "none"
+
 /**
  * Skin frame tone (skin contract §1): "accent" = the focused panel (heavy
  * line + accent), "warning" = approval/ask cards (heavy line + warning).
@@ -47,11 +53,20 @@ export function dialogWidth(size: DialogSize) {
   return 60
 }
 
+/** Usable content width inside a dialog card: clamp the card to the terminal
+ *  (`maxWidth = terminalWidth - 2`), then subtract the two border columns and
+ *  the DIALOG_INSET padding on both sides. */
+export function dialogContentWidth(size: DialogSize, terminalWidth: number): number {
+  const cardWidth = Math.min(dialogWidth(size), terminalWidth - 2)
+  return Math.max(8, cardWidth - 2 - DIALOG_INSET * 2)
+}
+
 export function Dialog(
   props: ParentProps<{
     size?: DialogSize
     centered?: boolean
     tone?: DialogTone
+    backdrop?: DialogBackdrop
     onClose: () => void
   }>,
 ) {
@@ -92,8 +107,10 @@ export function Dialog(
           top={0}
           // Opaque backdrop: opentui #837 (unfixed in 0.8.1) blanks wide glyphs
           // under any background fill with alpha < 255 (upstream fix #2297 is
-          // merged but not released).
-          backgroundColor={RGBA.fromInts(0, 0, 0, 255)}
+          // merged but not released). `backdrop: "none"` skips the fill and
+          // border entirely: a transparent, borderless box is not painted, so
+          // the page stays visible and #837 cannot trigger.
+          backgroundColor={props.backdrop === "none" ? undefined : RGBA.fromInts(0, 0, 0, 255)}
         >
           <box
             onMouseUp={(e: { stopPropagation(): void }) => {
@@ -349,6 +366,7 @@ function init() {
       onClose?: () => void
       key?: unknown
       tone?: DialogTone
+      backdrop?: DialogBackdrop
       /** ADR-0008 ownership claim, pushed in the same call that adds the entry. */
       frame?: OwnerFrame
     }[],
@@ -457,7 +475,7 @@ function init() {
     replace(
       input: () => JSX.Element,
       onClose?: () => void,
-      options?: { key?: unknown; size?: DialogSize; tone?: DialogTone },
+      options?: { key?: unknown; size?: DialogSize; tone?: DialogTone; backdrop?: DialogBackdrop },
     ) {
       if (store.stack.length === 0) {
         focus = renderer.currentFocusedRenderable
@@ -478,6 +496,7 @@ function init() {
             onClose,
             key: options?.key,
             tone: options?.tone,
+            backdrop: options?.backdrop,
             frame: ownership?.push("dialog"),
           },
         ])
@@ -498,6 +517,10 @@ function init() {
     /** Skin frame tone of the top stack entry (approval/ask = warning). */
     get tone(): DialogTone {
       return store.stack.at(-1)?.tone ?? "accent"
+    },
+    /** Backdrop mode of the top stack entry; defaults to the #837-safe opaque fill. */
+    get backdrop(): DialogBackdrop {
+      return store.stack.at(-1)?.backdrop ?? "opaque"
     },
     setSize(size: "medium" | "large" | "xlarge") {
       setStore("size", size)
@@ -539,7 +562,13 @@ export function DialogProvider(props: ParentProps) {
         }
       >
         <Show when={value.stack.length}>
-          <Dialog onClose={() => value.clear()} size={value.size} centered={value.centered} tone={value.tone}>
+          <Dialog
+            onClose={() => value.clear()}
+            size={value.size}
+            centered={value.centered}
+            tone={value.tone}
+            backdrop={value.backdrop}
+          >
             {/* Render each entry once: inserting the element function directly would re-run it, remounting
                 the dialog with fresh state, whenever a signal it reads at its root (e.g. a top-level <Show>) changes. */}
             <Show when={value.stack.at(-1)} keyed>

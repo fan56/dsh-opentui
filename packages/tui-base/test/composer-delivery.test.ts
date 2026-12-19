@@ -805,4 +805,21 @@ describe("dialog options", () => {
 		expect(await openDeliveryChoice(dialog as never, "hello")).toBe("steer")
 		expect(replaced).toBe(0)
 	})
+
+	test("the busy steer/queue dialog replaces with backdrop: none", async () => {
+		let options: unknown
+		let onClose: (() => void) | undefined
+		const dialog = {
+			stack: [],
+			clear: () => {},
+			replace: (_input: unknown, close?: () => void, opts?: unknown) => {
+				options = opts
+				onClose = close
+			},
+		}
+		const pending = openDeliveryChoice(dialog as never, "hello")
+		expect(options).toEqual({ backdrop: "none" })
+		onClose?.()
+		expect(await pending).toBeUndefined()
+	})
 })

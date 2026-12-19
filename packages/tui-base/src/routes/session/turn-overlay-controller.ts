@@ -57,6 +57,10 @@ export type PendingApproval = {
 	/** ADR-0011: the bridge ask this card answers, when one is attached. Used
 	 *  by `syncPendingAsks()` to close a card the host cancelled/settled. */
 	eventId?: string
+	/** F1-A3: requesting child / parent session on a subagent ask (absent on a
+	 *  main-session ask). The card uses these to name the trigger source. */
+	childSessionId?: string
+	parentSessionId?: string
 	/** Host granted escalation: the card may offer `always` / `session`. Never
 	 *  inferred from args (the seam's approval args carry no escalation bit). */
 	escalation: boolean
@@ -207,6 +211,12 @@ export class TurnOverlayController {
 				(entry) => entry.request.invalidatedReason !== undefined && entry.request.eventId === eventId,
 			)
 		) return
+		// Remember the source identity before the open card is dropped so the
+		// terminal card keeps showing the right trigger (subagent vs main).
+		const previous = this.#approvals.find((entry) => entry.request.eventId === eventId)?.request
+		const snapshot = this.#pendingAsks?.().find((ask) => ask.eventId === eventId && ask.kind === "approval")
+		const childSessionId = previous?.childSessionId ?? snapshot?.childSessionId
+		const parentSessionId = previous?.parentSessionId ?? snapshot?.parentSessionId
 		// Drop any open card for this ask without treating it as a verdict/pick.
 		this.#approvals = this.#approvals.filter((entry) => {
 			if (entry.request.eventId !== eventId) return true
@@ -224,6 +234,8 @@ export class TurnOverlayController {
 				name: "ask",
 				args: {},
 				eventId,
+				...(childSessionId !== undefined ? { childSessionId } : {}),
+				...(parentSessionId !== undefined ? { parentSessionId } : {}),
 				escalation: false,
 				invalidatedReason: reason,
 			},
@@ -261,6 +273,8 @@ export class TurnOverlayController {
 					name: "ask",
 					args: {},
 					...(entry.request.eventId !== undefined ? { eventId: entry.request.eventId } : {}),
+					...(entry.request.childSessionId !== undefined ? { childSessionId: entry.request.childSessionId } : {}),
+					...(entry.request.parentSessionId !== undefined ? { parentSessionId: entry.request.parentSessionId } : {}),
 					escalation: false,
 					invalidatedReason: reason,
 				},
@@ -333,9 +347,11 @@ export class TurnOverlayController {
 	/** View-side entry — what `SeamTurnCallbacks.onApprove` awaits. The bridge
 	 *  seam calls this with `(toolName, {callId, reason})` when an
 	 *  `ask.request{kind:"approval"}` lands mid-turn; the matching snapshot row
-	 *  supplies `eventId` (for cancellation sync) and `escalation` (for the
-	 *  optional always/session actions). No snapshot / no match → a plain
-	 *  allow-once/reject card, never an implicit widen. */
+	 *  supplies `eventId` (for cancellation sync), `escalation` (for the
+	 *  optional always/session actions) and the child/parent source ids
+	 *  (`childSessionId` / `parentSessionId` are carried by the wire ask and
+	 *  its snapshot row). No snapshot / no match → a plain allow-once/reject
+	 *  card, never an implicit widen. */
 	requestApproval(name: string, args: Record<string, unknown>): Promise<SeamApprovalVerdict> {
 		const ask = this.#matchApproval(name, args)
 		const promise = new Promise<BridgeApprovalVerdict>((resolve) => {
@@ -346,6 +362,8 @@ export class TurnOverlayController {
 					args,
 					escalation: ask?.escalation === true,
 					...(ask !== undefined ? { eventId: ask.eventId } : {}),
+					...(ask?.childSessionId !== undefined ? { childSessionId: ask.childSessionId } : {}),
+					...(ask?.parentSessionId !== undefined ? { parentSessionId: ask.parentSessionId } : {}),
 				},
 				resolve,
 			})
