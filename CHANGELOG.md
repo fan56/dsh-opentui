@@ -7,11 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [2.1.0] - 2026-12-17
+## [2.2.0] - 2026-12-19
 
 ### Changed
 
 - The tool approval card, `/btw`, and the busy-turn Steer/Queue choice no longer paint the full-screen opaque backdrop: the Dialog gained an explicit `backdrop: "none"` mode (default stays `"opaque"`, so every other dialog and `opaque-backdrop.test.tsx` keep the #837-safe fill). While one of these context dialogs is open the transcript behind it stays visible, and the dialog's z-order, modal key isolation and click-outside dismissal are unchanged. Known trade-offs: the transparent full-screen box still captures wheel events (the transcript cannot be scrolled while the popup is open), and foreground/background contrast is weaker.
+
+### Fixed
+
+- The tool approval card now shows its trigger source (main session, or the subagent's label / a short session id on a child ask), prefers the human-readable `reason` over machine ids (`callId`/`eventId`), reverse-looks main-session tool arguments from the projection's live tool row when available, states plainly that subagent tool arguments are not carried by the approval request, and line-caps the body on small terminals with an overflow hint so the button row stays on screen.
+
+## [2.1.0] - 2026-12-17
+
+### Changed
+
 - `/plugins` enable/disable, uninstall and install confirmations and the `/subagents` subagent steer prompt now present inside PanelKit instead of via the full-screen opaque Dialog: the three plugin confirmations use the panel-kit confirm layer (`panels.confirm`), so the parent plugin panel stays visible (dimmed) while confirming, and the enable/disable confirmation names the actual action and plugin in both its title and message; the steer prompt opens as a second panel-kit layer with an inline input, so the transcript underneath stays visible (dimmed) instead of being fully covered. Behavior change: `panels.confirm` now sizes its frame to the wrapped message (still 12 rows for short messages, growing with content and capped by terminal height; overflowing messages are truncated with an ellipsis so the button row stays on screen).
 - `/skills` discard confirmation (Esc with pending install/uninstall marks) now shows each pending change (`install: <name>` / `uninstall: <name>`, skill names truncated by display width; the list is capped by the terminal height with an `N more` / `另有 N 个` line), keeps the skills panel visible behind the confirm, and grows its frame to fit the message. Behavior change: the default focus is the safe "Keep editing" action (`destructive: true`, so Enter cancels by default; arrows/Tab still move to "Discard"), and clicking outside the confirm no longer dismisses it (Esc/Enter/Space/arrows only, same as the panel-kit confirm control).
 - `/preset` picker and live-session switch confirmation copy now goes through i18n: the English strings are unchanged, and zh-CN users see Chinese labels instead of the previously hardcoded English (`Select agent preset`, `current`, `Switch preset to …?`, `Switch to …`, `Cancel`).
@@ -19,7 +28,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- The tool approval card now shows its trigger source (main session, or the subagent's label / a short session id on a child ask), prefers the human-readable `reason` over machine ids (`callId`/`eventId`), reverse-looks main-session tool arguments from the projection's live tool row when available, states plainly that subagent tool arguments are not carried by the approval request, and line-caps the body on small terminals with an overflow hint so the button row stays on screen.
 - `/prune` and `/prune-purge` confirmation prompts now list the candidate sessions (oldest first: session id, age days, size and a width-truncated title for `/prune`, with a permanent-deletion warning and rejected-entry note for `/prune-purge`) inside the dialog itself, capped by terminal height with an "N more" line. The transcript rows and the typed-confirm wording (`prune` / `purge`) are unchanged; because the opaque dialog backdrop hides the transcript (#101), the dialog is now the readable confirmation surface.
 - Admit three companions whose npm `latest` moved past their guard range (`@aiwayds/dsh-vault` -> `^0.9.0`, `@aiwayds/dsh-topics-memory` -> `^0.29.0`, `@aiwayds/dsh-feishu` -> `^0.27.0`): a fresh HOME previously skipped them (15/18 installed), breaking the Pack / cold-start gate and the scheduled companion drift check.
 - e2e fixtures only (no product change; PR #103 and PR #104, both merged): `fake-model.mjs` joins content-part message arrays when matching the E2E-ACK marker and logs the last user message's `contentShape`; the r6-029 mock reuses the shared `messageText` text-parts helper and its driver gates panel closure on panel-specific subagent rows instead of a global label substring.
