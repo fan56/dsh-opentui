@@ -106,7 +106,7 @@ export const COMPANIONS = Object.freeze([
   Object.freeze({
     name: '@aiwayds/dsh-topics-memory',
     short: 'topics-memory',
-    declaredRange: '^0.29.0',
+    declaredRange: '^0.31.0',
     defaultOn: true,
     reason: 'added by the D2 user decision for cross-session topic memory; 0.27 line adds the web/desktop 主题记忆 panel.',
   }),
@@ -141,7 +141,7 @@ export const COMPANIONS = Object.freeze([
   Object.freeze({
     name: '@aiwayds/dsh-feishu',
     short: 'feishu',
-    declaredRange: '^0.27.0',
+    declaredRange: '^0.28.0',
     defaultOn: true,
     reason: 'added as default companion for Feishu/Lark bot onboarding, card interactions and background push.',
   }),
