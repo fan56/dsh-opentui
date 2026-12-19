@@ -44,7 +44,7 @@ describe('inproc companion catalog', () => {
     }
     expect(COMPANIONS.find((entry) => entry.short === 'topics-memory')).toMatchObject({
       name: '@aiwayds/dsh-topics-memory',
-      declaredRange: '^0.29.0',
+      declaredRange: '^0.31.0',
     })
     expect(COMPANIONS.find((entry) => entry.short === 'cron')).toMatchObject({
       name: '@aiwayds/dsh-cron',
@@ -57,13 +57,13 @@ describe('inproc companion catalog', () => {
   })
 
   test('the npm-drifted guardians admit their verified latest (2026-12-13)', () => {
-    // These latest values were queried from the registry on 2026-12-13; the
+    // These latest values were queried from the registry on 2026-12-19; the
     // catalog ranges must admit them or a fresh HOME silently installs 14/18.
     const admitted = [
       ['orchestrator', '1.2.0'],
-      ['feishu', '0.27.2'],
+      ['feishu', '0.28.1'],
       ['llm-proxy', '0.10.1'],
-      ['topics-memory', '0.29.1'],
+      ['topics-memory', '0.31.0'],
       ['vault', '0.9.1'],
     ] as const
     for (const [short, latest] of admitted) {
