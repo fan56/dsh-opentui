@@ -1270,7 +1270,6 @@
   "orchestrator.card.todoTitle": "Plan tasks",
   "orchestrator.card.plannerTodoTitle": "Planning checklist (Todo)",
   "orchestrator.card.reviewTodoTitle": "Review checklist (Todo)",
-  "orchestrator.card.plannerTodoCollapsed": "Planning checklist · {done}/{total} completed",
   "orchestrator.card.handoffPlanLabel": "Handoff · Plan",
   "orchestrator.card.handoffNotesLabel": "Review send-back notes",
   "orchestrator.card.handoffFullPlanLabel": "Full plan",

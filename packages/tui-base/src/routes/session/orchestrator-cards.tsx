@@ -260,18 +260,14 @@ export function buildPhaseCardDisplay(entry: PhaseCardEntry, nowMs = Date.now())
 				: t("orchestrator.card.plannerTodoTitle")
 	if (entry.todos.length > 0) {
 		todoDone = entry.todos.filter((item) => item.status === "completed").length
-		if (entry.role === "executor" || (entry.role === "planner" && running)) {
-			const active = entry.todos.find((item) => item.status === "in_progress") ?? entry.todos.find((item) => item.status === "pending")
-			todoLine =
-				active !== undefined
-					? t("orchestrator.card.todoActive", { done: todoDone, total: todoTotal, task: active.text })
-					: t("orchestrator.card.todoDone", { done: todoDone, total: todoTotal })
-			for (const item of entry.todos) {
-				const mark = item.status === "completed" ? "✓" : item.status === "in_progress" ? "◐" : "○"
-				todoItems.push({ mark, no: item.no, text: item.text, status: item.status })
-			}
-		} else {
-			todoLine = t("orchestrator.card.plannerTodoCollapsed", { done: todoDone, total: todoTotal })
+		const active = entry.todos.find((item) => item.status === "in_progress") ?? entry.todos.find((item) => item.status === "pending")
+		todoLine =
+			active !== undefined
+				? t("orchestrator.card.todoActive", { done: todoDone, total: todoTotal, task: active.text })
+				: t("orchestrator.card.todoDone", { done: todoDone, total: todoTotal })
+		for (const item of entry.todos) {
+			const mark = item.status === "completed" ? "✓" : item.status === "in_progress" ? "◐" : "○"
+			todoItems.push({ mark, no: item.no, text: item.text, status: item.status })
 		}
 	}
 
