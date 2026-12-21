@@ -1441,12 +1441,13 @@ describe("orchestrator UI, seam-rows & routing (E4, E5, E7, E9)", () => {
 		const closedR0 = handoffR0.updatedCards.find((c): c is Extract<typeof c, { kind: "phase" }> => c.kind === "phase")!
 		const r0Setup = await testRender(
 			() => <OrchestratorPhaseCard entry={closedR0} />,
-			{ width: 92, height: 18 },
+			{ width: 92, height: 22 },
 		)
 		await r0Setup.renderOnce()
 		const r0Frame = r0Setup.captureCharFrame()
 		expect(r0Frame).toContain("2/2")
-		expect(r0Frame).not.toContain("Read state.ts")
+		expect(r0Frame).toContain("Read state.ts")
+		expect(r0Frame).toContain("Draft plan")
 		expect(r0Frame).toContain("Handoff · Plan")
 		expect(r0Frame).toContain("1. Edit file")
 		r0Setup.renderer.destroy()
