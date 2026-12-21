@@ -535,4 +535,101 @@ describe("OrchestratorStateFold (E3)", () => {
 		const prior = fold.getState().cards.find((c) => c.kind === "phase" && c.asks.some((b) => b.callId === "ask-old"))
 		expect(prior?.asks[0]!.items[0]).toMatchObject({ answer: "yes", status: "answered" })
 	})
+
+	test("planner todos stay isolated from sessionTodos across todo/write, tool/call, step/start, and closedCard merge", () => {
+		const fold = new OrchestratorStateFold()
+		fold.applyEvent({
+			seq: 1,
+			time: 100,
+			type: ORCHESTRATOR_ROLE_RECORD,
+			data: {
+				role: "planner",
+				prev: null,
+				reason: "user",
+				plan: null,
+				notes: null,
+				reviewRound: 0,
+				selection: { provider: "anthropic", model: "opus" },
+			},
+		})
+		fold.applyEvent({
+			seq: 2,
+			time: 110,
+			type: "tool/call",
+			surfaceOp: "append",
+			data: {
+				callId: "tw-1",
+				name: "todo_write",
+				arguments: JSON.stringify({
+					todos: [
+						{ content: "Inspect state.ts", status: "pending" },
+						{ content: "Draft plan", status: "pending" },
+					],
+				}),
+			},
+		})
+		expect(fold.getState().openCard?.todos.map((t) => t.text)).toEqual(["Inspect state.ts", "Draft plan"])
+		expect(fold.getState().sessionTodos).toEqual([])
+
+		fold.applyEvent({ seq: 3, time: 120, type: "step/start", data: {} })
+		expect(fold.getState().openCard?.todos[0]?.status).toBe("in_progress")
+		expect(fold.getState().sessionTodos).toEqual([])
+
+		// Handoff with planner closedCard.todos must NOT overwrite the newly parsed executor plan todos
+		fold.applyEvent({
+			seq: 4,
+			time: 200,
+			type: ORCHESTRATOR_ROLE_RECORD,
+			data: {
+				role: "executor",
+				prev: "planner",
+				reason: "handoff",
+				plan: "# Plan\n\n## Steps\n1. Build\n2. Verify",
+				notes: null,
+				reviewRound: 0,
+				selection: { provider: "zai", model: "glm-5.3" },
+				closedCard: {
+					openSeq: 1,
+					role: "planner",
+					startedAt: 100,
+					latestTool: null,
+					asks: [],
+					todos: [
+						{ no: 1, text: "Inspect state.ts", status: "completed" },
+						{ no: 2, text: "Draft plan", status: "completed" },
+					],
+					replies: [],
+				},
+			},
+		})
+		expect(fold.getState().sessionTodos.map((t) => t.text)).toEqual(["Build", "Verify"])
+		expect(fold.getState().openCard?.role).toBe("executor")
+		expect(fold.getState().openCard?.todos.map((t) => t.text)).toEqual(["Build", "Verify"])
+
+		// Review planner must NOT inherit executor sessionTodos, nor overwrite them with its own checklist
+		fold.applyEvent({
+			seq: 5,
+			time: 300,
+			type: ORCHESTRATOR_ROLE_RECORD,
+			data: {
+				role: "planner",
+				prev: "executor",
+				reason: "review",
+				plan: "# Plan\n\n## Steps\n1. Build\n2. Verify",
+				notes: null,
+				reviewRound: 0,
+				selection: { provider: "anthropic", model: "opus" },
+			},
+		})
+		expect(fold.getState().openCard?.todos).toEqual([])
+		fold.applyEvent({
+			seq: 6,
+			time: 310,
+			type: "todo/write",
+			surfaceOp: "append",
+			data: { todos: [{ content: "Check diff", status: "completed" }] },
+		})
+		expect(fold.getState().openCard?.todos.map((t) => t.text)).toEqual(["Check diff"])
+		expect(fold.getState().sessionTodos.map((t) => t.text)).toEqual(["Build", "Verify"])
+	})
 })

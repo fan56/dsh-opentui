@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.3.0] - 2026-12-21
+
+### Added
+
+- Render live Planner/Review Todo checklists on `OrchestratorPhaseCard` (collapsing to a 1-line summary when sealed) and embed `orchestrator_handoff` output inside sealed Planner cards (warning-tinted Notes + click-to-toggle full Plan; R0 expands Plan by default, R1+ expands Notes and collapses Plan) with `zh-CN` / `en` locale keys.
+
+### Fixed
+
+- Strictly isolate `sessionTodos` to Executor across `createPhaseCard`, `todo/write`, `tool/call(todo_write)`, and `mergeCardSnapshot` so Planner checklists and sealed `closedCard.todos` never overwrite the newly opened Executor card's plan todos on handoff.
+
 ## [2.2.0] - 2026-12-19
 
 ### Changed

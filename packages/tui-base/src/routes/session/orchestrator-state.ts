@@ -812,7 +812,7 @@ function createPhaseCard(
     activity: emptyActivity(),
     latestTool: null,
     asks: [],
-    todos: state.sessionTodos.map((t) => ({ ...t })),
+    todos: role === 'executor' ? state.sessionTodos.map((t) => ({ ...t })) : [],
     replies: [],
     streamPreview: '',
     reviewRound: state.reviewRound,
@@ -1082,6 +1082,9 @@ export class OrchestratorStateFold {
           this.state.phaseSteps += 1
           if (this.state.openCard !== null) {
             this.state.openCard.phaseSteps = this.state.phaseSteps
+            if (this.state.role === 'planner' && this.state.openCard.todos.length > 0) {
+              this.state.openCard.todos = activateFirstPendingTodo(this.state.openCard.todos)
+            }
             if (openedCard === undefined) updatedCards.push(this.state.openCard)
           }
         }
@@ -1096,7 +1099,9 @@ export class OrchestratorStateFold {
         if (!isAppendOp(event)) return { changed: false, updatedCards }
         const todos = parseTodoItems(event.data.todos)
         if (todos === null) return { changed: false, updatedCards }
-        this.state.sessionTodos = todos
+        if (this.state.role === 'executor') {
+          this.state.sessionTodos = todos
+        }
         if (this.state.openCard !== null) {
           this.state.openCard.todos = todos.map((t) => ({ ...t }))
           updatedCards.push(this.state.openCard)
@@ -1116,7 +1121,9 @@ export class OrchestratorStateFold {
           const obj = parseJsonObject(argsRaw)
           const todos = obj !== undefined ? parseTodoItems(obj.todos) : null
           if (todos !== null) {
-            this.state.sessionTodos = todos
+            if (this.state.role === 'executor') {
+              this.state.sessionTodos = todos
+            }
             if (this.state.openCard !== null) {
               this.state.openCard.todos = todos.map((t) => ({ ...t }))
             }
@@ -1504,7 +1511,9 @@ export class OrchestratorStateFold {
     }
     if (snapshot.todos.length > 0) {
       target.todos = snapshot.todos.map((item) => ({ ...item }))
-      this.state.sessionTodos = snapshot.todos.map((item) => ({ ...item }))
+      if (target.role === 'executor') {
+        this.state.sessionTodos = snapshot.todos.map((item) => ({ ...item }))
+      }
     }
     if (snapshot.replies.length > 0) {
       target.replies = snapshot.replies.map((reply) => ({ ...reply }))
