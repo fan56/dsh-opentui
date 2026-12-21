@@ -1364,4 +1364,133 @@ describe("orchestrator UI, seam-rows & routing (E4, E5, E7, E9)", () => {
 		}
 		dispose()
 	})
+
+	test("OrchestratorPhaseCard shows live planner todos, collapses closed planner todos, and renders R0 plan / R1 notes handoff", async () => {
+		const fold = new OrchestratorStateFold()
+		fold.applyEvent({
+			seq: 1,
+			time: 1000,
+			type: ORCHESTRATOR_ROLE_RECORD,
+			data: {
+				role: "planner",
+				prev: null,
+				reason: "user",
+				plan: null,
+				notes: null,
+				reviewRound: 0,
+				selection: { provider: "anthropic", model: "opus" },
+			},
+		})
+		fold.applyEvent({
+			seq: 2,
+			time: 1100,
+			type: "todo/write",
+			surfaceOp: "append",
+			data: {
+				todos: [
+					{ content: "Read state.ts", status: "completed" },
+					{ content: "Draft plan", status: "in_progress" },
+				],
+			},
+		})
+		const livePlanner = fold.getState().openCard!
+		expect(livePlanner.todos).toHaveLength(2)
+		expect(fold.getState().sessionTodos).toEqual([])
+
+		const liveSetup = await testRender(
+			() => <OrchestratorPhaseCard entry={livePlanner} />,
+			{ width: 92, height: 14 },
+		)
+		await liveSetup.renderOnce()
+		const liveFrame = liveSetup.captureCharFrame()
+		expect(liveFrame).toContain("Planning checklist (Todo)")
+		expect(liveFrame).toContain("Read state.ts")
+		expect(liveFrame).toContain("Draft plan")
+		liveSetup.renderer.destroy()
+
+		// Handoff R0: seals planner card with closedCard.todos without overwriting executor plan todos
+		const handoffR0 = fold.applyEvent({
+			seq: 3,
+			time: 2000,
+			type: ORCHESTRATOR_ROLE_RECORD,
+			data: {
+				role: "executor",
+				prev: "planner",
+				reason: "handoff",
+				plan: "# Ship feature\n\n## Steps\n1. Edit file\n2. Run test",
+				notes: null,
+				reviewRound: 0,
+				selection: { provider: "zai", model: "glm-5.3" },
+				closedCard: {
+					openSeq: 1,
+					role: "planner",
+					startedAt: 1000,
+					latestTool: null,
+					asks: [],
+					todos: [
+						{ no: 1, text: "Read state.ts", status: "completed" },
+						{ no: 2, text: "Draft plan", status: "completed" },
+					],
+					replies: [],
+				},
+			},
+		})
+		expect(fold.getState().sessionTodos.map((t) => t.text)).toEqual(["Edit file", "Run test"])
+		expect(fold.getState().openCard!.todos.map((t) => t.text)).toEqual(["Edit file", "Run test"])
+
+		const closedR0 = handoffR0.updatedCards.find((c): c is Extract<typeof c, { kind: "phase" }> => c.kind === "phase")!
+		const r0Setup = await testRender(
+			() => <OrchestratorPhaseCard entry={closedR0} />,
+			{ width: 92, height: 18 },
+		)
+		await r0Setup.renderOnce()
+		const r0Frame = r0Setup.captureCharFrame()
+		expect(r0Frame).toContain("2/2")
+		expect(r0Frame).not.toContain("Read state.ts")
+		expect(r0Frame).toContain("Handoff · Plan")
+		expect(r0Frame).toContain("1. Edit file")
+		r0Setup.renderer.destroy()
+
+		// Review R1 send-back: notes expanded, full plan collapsed
+		fold.applyEvent({
+			seq: 4,
+			time: 3000,
+			type: ORCHESTRATOR_ROLE_RECORD,
+			data: {
+				role: "planner",
+				prev: "executor",
+				reason: "review",
+				plan: "# Ship feature\n\n## Steps\n1. Edit file\n2. Run test",
+				notes: null,
+				reviewRound: 0,
+				selection: { provider: "anthropic", model: "opus" },
+			},
+		})
+		const handoffR1 = fold.applyEvent({
+			seq: 5,
+			time: 4000,
+			type: ORCHESTRATOR_ROLE_RECORD,
+			data: {
+				role: "executor",
+				prev: "planner",
+				reason: "handoff",
+				plan: "# Ship feature\n\n## Steps\n1. Edit file\n2. Run test",
+				notes: "Add missing edge-case assertion.",
+				reviewRound: 1,
+				selection: { provider: "zai", model: "glm-5.3" },
+			},
+		})
+		const closedR1 = handoffR1.updatedCards.find((c): c is Extract<typeof c, { kind: "phase" }> => c.kind === "phase")!
+		const r1Setup = await testRender(
+			() => <OrchestratorPhaseCard entry={closedR1} />,
+			{ width: 92, height: 16 },
+		)
+		await r1Setup.renderOnce()
+		const r1Frame = r1Setup.captureCharFrame()
+		expect(r1Frame).toContain("Review send-back notes")
+		expect(r1Frame).toContain("Add missing edge-case assertion.")
+		expect(r1Frame).toContain("Full plan")
+		expect(r1Frame).not.toContain("1. Edit file")
+		r1Setup.renderer.destroy()
+	})
 })
