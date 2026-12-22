@@ -186,3 +186,11 @@ export type {
   SectionProps,
   SplitPaneProps,
 } from "./components/layout"
+
+// -- Tier-A declarative plugin UI surface store & renderer ------------------
+export { createSurfaceStore, panelLookupKey } from "./surface/surface-store"
+export type { CreateSurfaceStoreOptions, SurfaceStore } from "./surface/surface-store"
+export { SurfaceBlockRenderer } from "./surface/block-renderer"
+export type { SurfaceBlockRendererProps } from "./surface/block-renderer"
+export { SurfaceDockHost, SurfacePanelHost } from "./surface/surface-hosts"
+export type { SurfaceDockHostProps, SurfacePanelHostProps } from "./surface/surface-hosts"

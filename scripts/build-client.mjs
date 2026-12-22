@@ -168,8 +168,13 @@ console.log(`[build-client] built ${bundle} (${sizeKb} KB)`)
 // Non-zero exit if the graph leaked a COMPUTED runtime import (a leftover
 // `const v2Specifier = ...` declaration is fine — the call must be gone):
 // the bundle must boot without the repo.
+// Intentional exception (ADR-0015 Tier-B): `plugin-loader.ts` loads external
+// profile-installed UI plugins via `import(entryUrl)`.
+const ALLOWED_EXTERNAL_PLUGIN_IMPORTS = new Set(["import(entryUrl)"])
 const out = readFileSync(bundle, "utf8")
-const leaked = [...out.matchAll(/import\(\s*[A-Za-z_$][\w$]*\s*[+)]/g)].map((m) => m[0])
+const leaked = [...out.matchAll(/import\(\s*[A-Za-z_$][\w$]*\s*[+)]/g)]
+  .map((m) => m[0])
+  .filter((call) => !ALLOWED_EXTERNAL_PLUGIN_IMPORTS.has(call))
 if (leaked.length > 0) {
   console.error("[build-client] bundle still contains computed dynamic import(s):", [...new Set(leaked)])
   process.exit(1)

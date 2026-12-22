@@ -1,3 +1,10 @@
+import type {
+	DiscoveredUiPluginManifest,
+	SurfaceActionRequest,
+	SurfaceActionResult,
+	SurfaceSnapshotResult,
+	SurfaceWireEvent,
+} from "../../../ui-protocol/src/index.ts"
 /**
  * SessionSeam — the typed contract between the vendored view (this package)
  * and OUR session layer (`@dsh-opentui/shell`'s legacy HTTP session facade).
@@ -1416,6 +1423,14 @@ export interface SessionSeam {
 	 */
 	subagentViews?(): SeamSubagentView[]
 	onSubagentViews?(listener: (views: SeamSubagentView[]) => void): () => void
+	/**
+	 * Tier-A declarative plugin UI surface & Tier-B manifest discovery seam
+	 * (ADR-0015). Optional so legacy bridges without `surface.v1` degrade cleanly.
+	 */
+	onSurfaceEvent?(listener: (event: SurfaceWireEvent) => void): () => void
+	surfaceSnapshot?(): Promise<SurfaceSnapshotResult>
+	surfaceAction?(req: SurfaceActionRequest): Promise<SurfaceActionResult>
+	surfaceManifests?(): Promise<readonly DiscoveredUiPluginManifest[]>
 	/**
 	 * Steer a RUNNING child subagent (batch G2, tui-pi 70-steer parity): `id`
 	 * is the SeamSubagentView.id row key, `text` the injected user message.

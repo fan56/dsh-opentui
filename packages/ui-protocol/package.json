@@ -1,0 +1,16 @@
+{
+  "name": "@aiwayds/dsh-ui-protocol",
+  "version": "0.1.0",
+  "description": "Zero-dependency declarative plugin UI protocol and Tier-B slot contract for dsh-opentui (ADR-0015)",
+  "type": "module",
+  "license": "Apache-2.0",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "../../packages/i18n/node_modules/.bin/tsc --noEmit",
+    "test": "bun test"
+  },
+  "dependencies": {},
+  "devDependencies": {}
+}

@@ -157,6 +157,7 @@ import {
 // branch below refuses it, so this dedicated branch owns its wire reply.
 import { projectDiscoverModelsForWire } from './cap-discover-models'
 import { forwardOrchestratorEvent, initOrchestratorTracking, seedOrchestratorTracking } from './orchestrator-events'
+import { createUiSurfaceRegistry, SURFACE_WIRE_METHODS } from './ui-surface'
 // NOTE: the bridge deliberately does NOT import `@deepseek-ai/dsh-llm/message`.
 // Keeping that import external (build script) made a clean npm-prefix install
 // fail at module load with ERR_MODULE_NOT_FOUND: the profile has no host
@@ -205,6 +206,8 @@ export interface BridgeContext {
   on?(name: string, listener: (...args: unknown[]) => void): () => void
   /** Cordis service lookup (works without declaring an injection). */
   get?(name: string, strict?: boolean): unknown
+  /** Optional Cordis service registration (exposes `ctx.uiSurface` to plugins). */
+  provide?(name: string, value: unknown): void
   /** Direct service access; cordis proxies provided services onto ctx. */
   appExit?: unknown
   /** Injected by the plugin manifest (`inject: ['agents']`). */
@@ -1721,7 +1724,7 @@ const CAP_SMOKE_SWITCH = 'DSH_OPENTUI_CAP_SMOKE'
 /** Additive capabilities advertised in the bridge.hello / bridge.ping reply.
  *  An older client that never sees this field has NO capability and keeps its
  *  legacy roster-walk behaviour; a new client gates the stop frame on it. */
-const BRIDGE_CAPABILITIES = ['subagents.interrupt', 'subagents.stopChildren', 'session.steer'] as const
+const BRIDGE_CAPABILITIES = ['subagents.interrupt', 'subagents.stopChildren', 'session.steer', 'surface.v1'] as const
 /** Upper bound on remembered finalized turn ids for abort idempotency (D3).
  *  The set is a FIFO: once more than this many turns have finalized, the oldest
  *  id is evicted. An evicted id is no longer remembered, so a late repeated
@@ -3228,6 +3231,19 @@ export function apply(ctx: BridgeContext, config: unknown): unknown {
     if (text === '') return ''
     const last = text.split('\n').pop() ?? ''
     return last.slice(0, 80)
+  }
+
+  // Tier-A declarative plugin UI surface registry + Tier-B manifest discovery (ADR-0015).
+  const activeProfileName = process.env.DSH_PROFILE || 'opentui-monday'
+  const uiSurface = createUiSurfaceRegistry({
+    emitEvent,
+    logger,
+    profileDir: join(process.env.DSH_HOME || join(homedir(), '.dsh'), 'profiles', activeProfileName),
+  })
+  try {
+    ctx.provide?.('uiSurface', uiSurface.service)
+  } catch (err) {
+    logger.warn('[dsh-opentui-bridge][ui-surface] provide failed (plugin stays live): %s', err)
   }
 
   // ---- ADR-0011 T3/T4 — ask registry + answerer bridges ---------------------
@@ -6021,6 +6037,12 @@ export function apply(ctx: BridgeContext, config: unknown): unknown {
       await handleListSessions(req)
       return
     }
+    // Tier-A / Tier-B plugin UI surface RPCs (table lookup, no @manual branch).
+    if (SURFACE_WIRE_METHODS.has(req.method)) {
+      const result = await uiSurface.handleRpc(req.method, req.params)
+      replyOk(req.id, result as Record<string, unknown>)
+      return
+    }
     // retention P1 — read-only prune planner. A hand-copied protocol frame
     // (no CapIR id, no host write): registered in ledger wired_protocol.
     if (req.method === 'session.prune.plan') {
@@ -6391,6 +6413,7 @@ export function apply(ctx: BridgeContext, config: unknown): unknown {
     // S3: release ALL host push subscriptions on teardown (closed connection).
     pushRelay.stopAll()
     accountRelay.stopAll()
+    uiSurface.dispose()
     // External terminal path: every still-pending ask is settled BY eventId
     // before the answerer loop and before `ask.dispose()` drops timers, so the
     // redacted journal records `connection-closed`. `closing` is already true,

@@ -103,6 +103,13 @@ import { deriveAskOutcomeNotice, type AskOutcomeNotice } from "./ask-outcome.ts"
 // 025-w2-1 — /btw side session (create -> prompt -> wait) over the generic arm.
 import { runSideSession, SideSessionError } from "./bridge-side-session.ts"
 import { tokensPerSecond } from "./turn-stats.ts"
+import type {
+	DiscoveredUiPluginManifest,
+	SurfaceActionRequest,
+	SurfaceActionResult,
+	SurfaceSnapshotResult,
+	SurfaceWireEvent,
+} from "../../../ui-protocol/src/index.ts"
 // S5 — real local config/settings/agents faces replace the old `{}` / honest-
 // failure degrades (no mocks; every read/write touches the operator's files).
 import { LocalAgentsFace, LocalConfigStore, LocalLoginFace, LocalPresetFace, LocalSettingsStore } from "./local-config-faces.ts"
@@ -3124,6 +3131,7 @@ export class BridgeSessionSeam implements SessionSeam {
 	readonly #externalLiveIds = new Set<string>()
 	#externalUnknownTimer: ReturnType<typeof setTimeout> | undefined
 	readonly #subagentListeners = new Set<(views: SeamSubagentView[]) => void>()
+	readonly #surfaceListeners = new Set<(event: SurfaceWireEvent) => void>()
 	/**
 	 * B3 — latest host-driven live progress per running child, from additive
 	 * `agent.progress` frames. This is RUNTIME data layered on top of the
@@ -5159,6 +5167,52 @@ export class BridgeSessionSeam implements SessionSeam {
 		}
 	}
 
+	onSurfaceEvent(listener: (event: SurfaceWireEvent) => void): () => void {
+		this.#surfaceListeners.add(listener)
+		return () => {
+			this.#surfaceListeners.delete(listener)
+		}
+	}
+
+	async surfaceSnapshot(): Promise<SurfaceSnapshotResult> {
+		try {
+			return (await this.#transport.request("surface.snapshot", {})) as SurfaceSnapshotResult
+		} catch {
+			return {
+				protocolVersion: 0,
+				capabilities: [],
+				statuses: [],
+				docks: [],
+				panels: [],
+				transcriptCards: [],
+				settingsSections: [],
+				commands: [],
+			}
+		}
+	}
+
+	async surfaceAction(req: SurfaceActionRequest): Promise<SurfaceActionResult> {
+		try {
+			return (await this.#transport.request(
+				"surface.action",
+				req as unknown as Record<string, unknown>,
+			)) as SurfaceActionResult
+		} catch (err) {
+			return { ok: false, error: err instanceof Error ? err.message : String(err) }
+		}
+	}
+
+	async surfaceManifests(): Promise<readonly DiscoveredUiPluginManifest[]> {
+		try {
+			const res = (await this.#transport.request("surface.manifests", {})) as {
+				manifests?: DiscoveredUiPluginManifest[]
+			}
+			return Array.isArray(res?.manifests) ? res.manifests : []
+		} catch {
+			return []
+		}
+	}
+
 	/** Emit the current snapshot to every listener; one stale UI listener is contained. */
 	#emitSubagentViews(): void {
 		if (this.#subagentListeners.size === 0) return
@@ -6244,6 +6298,7 @@ export class BridgeSessionSeam implements SessionSeam {
 		this.#unsubEvent()
 		this.#listeners.length = 0
 		this.#subagentListeners.clear()
+		this.#surfaceListeners.clear()
 		this.#subagentViews.clear()
 		this.#resetExternalSubagents()
 		this.#subagentRunSeq.clear()
@@ -6868,6 +6923,18 @@ export class BridgeSessionSeam implements SessionSeam {
 
 		// S3: push frames own their own face; never projected as transcript rows.
 		if (this.#onCapPushEvent(frame)) return
+
+		// ADR-0015: Tier-A declarative plugin UI surface frames.
+		if (frame.type.startsWith("surface.")) {
+			for (const listener of [...this.#surfaceListeners]) {
+				try {
+					listener(frame as unknown as SurfaceWireEvent)
+				} catch {
+					/* isolate listener failures */
+				}
+			}
+			return
+		}
 
 		// Additive subagent lifecycle frames (row 33 inproc) + B3 live progress:
 		// feed the onSubagentViews face, never the transcript/status pipeline.
