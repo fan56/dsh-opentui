@@ -165,10 +165,15 @@ export function TurnOverlayHost(props: {
 	onMount(() => {
 		const unsubscribe = props.controller.subscribe(() => setVersion((value) => value + 1))
 		onCleanup(unsubscribe)
-		// ADR-0011: the seam consumes ask.cancel / ask.settled / turn-end inside
-		// itself and exposes only a READ-ONLY pendingAsks() snapshot. Poll it
-		// while a card is open so a cancelled ask never leaves a ghost card.
-		// The UI reads the snapshot; it never writes a frame.
+	})
+	// ADR-0011: the seam consumes ask.cancel / ask.settled / turn-end inside
+	// itself and exposes only a READ-ONLY pendingAsks() snapshot. Poll ONLY
+	// while an ask or approval card is active so idle sessions incur 0 timers.
+	createEffect(() => {
+		version()
+		const hasPending =
+			props.controller.pendingAsk !== undefined || props.controller.pendingApproval !== undefined
+		if (!hasPending) return
 		const timer = setInterval(() => props.controller.syncPendingAsks(), 200)
 		onCleanup(() => clearInterval(timer))
 	})

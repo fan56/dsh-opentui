@@ -11,8 +11,12 @@ import { For, Index, Show, createEffect, createMemo, createSignal, onCleanup, on
 import { useRenderer, useTerminalDimensions } from "@opentui/solid"
 import { SyntaxStyle, type ScrollBoxRenderable } from "@opentui/core"
 import {
+	Badge,
+	DataTable,
+	Divider,
 	PanelActions,
 	PanelBody,
+	Section,
 	resolvePanelWidth,
 	useControlKeys,
 	usePanelTheme,
@@ -340,27 +344,62 @@ function OrchestratorInspectorBody(props: {
 	const muted = () => theme?.text.muted ?? kitTheme().text.muted ?? "#9aa5ce"
 	const base = () => theme?.text.base ?? kitTheme().text.base ?? "#e6e6e6"
 
+	const activitySummaryRows = createMemo(() => {
+		const s = props.state()
+		const row = (label: string, act: RoleActivity) => [
+			label,
+			String(act.toolCalls),
+			String(act.toolFailures),
+			String(act.reasoningBlocks),
+			sortedToolPairs(act)
+				.slice(0, 4)
+				.map(([name, count]) => `${name}×${count}`)
+				.join(", ") || "-",
+		]
+		return [
+			row(t("orchestrator.role.planner"), s.sessionActivity.planner),
+			row(t("orchestrator.role.executor"), s.sessionActivity.executor),
+		]
+	})
+
 	return (
 		<box flexDirection="column" flexGrow={1}>
 			<PanelBody>
-				<box flexDirection="row" gap={2} height={1} flexShrink={0}>
-					<For each={INSPECTOR_TABS}>
-						{(id, idx) => (
-							<box onMouseUp={() => switchTab(id)}>
-								<text fg={tab() === id ? accent() : muted()} wrapMode="none">
-									{tab() === id ? `[${idx() + 1}:${tabLabel(id)}]` : ` ${idx() + 1}:${tabLabel(id)} `}
-								</text>
-							</box>
-						)}
-					</For>
+				<box flexDirection="row" justifyContent="space-between" height={1} flexShrink={0}>
+					<box flexDirection="row" gap={2} height={1} flexShrink={0}>
+						<For each={INSPECTOR_TABS}>
+							{(id, idx) => (
+								<box onMouseUp={() => switchTab(id)}>
+									<text fg={tab() === id ? accent() : muted()} wrapMode="none">
+										{tab() === id ? `[${idx() + 1}:${tabLabel(id)}]` : ` ${idx() + 1}:${tabLabel(id)} `}
+									</text>
+								</box>
+							)}
+						</For>
+					</box>
+					<Show when={props.state().reviewRound > 0}>
+						<Badge label={`R${props.state().reviewRound}`} tone="accent" />
+					</Show>
 				</box>
+				<Divider width={bodyWidth()} />
 				<scrollbox
 					ref={(el) => {
 						scrollBox = el
 					}}
-					height={bodyRows()}
+					height={Math.max(4, bodyRows() - 1)}
 					width={bodyWidth()}
 				>
+					<Show when={tab() === "activity" && hasAnyInspectorData(props.state())}>
+						<box flexDirection="column" marginBottom={1} flexShrink={0}>
+							<Section title={t("orchestrator.view.section.activity")}>
+								<DataTable
+									headers={["Role", "Tools", "Fails", "Reason", "Top Tools"]}
+									rows={activitySummaryRows()}
+									width={Math.max(24, bodyWidth() - 2)}
+								/>
+							</Section>
+						</box>
+					</Show>
 					<Index each={segments()}>
 						{(seg) => (
 							<Show
