@@ -85,7 +85,10 @@ describe("writeSetting: bridge seam has no configSave", () => {
 			uiStatePath: file,
 		})
 		expect(result.ok).toBe(true)
-		expect(JSON.parse(await readFile(file, "utf8"))).toEqual({ session: { activity_panel_height: "7" } })
+		expect(JSON.parse(await readFile(file, "utf8"))).toEqual({
+			schemaVersion: 1,
+			session: { activity_panel_height: "7" },
+		})
 		expect(readUiStateSync(file).session?.activity_panel_height).toBe("7")
 	})
 
