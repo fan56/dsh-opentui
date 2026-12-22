@@ -1,13 +1,14 @@
 import { RGBA } from "@opentui/core"
-import { Schema } from "effect"
 import { expandTheme, mergeTheme } from "./expand.js"
 import {
   ActionState,
   ActionVariant,
   HueStep,
   SurfaceName,
-  ThemeDefinition,
-  ThemeDocument,
+  validateThemeDefinition,
+  validateThemeDocument,
+  type ThemeDefinition,
+  type ThemeDocument,
 } from "./schema.js"
 import type {
   ActionStateKey,
@@ -25,26 +26,23 @@ import { selectThemeMode, themeModes } from "./select.js"
 
 type ResolvedHue = ResolvedThemeTokens["hue"] & Readonly<Record<string, HueScale>>
 
-const decodeThemeDefinitionSchema = Schema.decodeUnknownSync(ThemeDefinition, { reportInput: true })
-const decodeThemeDocumentSchema = Schema.decodeUnknownSync(ThemeDocument, { reportInput: true })
-
 function decodeThemeDefinition(input: unknown) {
   try {
-    return decodeThemeDefinitionSchema(input)
+    return validateThemeDefinition(input)
   } catch (error) {
     throw themeDecodeError(error, "theme")
   }
 }
 
 export function themeDecodeError(error: unknown, name: string) {
-  const message = Schema.isSchemaError(error) ? error.message : String(error)
+  const message = error instanceof Error ? error.message : String(error)
   const value = /got ("[^"]*"|\S+)/.exec(message)?.[1] ?? "value"
   return new Error(`Invalid theme: ${name} ${value} is an invalid value`, { cause: error })
 }
 
 export function parseThemeDocument(input: unknown, name = "theme") {
   try {
-    const document = decodeThemeDocumentSchema(input)
+    const document = validateThemeDocument(input)
     themeModes(document).forEach((mode) => resolveThemeDocument(document, mode))
     return document
   } catch (error) {

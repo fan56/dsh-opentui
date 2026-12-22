@@ -3,35 +3,66 @@ export * as TuiKeybind from "./keybind"
 import type { KeyEvent, Renderable } from "@opentui/core"
 import type { Binding } from "@opentui/keymap"
 import type { BindingConfig, BindingDefaults } from "@opentui/keymap/extras"
-import { Schema } from "effect"
 
-const KeyStroke = Schema.Struct({
-  name: Schema.String,
-  ctrl: Schema.optional(Schema.Boolean),
-  shift: Schema.optional(Schema.Boolean),
-  meta: Schema.optional(Schema.Boolean),
-  super: Schema.optional(Schema.Boolean),
-  hyper: Schema.optional(Schema.Boolean),
-})
+export type KeyStroke = {
+  name: string
+  ctrl?: boolean
+  shift?: boolean
+  meta?: boolean
+  super?: boolean
+  hyper?: boolean
+}
 
-const BindingObject = Schema.StructWithRest(
-  Schema.Struct({
-    key: Schema.Union([Schema.String, KeyStroke]),
-    event: Schema.optional(Schema.Literals(["press", "release"])),
-    preventDefault: Schema.optional(Schema.Boolean),
-    fallthrough: Schema.optional(Schema.Boolean),
-  }),
-  [Schema.Record(Schema.String, Schema.Unknown)],
-)
+export type BindingObject = {
+  key: string | KeyStroke
+  event?: "press" | "release"
+  preventDefault?: boolean
+  fallthrough?: boolean
+  [key: string]: unknown
+}
 
-const BindingItem = Schema.Union([Schema.String, KeyStroke, BindingObject])
-export const BindingValueSchema = Schema.Union([
-  Schema.Literal(false),
-  Schema.Literal("none"),
-  BindingItem,
-  Schema.Array(BindingItem),
-]).annotate({ identifier: "TuiKeybind.BindingValue" })
-export type BindingValueSchema = Schema.Schema.Type<typeof BindingValueSchema>
+export type BindingItem = string | KeyStroke | BindingObject
+export type BindingValueSchema = false | "none" | BindingItem | readonly BindingItem[]
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+function isOptionalBoolean(value: unknown): boolean {
+  return value === undefined || typeof value === "boolean"
+}
+
+function isKeyStroke(value: unknown): value is KeyStroke {
+  return (
+    isRecord(value) &&
+    typeof value.name === "string" &&
+    isOptionalBoolean(value.ctrl) &&
+    isOptionalBoolean(value.shift) &&
+    isOptionalBoolean(value.meta) &&
+    isOptionalBoolean(value.super) &&
+    isOptionalBoolean(value.hyper)
+  )
+}
+
+function isBindingObject(value: unknown): value is BindingObject {
+  return (
+    isRecord(value) &&
+    (typeof value.key === "string" || isKeyStroke(value.key)) &&
+    (value.event === undefined || value.event === "press" || value.event === "release") &&
+    isOptionalBoolean(value.preventDefault) &&
+    isOptionalBoolean(value.fallthrough)
+  )
+}
+
+function isBindingItem(value: unknown): value is BindingItem {
+  return typeof value === "string" || isKeyStroke(value) || isBindingObject(value)
+}
+
+function decodeBindingValue(value: unknown): BindingValueSchema {
+  if (value === false || value === "none" || isBindingItem(value)) return value
+  if (Array.isArray(value) && value.every(isBindingItem)) return value
+  throw new Error(`Invalid keybind value: expected string, keystroke, binding object, array, false, or "none"; got ${JSON.stringify(value)}`)
+}
 
 type Definition = {
   default: BindingValueSchema
@@ -336,17 +367,13 @@ export const Definitions = {
 type KeybindName = keyof typeof Definitions
 const KeybindNames = new Set<string>(Object.keys(Definitions))
 
-export const KeybindOverrides = Schema.Struct(
-  Object.fromEntries(
-    Object.entries(Definitions).map(([name, item]) => [
-      name,
-      Schema.optional(BindingValueSchema).annotate({ description: item.description }),
-    ]),
-  ),
-).annotate({ description: "TUI keybinding overrides" })
 export const Descriptions = Object.fromEntries(
   Object.entries(Definitions).map(([name, item]) => [name, item.description]),
 ) as Record<KeybindName, string>
+
+export const KeybindOverrides = Object.fromEntries(
+  Object.entries(Definitions).map(([name, item]) => [name, { description: item.description }]),
+) as Record<KeybindName, { readonly description: string }>
 
 export type Keybinds = { [K in KeybindName]: BindingValueSchema }
 export type KeybindOverrides = Partial<Keybinds>
@@ -362,8 +389,6 @@ export type BindingLookupView = {
 export function toBindingConfig(keybinds: Keybinds): BindingConfig<Renderable, KeyEvent> {
   return Object.fromEntries(Object.entries(keybinds)) as BindingConfig<Renderable, KeyEvent>
 }
-
-const decodeBindingValue = Schema.decodeUnknownSync(BindingValueSchema)
 
 export function defaultValue(name: KeybindName) {
   return Definitions[name].default
