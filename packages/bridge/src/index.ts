@@ -34,6 +34,11 @@
  */
 
 import { randomUUID } from 'node:crypto'
+import {
+  createSubagentProgressTracker,
+  resolveProgressThrottleMs,
+  type AgentProgressResidue,
+} from './subagent-progress'
 import { readFileSync, realpathSync } from 'node:fs'
 import { appendFile, lstat, mkdir, open, readFile, readdir, realpath, rename, rmdir, stat, unlink, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
@@ -2408,7 +2413,6 @@ export function resolveMaxAskWaitMs(
 // their live sizes WITHOUT exposing them on the wire or mutating bridge state.
 // Registered once per apply(); no production behavior depends on it.
 // ---------------------------------------------------------------------------
-type AgentProgressResidue = { childProgress: number; progressSentFp: number }
 const agentProgressResidues = new WeakMap<BridgeContext, () => AgentProgressResidue>()
 
 /** Diagnostic: live residue counts for a bridge's B3 per-child progress maps.
@@ -2962,86 +2966,23 @@ export function apply(ctx: BridgeContext, config: unknown): unknown {
   // ALWAYS flushes that last value. `agent.settle` is never throttled and is the
   // authoritative terminal; before any settle we flush pending progress so no
   // progress frame can land after the terminal.
-  const PROGRESS_THROTTLE_MS = 400 // 合法区间 300–500ms；leading 即时 + trailing 尾值必发
-  interface ChildProgressState {
-    rounds: number
-    lastLine: string
-    /** host child wall clock (epoch ms); 0 when the catalog carried no clock. */
-    startedAt: number
-    /** fallback anchor when startedAt is unknown, set on first observation. */
-    anchor: number
-  }
-  interface ChildProgressSnapshot {
-    childId: string
-    sessionId: string
-    turnId: string
-    rounds: number
-    lastLine: string
-    elapsedSec: number
-  }
-  const childProgress = new Map<string, ChildProgressState>()
-  const progressPending = new Map<string, ChildProgressSnapshot>()
-  const progressTimers = new Map<string, ReturnType<typeof setTimeout>>()
-  const progressSentFp = new Map<string, string>()
-  agentProgressResidues.set(ctx, () => ({
-    childProgress: childProgress.size,
-    progressSentFp: progressSentFp.size,
-  }))
+  const progressTracker = createSubagentProgressTracker({
+    emit: emitEvent,
+    getBoundSessionId: () => binding?.sessionId,
+    getInFlightTurnId: () => inFlightTurnId,
+    getChildRow: (childId) => getSubagentIndex(ctx).get(childId),
+    throttleMs: resolveProgressThrottleMs(config),
+    onClearAll: () => clearTranscriptState(),
+  })
+  const {
+    noteChildProgress,
+    flushProgressNow,
+    clearChildProgress,
+    flushAllProgress,
+    clearProgressState,
+  } = progressTracker
+  agentProgressResidues.set(ctx, () => progressTracker.residue())
   agentTranscriptResidues.set(ctx, () => ({ childTranscripts: childTranscripts.size }))
-
-  /** Stdout write for one throttled progress snapshot, de-duped by fingerprint. */
-  function flushProgress(childId: string): void {
-    const snap = progressPending.get(childId)
-    if (snap === undefined) return
-    const fp = `${snap.rounds}|${snap.lastLine}|${snap.elapsedSec}`
-    if (progressSentFp.get(childId) === fp) return
-    progressSentFp.set(childId, fp)
-    emitEvent('agent.progress', {
-      turnId: snap.turnId,
-      sessionId: snap.sessionId,
-      childId: snap.childId,
-      rounds: snap.rounds,
-      lastLine: snap.lastLine,
-      elapsedSec: snap.elapsedSec,
-    })
-  }
-
-  /** Cancel a child's throttle window and flush its last value immediately. */
-  function flushProgressNow(childId: string): void {
-    const timer = progressTimers.get(childId)
-    if (timer !== undefined) {
-      clearTimeout(timer)
-      progressTimers.delete(childId)
-    }
-    flushProgress(childId)
-    progressPending.delete(childId)
-  }
-
-  /** Settle cleanup: drop this child's coalescing state + last-sent fingerprint
-   *  so a settled child leaves no residue in the per-child progress maps. The
-   *  index already refuses further deltas for a settled child, so this only
-   *  reclaims memory and guarantees a fresh start if the child is re-published
-   *  as running by a later authoritative list sync. */
-  function clearChildProgress(childId: string): void {
-    childProgress.delete(childId)
-    progressSentFp.delete(childId)
-  }
-
-  /** Flush ALL pending progress (called before any settle terminal). */
-  function flushAllProgress(): void {
-    for (const childId of [...progressTimers.keys()]) flushProgressNow(childId)
-    for (const childId of [...progressPending.keys()]) flushProgressNow(childId)
-  }
-
-  /** Drop all progress state on binding teardown / subscription clear. */
-  function clearProgressState(): void {
-    for (const timer of progressTimers.values()) clearTimeout(timer)
-    progressTimers.clear()
-    progressPending.clear()
-    progressSentFp.clear()
-    childProgress.clear()
-    clearTranscriptState()
-  }
 
   // ---- LIVE TRANSCRIPT — additive `agent.transcript` frames -----------------
   //
@@ -3161,52 +3102,6 @@ export function apply(ctx: BridgeContext, config: unknown): unknown {
     if (typeof content === 'string') return content
     if (Array.isArray(content)) return contentText(content)
     return ''
-  }
-
-  /** Observe one host live fact for a running child of the bound session and
-   *  feed its coalesced progress snapshot into the per-child throttle. */
-  function noteChildProgress(childId: string, roundsDelta: number, textDelta: string, lastLineOverride?: string): void {
-    if (binding === undefined || childId === '' || childId === binding.sessionId) return
-    const row = getSubagentIndex(ctx).get(childId)
-    if (row === undefined || row.parentSessionId !== binding.sessionId || row.status === 'settled') return
-    const now = Date.now()
-    let st = childProgress.get(childId)
-    if (st === undefined) {
-      st = { rounds: 0, lastLine: '', startedAt: row.startedAt, anchor: now }
-      childProgress.set(childId, st)
-    }
-    st.rounds = Math.max(0, st.rounds + roundsDelta)
-    if (lastLineOverride !== undefined && lastLineOverride !== '') {
-      // assistant/message carries the completed turn's last content line (the
-      // host only writes lastLine when that text is non-empty — don't wipe a
-      // streamed tail with an empty message).
-      st.lastLine = lastLineOverride
-    } else if (textDelta !== '') {
-      // text-delta streams append to the running tail (host clamps to 240 chars).
-      const combined = st.lastLine + textDelta
-      st.lastLine = combined.length > 240 ? combined.slice(-240) : combined
-    }
-    const start = st.startedAt > 0 ? st.startedAt : st.anchor
-    const snapshot: ChildProgressSnapshot = {
-      childId,
-      sessionId: binding.sessionId,
-      turnId: inFlightTurnId ?? '',
-      rounds: st.rounds,
-      lastLine: st.lastLine,
-      elapsedSec: Math.max(0, Math.round(((now - start) / 1000) * 10) / 10),
-    }
-    const prev = progressPending.get(childId)
-    progressPending.set(childId, prev === undefined
-      ? snapshot
-      : { ...snapshot, rounds: Math.max(prev.rounds, snapshot.rounds) })
-    if (progressTimers.has(childId)) return // window open — trailing will flush the last value
-    flushProgress(childId) // leading edge: first update is immediate
-    const timer = setTimeout(() => {
-      progressTimers.delete(childId)
-      flushProgress(childId) // trailing edge: last value in the window is always sent
-      progressPending.delete(childId)
-    }, PROGRESS_THROTTLE_MS)
-    progressTimers.set(childId, timer)
   }
 
   /** Extract the last content line from an `assistant/message` event payload,

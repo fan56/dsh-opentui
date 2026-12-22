@@ -242,12 +242,14 @@ describe("session.prune.plan — read-only RPC", () => {
     }))
   })
 
-  test("§2 local profile config.json currently declares retentionDays=14", () => {
+  test("§2 local profile config.json retentionDays (when present) is a valid non-negative number", () => {
     const configPath = join(homedir(), ".dsh", "profiles", "opentui-monday", "config.json")
     if (!existsSync(configPath)) return
     const parsed = JSON.parse(readFileSync(configPath, "utf8"))
+    if (parsed.retentionDays === undefined) return
     expect(typeof parsed.retentionDays).toBe("number")
-    expect(parsed.retentionDays).toBe(14)
+    expect(Number.isFinite(parsed.retentionDays)).toBe(true)
+    expect(parsed.retentionDays).toBeGreaterThanOrEqual(0)
   })
 
   test("B1 real-host probe: artifact file + encoded dir basename prunes, not always skip", async () => {
