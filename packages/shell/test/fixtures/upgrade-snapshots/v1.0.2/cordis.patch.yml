@@ -1,0 +1,25 @@
+# dsh-opentui inproc profile patch — v1.0.2 snapshot
+- id: llm-pi-ai
+  name: "@deepseek-ai/dsh-llm-pi-ai"
+  config:
+    providers:
+      custom-v102-provider:
+        api: anthropic-messages
+        apiKeyEnv: CUSTOM_V102_API_KEY
+        baseUrl: https://v102.example.invalid
+        models:
+          - id: v102-model
+            name: V102 Model
+- id: subagent
+  name: "@deepseek-ai/dsh-subagent"
+  config:
+    maxActiveSubagents: 4
+    maxDepth: 2
+- id: session-log-deepseek
+  name: "@deepseek-ai/dsh-session-log-deepseek"
+  config:
+    enabled: false
+- id: foreign-user-plugin
+  name: "@example/user-ext"
+  config:
+    enabled: true

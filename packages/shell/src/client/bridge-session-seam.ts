@@ -102,7 +102,7 @@ import { projectJournalRecord } from "./journal-projection.ts"
 import { deriveAskOutcomeNotice, type AskOutcomeNotice } from "./ask-outcome.ts"
 // 025-w2-1 — /btw side session (create -> prompt -> wait) over the generic arm.
 import { runSideSession, SideSessionError } from "./bridge-side-session.ts"
-import { tokensPerSecond } from "../agent/loop.ts"
+import { tokensPerSecond } from "./turn-stats.ts"
 // S5 — real local config/settings/agents faces replace the old `{}` / honest-
 // failure degrades (no mocks; every read/write touches the operator's files).
 import { LocalAgentsFace, LocalConfigStore, LocalLoginFace, LocalPresetFace, LocalSettingsStore } from "./local-config-faces.ts"

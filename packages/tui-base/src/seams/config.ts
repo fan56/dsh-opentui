@@ -9,7 +9,6 @@
  * whole session's billed input traffic; ANYTHING ELSE — including the
  * absent key — narrows to the per-message default (`lastMessage`).
  */
-import { Schema } from "effect"
 
 /** Which usage sample the ⚡ CH footer rate describes. */
 export type CacheHitMode = "session" | "lastMessage"
@@ -73,21 +72,18 @@ export function readRetentionDays(config: Record<string, unknown> | undefined | 
 // path is therefore the full-config seam faces: `workspaceConfig()` (workspace
 // overlay, highest precedence) and `configRaw()` (profile config.json), with
 // `configLoad()` kept last for hosts whose whitelist does carry the key.
-// Decode with the config schema's boolean shape: anything that is not an
-// explicit boolean degrades to "unset" and never turns the scrollbar off.
-const SessionScrollbarConfig = Schema.Struct({
-	session: Schema.optional(Schema.Struct({ scrollbar: Schema.Boolean })),
-})
-const decodeScrollbar = Schema.decodeUnknownOption(SessionScrollbarConfig)
-
+// Check the explicit boolean shape: anything that is not an explicit boolean
+// degrades to "unset" and never turns the scrollbar off.
 /** Read the explicit `session.scrollbar` boolean across config faces. */
 export function readSessionScrollbar(
 	...configs: Array<Record<string, unknown> | undefined | null>
 ): boolean | undefined {
 	for (const config of configs) {
-		const decoded = decodeScrollbar(config ?? {})
-		if (decoded._tag === "Some" && decoded.value.session?.scrollbar !== undefined) {
-			return decoded.value.session.scrollbar
+		if (!config || typeof config !== "object") continue
+		const session = config.session
+		if (typeof session === "object" && session !== null && !Array.isArray(session)) {
+			const scrollbar = (session as Record<string, unknown>).scrollbar
+			if (typeof scrollbar === "boolean") return scrollbar
 		}
 	}
 	return undefined

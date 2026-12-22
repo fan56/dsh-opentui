@@ -1,0 +1,8 @@
+{
+  "theme": "catppuccin-mocha",
+  "themeMode": "dark",
+  "retentionDays": 45,
+  "maxRounds": 40,
+  "lang": "zh-CN",
+  "footerHints": ["model", "context"]
+}

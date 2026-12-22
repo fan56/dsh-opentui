@@ -1,7 +1,6 @@
 export * as Config from "."
 
 import { createBindingLookup } from "@opentui/keymap/extras"
-import { Vcs } from "@opencode/schema/vcs"
 import { Schema } from "effect"
 import { createContext, createMemo, onCleanup, type JSX, useContext } from "solid-js"
 import { createStore, reconcile } from "solid-js/store"
@@ -54,7 +53,8 @@ export const Plugin = Schema.Union([
   }),
 ])
 
-export const DiffSource = Schema.Union([Vcs.Mode, Schema.Literal("turn")])
+const VcsMode = Schema.Literals(["working", "branch", "committed"]).annotate({ identifier: "Vcs.Mode" })
+export const DiffSource = Schema.Union([VcsMode, Schema.Literal("turn")])
 export type DiffSource = Schema.Schema.Type<typeof DiffSource>
 
 export const Cursor = Schema.Struct({
