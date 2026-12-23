@@ -9,7 +9,7 @@
 import { SyntaxStyle } from "@opentui/core"
 import { useRenderer } from "@opentui/solid"
 import { createMemo, createSignal, For, onCleanup, Show, Switch, Match, type JSX } from "solid-js"
-import type { FormFieldSpec, SurfaceTone, UiBlock } from "../../../ui-protocol/src/index.ts"
+import type { FormFieldSpec, SurfaceTone, UiBlock } from "@aiwayds/dsh-ui-protocol"
 import { CodeView } from "../components/code-view"
 import { DataTable } from "../components/data-table"
 import { DiffView } from "../components/diff-view"

@@ -4,7 +4,7 @@
  * `examples/v2-entry.tsx` integrates with minimal `createComponent` calls.
  */
 import { createSignal, Show, type Accessor, type JSX } from "solid-js"
-import { SurfaceDockHost, SurfacePanelHost, type SurfaceStore } from "@dsh-opentui/panel-kit"
+import { SurfaceDockHost, SurfacePanelHost, type SurfaceStore } from "@aiwayds/dsh-opentui-kit"
 import { useDshSlotRegistry } from "./slot-registry"
 
 export interface PluginSurfaceDockProps {

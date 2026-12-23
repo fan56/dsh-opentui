@@ -3,7 +3,7 @@
  * plugin UI surfaces (ADR-0015).
  */
 import { createEffect, For, Show, type Accessor, type JSX } from "solid-js"
-import { SURFACE_MAX_DOCK_LINES } from "../../../ui-protocol/src/index.ts"
+import { SURFACE_MAX_DOCK_LINES } from "@aiwayds/dsh-ui-protocol"
 import { ScrollView } from "../components/scroll-view"
 import { PanelActions, PanelBody } from "../slots"
 import { usePanels } from "../stack"

@@ -52,7 +52,7 @@ let runtimePluginInstalled = false
 /**
  * Install `@opentui/core/runtime-plugin` so dynamically loaded Tier-B plugin
  * bundles share the client's single `@opentui/core`, `@opentui/solid`,
- * `solid-js`, and `@dsh-opentui/panel-kit` instances (no split renderer ctx).
+ * `solid-js`, and `@aiwayds/dsh-opentui-kit` instances (no split renderer ctx).
  */
 export async function installOpenTuiRuntimePlugin(
   additional: Record<string, Record<string, unknown>> = {},

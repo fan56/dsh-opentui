@@ -1,6 +1,6 @@
 /**
  * testing.ts — reusable rendering helper for panel-kit and external Tier-B
- * plugin tests (`@dsh-opentui/panel-kit/testing`).
+ * plugin tests (`@aiwayds/dsh-opentui-kit/testing`).
  */
 import { testRender } from "@opentui/solid"
 import type { TestRendererSetup } from "@opentui/core/testing"

@@ -109,14 +109,16 @@ import { keyTrace } from "../src/util/key-trace"
 import { Keymap } from "../src/context/keymap"
 import { ThemeProvider, useTheme, useThemes } from "../src/context/theme"
 import { PanelKitHost } from "../src/context/panel-kit-host"
-import { createSurfaceStore } from "@dsh-opentui/panel-kit"
+import * as opentuiKitMod from "@aiwayds/dsh-opentui-kit"
+import * as uiProtocolMod from "../../ui-protocol/src/index.ts"
+import { createSurfaceStore } from "@aiwayds/dsh-opentui-kit"
 import { PluginSurfaceDock, PluginSurfacePanelHost } from "../src/plugins/plugin-ui-host"
 import {
 	createDshSlotRegistry,
 	DshSlotRegistryContext,
 	hasRegisteredPlugin,
 } from "../src/plugins/slot-registry"
-import { loadTierBPlugins } from "../src/plugins/plugin-loader"
+import { installOpenTuiRuntimePlugin, loadTierBPlugins } from "../src/plugins/plugin-loader"
 // ADR-R4: FocusRouterProvider nests InputOwnershipProvider and exposes the
 // four-tier capture view; pageOwns now routes through the single authority.
 import { FocusRouterProvider, useIsPageOwner } from "../src/context/focus-router"
@@ -495,6 +497,21 @@ function V2SessionPageBody(props: {
 		onToast: (message) => showNotice(message),
 	})
 	const openOrchestratorSurfaceOrFallback = () => {
+		const hasTierBPanel = hasRegisteredPlugin(slotBundle.registry, "session.panel", "@aiwayds/dsh-orchestrator")
+		if (hasTierBPanel) {
+			const Slot = slotBundle.Slot
+			const handle = pluginHostCtx.panels.open(
+				"orchestrator-tierb-inspector",
+				() =>
+					createComponent(Slot, {
+						name: "session.panel",
+						panelId: "inspector",
+						onClose: () => handle.close(),
+					}),
+				{ title: "Orchestrator Inspector", size: "xlarge" },
+			)
+			return
+		}
 		const hasExternalPanel = surfaceStore
 			.allPanels()
 			.some((p) => p.pluginId === "@aiwayds/dsh-orchestrator" && p.id === "inspector")
@@ -514,10 +531,20 @@ function V2SessionPageBody(props: {
 		apiVersion: 1 as const,
 		theme: () => theme,
 		syntaxStyle: () => undefined,
-		locale: () => "en",
+		locale: () => (typeof seam.configLoad === "function" ? "en" : "en"),
 		registerMessages: () => {},
 		panels: {
-			open: () => ({ close() {} }),
+			open: (id: string, render: () => unknown, opts?: Record<string, unknown>) => {
+				let closed = false
+				dialog.replace(() => createComponent(render as () => JSX.Element, {}))
+				return {
+					close() {
+						if (closed) return
+						closed = true
+						dialog.clear()
+					},
+				}
+			},
 			toast: (message: string) => showNotice(message),
 		},
 		keymap: {
@@ -528,9 +555,25 @@ function V2SessionPageBody(props: {
 			onTick: () => () => {},
 		},
 		bridge: {
-			invoke: async () => undefined as never,
-			onPluginEvent: () => ({ dispose() {} }),
-			readSessionRecords: async () => [],
+			invoke: async (method: string, params?: Record<string, unknown>) => {
+				if (method === "surface.action" && params && seam.surfaceAction) {
+					return await seam.surfaceAction(params as never)
+				}
+				return undefined as never
+			},
+			onPluginEvent: (prefix: string, cb: (event: { type: string; payload: unknown }) => void) => {
+				const unsub = seam.onSurfaceEvent?.((ev: { type: string; payload: unknown }) => {
+					if (ev.type.startsWith(prefix)) cb(ev)
+				})
+				return { dispose: () => { unsub?.() } }
+			},
+			readSessionRecords: async (sessionId: string, prefix: string) => {
+				const rows = await seam.surfaceSnapshot?.()
+				void sessionId
+				void prefix
+				void rows
+				return []
+			},
 		},
 	}
 	const slotBundle = createDshSlotRegistry(renderer, pluginHostCtx)
@@ -539,7 +582,12 @@ function V2SessionPageBody(props: {
 		if (unsubSurface) onCleanup(unsubSurface)
 		void seam.surfaceSnapshot?.().then((snap) => surfaceStore.applySnapshot(snap)).catch(() => {})
 		let pluginLoadResult: { disposeAll(): void } | undefined
-		void seam.surfaceManifests?.()
+		void installOpenTuiRuntimePlugin({
+			"@aiwayds/dsh-opentui-kit": opentuiKitMod as unknown as Record<string, unknown>,
+			"@dsh-opentui/panel-kit": opentuiKitMod as unknown as Record<string, unknown>,
+			"@aiwayds/dsh-ui-protocol": uiProtocolMod as unknown as Record<string, unknown>,
+		})
+			.then(() => seam.surfaceManifests?.() ?? [])
 			.then((manifests) =>
 				loadTierBPlugins({
 					manifests,
@@ -1624,51 +1672,28 @@ function V2SessionPageBody(props: {
 						if (dialog.stack.length === 0 && composerRef && !composerRef.focused()) composerRef.focus()
 					},
 				}),
-				createComponent(Transcript, {
-					seam,
-					projection,
-					onOrchestratorInspect: () => openOrchestratorSurfaceOrFallback(),
-					// Scrollbar (round7 AMEND): the v2 page opts in by default,
-					// but an explicit `session.scrollbar: false` turns it off.
-					// `configLoad()`'s whitelist omits nested `session`, so the
-					// reader decodes the full-config seam faces READ-ONLY —
-					// workspace overlay > profile raw > configLoad. The
-					// component default stays off for other hosts and the track
-					// keeps Transcript's themed colors.
-					get scrollbar() {
-						return resolveSessionScrollbar(seam.workspaceConfig?.(), seam.configRaw?.(), seam.configLoad?.())
+				createComponent(DshSlotRegistryContext.Provider, {
+					value: slotBundle,
+					get children() {
+						return createComponent(Transcript, {
+							seam,
+							projection,
+							onOrchestratorInspect: () => openOrchestratorSurfaceOrFallback(),
+							get scrollbar() {
+								return resolveSessionScrollbar(seam.workspaceConfig?.(), seam.configRaw?.(), seam.configLoad?.())
+							},
+							focused: paneFocus.transcriptFocused,
+							scrollRef: (value: ScrollBoxRenderable | undefined) => (transcriptScroll = value),
+							widgets: createComponent(WidgetsDock, {
+								get rows() {
+									return projection.rows
+								},
+								turnActive: () => busy(),
+								orchestratorActive: () => projection.orchestratorState().role !== null,
+							}),
+							pending: () => composerPending(),
+						})
 					},
-					// Pane focus: heavy/accent frame while the transcript owns
-					// the renderer focus, single/border.base otherwise.
-					focused: paneFocus.transcriptFocused,
-					scrollRef: (value: ScrollBoxRenderable | undefined) => (transcriptScroll = value),
-					// HUD merge (2026-11-17): the transcript `status` slot is
-					// intentionally LEFT UNUSED (undefined) — no StatusBar is
-					// mounted here any more. The 🐳 comet moved into the LAST
-					// page row (HintsLine), to the left of the key hints; the busy
-					// status label was deleted. The slot stays in the Transcript
-					// API (optional) rather than restructuring that component.
-					// Batch D1 widgets slot (dsh-tui-pi dock structure): the fixed
-					// Todos → Think → Tool panels ride the SAME projection the
-					// transcript paints — the dock reads the tool/reasoning rows the
-					// transcript no longer renders. Getter-prop law: rows is a getter.
-					widgets: createComponent(WidgetsDock, {
-						get rows() {
-							return projection.rows
-						},
-						// Skin wiring (contract §1 活动区): the turn-lifetime activity
-						// frame is driven by the page's busy window. PROP RECAST LAW:
-						// a `get turnActive()` GETTER here is baked to its mount-time
-						// VALUE (false) before the component body runs — the accessor
-						// must ride a STABLE FUNCTION value so WidgetsDock's own
-						// scopes keep tracking it (same pattern as WelcomeHero's
-						// state object).
-						turnActive: () => busy(),
-						orchestratorActive: () => projection.orchestratorState().role !== null,
-					}),
-					// Steer/queue batch: queued waits and steer receipts paint at the
-					// bottom of the transcript flow (inside the scrollbox).
-					pending: () => composerPending(),
 				}),
 				createComponent(DshSlotRegistryContext.Provider, {
 					value: slotBundle,

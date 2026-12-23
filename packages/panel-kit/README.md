@@ -1,4 +1,4 @@
-# @dsh-opentui/panel-kit
+# @aiwayds/dsh-opentui-kit
 
 Modal panel kit for dsh-opentui: four-side slide, same-screen stacking, and the
 controls consumed by `/settings`, `/agents`, and `/model`.

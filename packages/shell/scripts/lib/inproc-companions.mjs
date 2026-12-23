@@ -71,7 +71,7 @@ export const COMPANIONS = Object.freeze([
   Object.freeze({
     name: '@aiwayds/dsh-model-sync',
     short: 'model-sync',
-    declaredRange: '^0.17.0',
+    declaredRange: '^0.17.5',
     defaultOn: true,
     reason: 'retained by the D2 user decision to keep the profile model list in sync with the provider catalog.',
   }),
@@ -92,7 +92,7 @@ export const COMPANIONS = Object.freeze([
   Object.freeze({
     name: '@aiwayds/dsh-vault',
     short: 'vault',
-    declaredRange: '^0.9.0',
+    declaredRange: '^0.9.5',
     defaultOn: true,
     reason: 'retained by the D2 user decision for secret storage used by companion plugins.',
   }),
@@ -113,21 +113,21 @@ export const COMPANIONS = Object.freeze([
   Object.freeze({
     name: '@aiwayds/dsh-cron',
     short: 'cron',
-    declaredRange: '^0.7.0',
+    declaredRange: '^0.7.7',
     defaultOn: true,
     reason: 'added by the D2 user decision for scheduled prompts.',
   }),
   Object.freeze({
     name: '@aiwayds/dsh-orchestrator',
     short: 'orchestrator',
-    declaredRange: '^1.2.0',
+    declaredRange: '^1.14.0',
     defaultOn: true,
     reason: 'added as default companion for Planner/Executor multi-agent loop orchestration surfaced in /orchestrator and /model.',
   }),
   Object.freeze({
     name: '@aiwayds/dsh-agent-dispatch',
     short: 'agent-dispatch',
-    declaredRange: '^0.3.1',
+    declaredRange: '^0.3.5',
     defaultOn: true,
     reason: 'added as default companion for pre-tool agent dispatch (Jev-keyed) routing follow-up work to named subagents through the registry roster.',
   }),
@@ -162,7 +162,7 @@ export const COMPANIONS = Object.freeze([
   Object.freeze({
     name: '@aiwayds/dsh-llm-proxy',
     short: 'llm-proxy',
-    declaredRange: '^0.10.0',
+    declaredRange: '^0.10.8',
     defaultOn: true,
     reason: 'added as default companion for process-level LLM request routing (undici dispatcher) behind the inproc network surface.',
   }),

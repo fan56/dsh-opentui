@@ -20,7 +20,7 @@ import { describe, expect, test, beforeAll, afterAll } from "bun:test"
 import { testRender } from "@opentui/solid"
 import type { CapturedFrame, CapturedSpan } from "@opentui/core"
 import { bundledLocalesDir, loadLocales, setLanguages } from "@dsh-opentui/i18n"
-import { FALLBACK_THEME, PanelKitProvider, PanelStack, STATIC_MOTION, createHostKeyAdapter, usePanels, type PanelStackApi } from "@dsh-opentui/panel-kit"
+import { FALLBACK_THEME, PanelKitProvider, PanelStack, STATIC_MOTION, createHostKeyAdapter, usePanels, type PanelStackApi } from "@aiwayds/dsh-opentui-kit"
 import { Keymap } from "../src/context/keymap"
 import { createTuiPanelKeymapHost } from "../src/context/panel-kit-host"
 

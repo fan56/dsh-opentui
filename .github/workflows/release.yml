@@ -175,6 +175,55 @@ jobs:
       - name: 'Assembly gates (verify: tests)'
         run: cd packages/tui-base && bun test -t '^verify:'
 
+      - name: Publish & verify SDK packages (@aiwayds/dsh-ui-protocol, @aiwayds/dsh-opentui-kit)
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          publish_sdk() {
+            local dir="$1" pkg="$2"
+            local ver
+            ver="$(node -p "require('./${dir}/package.json').version")"
+            if npm view "${pkg}@${ver}" version --registry="$REG" >/dev/null 2>&1; then
+              echo "::notice::${pkg}@${ver} is already on npm — skipping publish"
+              return 0
+            fi
+            (
+              cd "$dir"
+              # Rewrite workspace:^ dependencies to concrete semver right before npm publish
+              node -e '
+                const fs = require("node:fs");
+                const p = JSON.parse(fs.readFileSync("package.json", "utf8"));
+                if (p.dependencies && p.dependencies["@aiwayds/dsh-ui-protocol"] === "workspace:^") {
+                  p.dependencies["@aiwayds/dsh-ui-protocol"] = "^0.1.0";
+                  fs.writeFileSync("package.json", JSON.stringify(p, null, 2) + "\n");
+                }
+              '
+              set +e
+              PUB_OUT="$(npm publish --access public --provenance --registry="$REG" 2>&1)"
+              PUB_RC=$?
+              set -e
+              printf '%s\n' "$PUB_OUT"
+              if [ "$PUB_RC" -ne 0 ] && printf '%s' "$PUB_OUT" | grep -qiE 'cannot publish over the previously published versions|E404|E403'; then
+                echo "::warning::${pkg} publish errored but may have landed — verify step decides"
+              elif [ "$PUB_RC" -ne 0 ]; then
+                exit "$PUB_RC"
+              fi
+            )
+            for attempt in $(seq 1 30); do
+              if [ "$(npm view "${pkg}@${ver}" version --registry="$REG" --prefer-online 2>/dev/null || true)" = "$ver" ]; then
+                echo "verified: ${pkg}@${ver} is on the registry (attempt ${attempt})"
+                return 0
+              fi
+              echo "waiting for ${pkg}@${ver} propagation (attempt ${attempt}/30)..."
+              sleep 10
+            done
+            echo "::error::${pkg}@${ver} did not appear on registry after publish"
+            exit 1
+          }
+          publish_sdk packages/ui-protocol '@aiwayds/dsh-ui-protocol'
+          publish_sdk packages/panel-kit '@aiwayds/dsh-opentui-kit'
+          git checkout -- packages/panel-kit/package.json
+
       - name: Stamp packages/shell/package.json to the tag version
         # The tag is the single source of truth (a small fix may skip the
         # version-bump commit: push, tag, release). build-client.mjs bakes this

@@ -39,7 +39,7 @@ import {
   withContrastFloor,
   type ListItem,
   type PanelHandle,
-} from "@dsh-opentui/panel-kit"
+} from "@aiwayds/dsh-opentui-kit"
 import { Keymap } from "../../context/keymap"
 import { t, LANGUAGE_CHOICES } from "../../i18n"
 import {

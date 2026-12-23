@@ -133,7 +133,7 @@ export function PanelKitProvider(props: PanelKitProviderHostProps): JSX.Element 
     : undefined
   const keys = props.keys ?? (props.keymap ? createHostKeyAdapter(props.keymap, ownership) : undefined)
   return (
-    <PanelKitContext.Provider value={{ theme, motion: props.motion, keys, ownership }}>
+    <PanelKitContext.Provider value={{ theme, motion: props.motion, keys, ownership, t: props.t }}>
       {props.children}
     </PanelKitContext.Provider>
   )

@@ -22,7 +22,7 @@ import {
 	usePanelTheme,
 	usePanels,
 	type PanelHandle,
-} from "@dsh-opentui/panel-kit"
+} from "@aiwayds/dsh-opentui-kit"
 import type { OrchestratorState, RoleActivity } from "./orchestrator-state"
 import { selectionModelLabel, sortedToolPairs } from "./orchestrator-state"
 import { formatOrchestratorDuration, reasonLocaleKey } from "./orchestrator-cards"

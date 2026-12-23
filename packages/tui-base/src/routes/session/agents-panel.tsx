@@ -48,7 +48,7 @@ import {
 	type ListColumn,
 	type ListItem,
 	type PanelHandle,
-} from "@dsh-opentui/panel-kit"
+} from "@aiwayds/dsh-opentui-kit"
 import { Keymap } from "../../context/keymap"
 import { t } from "../../i18n"
 import { stringWidth } from "../../util/string-width"

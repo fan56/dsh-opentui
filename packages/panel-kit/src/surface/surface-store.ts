@@ -15,7 +15,7 @@ import type {
   SurfaceTone,
   SurfaceWireEvent,
   TranscriptCardSpec,
-} from "../../../ui-protocol/src/index.ts"
+} from "@aiwayds/dsh-ui-protocol"
 
 function scopeMatches(scope: SurfaceScope | undefined, sessionId: string | undefined): boolean {
   if (!scope || scope === "global") return true
