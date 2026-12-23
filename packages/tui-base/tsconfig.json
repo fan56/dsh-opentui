@@ -14,8 +14,9 @@
       "@opencode/theme/tui": ["src/vendor/theme/src/tui/index.ts"],
       "@opencode/theme/tui/*": ["src/vendor/theme/src/tui/*"],
       "#string-width": ["src/util/string-width.bun.ts"],
-      "@dsh-opentui/panel-kit": ["../panel-kit/src/index.ts"],
-      "@dsh-opentui/panel-kit/*": ["../panel-kit/src/*"]
+      "@aiwayds/dsh-opentui-kit": ["../panel-kit/src/index.ts"],
+      "@aiwayds/dsh-opentui-kit/*": ["../panel-kit/src/*"],
+      "@aiwayds/dsh-ui-protocol": ["../ui-protocol/src/index.ts"]
     }
   },
   "include": ["src", "examples"]

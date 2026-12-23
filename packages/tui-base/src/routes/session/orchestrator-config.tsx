@@ -23,7 +23,7 @@ import {
 	usePanelTheme,
 	usePanels,
 	type PanelHandle,
-} from "@dsh-opentui/panel-kit"
+} from "@aiwayds/dsh-opentui-kit"
 import type {
 	SeamProviderModel,
 	SeamSettingsDocument,

@@ -24,7 +24,7 @@ import {
 	createHostKeyAdapter,
 	usePanels,
 	type PanelStackApi,
-} from "@dsh-opentui/panel-kit"
+} from "@aiwayds/dsh-opentui-kit"
 import { Keymap } from "../src/context/keymap"
 import { createTuiPanelKeymapHost } from "../src/context/panel-kit-host"
 import { AgentsPanel, agentsPanelOpen, openAgentsPanel } from "../src/routes/session/agents-panel"

@@ -1,5 +1,5 @@
 /**
- * fallback.ts — the only palette literal in @dsh-opentui/panel-kit.
+ * fallback.ts — the only palette literal in @aiwayds/dsh-opentui-kit.
  *
  * Used when no PanelKitProvider is present (static demos, unit tests), the
  * same pattern as tui-base's SKIN_FALLBACK (skin/semantic.ts:26-42, spec §7.2).

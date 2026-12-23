@@ -1,5 +1,5 @@
 /**
- * contracts.ts — frozen API surface for @dsh-opentui/panel-kit.
+ * contracts.ts — frozen API surface for @aiwayds/dsh-opentui-kit.
  *
  * This file is the single source of truth for the three parallel adapters
  * (shell / controls / stack+demo). It contains TYPES and spec-pinned
@@ -335,6 +335,8 @@ export interface PanelKitContextValue {
   readonly motion: PanelMotionAdapter
   readonly keys?: PanelKeyAdapter
   readonly ownership?: PanelOwnership
+  /** Optional translator injected by the host (defaults to built-in English copy). */
+  readonly t?: (key: string, params?: Record<string, string | number>) => string
 }
 
 export interface PanelKitProviderProps {
@@ -343,6 +345,8 @@ export interface PanelKitProviderProps {
   keys?: PanelKeyAdapter
   /** ADR-0008 ownership bridge; absent = no ownership tracking (standalone). */
   ownership?: PanelOwnershipBridge
+  /** Optional translator for kit chrome copy (e.g. `panel.confirm.hint`). */
+  t?: (key: string, params?: Record<string, string | number>) => string
   children?: JSX.Element
 }
 

@@ -1,5 +1,5 @@
 /**
- * panel-demo.tsx — interactive showcase for @dsh-opentui/panel-kit.
+ * panel-demo.tsx — interactive showcase for @aiwayds/dsh-opentui-kit.
  *
  *   bun packages/panel-kit/examples/panel-demo.tsx
  *   PANEL_DEMO_SCENE=zoo|fade|stack bun packages/panel-kit/examples/panel-demo.tsx

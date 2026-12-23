@@ -25,15 +25,28 @@
  */
 import { useKeyboard } from "@opentui/solid"
 import { createSignal, onCleanup, onMount, type Accessor, type JSX } from "solid-js"
-import { t } from "@dsh-opentui/i18n"
 import type {
   ConfirmDialogProps,
   PanelButtonVariant,
   PanelKeyCommands,
   PanelTheme,
 } from "../contracts"
-import { useControlKeys, usePanelTheme } from "../theme"
+import { useControlKeys, usePanelKit, usePanelTheme } from "../theme"
 import { Button } from "./button"
+
+const DEFAULT_CONFIRM_MESSAGES: Readonly<Record<string, string>> = {
+  "panel.confirm.hint": "←→ select · Enter confirm · Esc {cancel}",
+}
+
+function formatFallbackMessage(key: string, params?: Record<string, string | number>): string {
+  let text = DEFAULT_CONFIRM_MESSAGES[key] ?? key
+  if (params) {
+    for (const [k, v] of Object.entries(params)) {
+      text = text.replaceAll(`{${k}}`, String(v))
+    }
+  }
+  return text
+}
 
 // ---------------------------------------------------------------------------
 // Kit context (single canonical host: src/theme.ts)
@@ -139,6 +152,9 @@ export function createConfirmModel(props: ConfirmDialogProps): ConfirmModel {
 export function ConfirmDialog(props: ConfirmDialogProps): JSX.Element {
   const model = createConfirmModel(props)
   const theme = usePanelTheme()
+  const kit = usePanelKit()
+  const translate = (key: string, params?: Record<string, string | number>) =>
+    kit?.t ? kit.t(key, params) : formatFallbackMessage(key, params)
   const registerKeys = useControlKeys()
 
   const commands = (): PanelKeyCommands => ({
@@ -195,9 +211,9 @@ export function ConfirmDialog(props: ConfirmDialogProps): JSX.Element {
         <text fg={theme().text.muted} attributes={theme().attributes.keyHint} wrapMode="none">
           {/* The Esc verb follows the cancel button's own label, so a consumer
               that renames Cancel never sees the hint and the button disagree.
-              Kit copy goes through t() ( locales via @dsh-opentui/i18n — the
-              kit must not depend on tui-base). */}
-          {t("panel.confirm.hint", { cancel: props.cancelLabel ?? "Cancel" })}
+              Kit copy goes through optional host-injected t() with built-in
+              English fallback so the SDK has zero private workspace deps. */}
+          {translate("panel.confirm.hint", { cancel: props.cancelLabel ?? "Cancel" })}
         </text>
       </box>
     </box>

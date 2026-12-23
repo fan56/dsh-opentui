@@ -1,5 +1,5 @@
 /**
- * panel-kit-wiring.test.tsx — proves the @dsh-opentui/panel-kit resolution
+ * panel-kit-wiring.test.tsx — proves the @aiwayds/dsh-opentui-kit resolution
  * chain from tui-base (bare specifier → tsconfig paths → workspace source)
  * AND that a minimal Panel renders through PanelKitProvider.
  *
@@ -15,7 +15,7 @@ import {
 	PanelKitProvider,
 	STATIC_MOTION,
 	fadeTheme,
-} from "@dsh-opentui/panel-kit"
+} from "@aiwayds/dsh-opentui-kit"
 
 describe("panel-kit wiring", () => {
 	test("the bare specifier resolves to the workspace source", () => {

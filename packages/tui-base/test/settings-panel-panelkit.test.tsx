@@ -26,7 +26,7 @@ import {
 	usePanels,
 	withContrastFloor,
 	type PanelStackApi,
-} from "@dsh-opentui/panel-kit"
+} from "@aiwayds/dsh-opentui-kit"
 import { Keymap } from "../src/context/keymap"
 import { createTuiPanelKeymapHost, projectPanelTheme } from "../src/context/panel-kit-host"
 import { contrastRatio, relativeLuminance } from "../src/routes/session/powerline"

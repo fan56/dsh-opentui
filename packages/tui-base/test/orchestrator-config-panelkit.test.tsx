@@ -6,7 +6,7 @@ import {
 	PanelStack,
 	STATIC_MOTION,
 	createHostKeyAdapter,
-} from "@dsh-opentui/panel-kit"
+} from "@aiwayds/dsh-opentui-kit"
 import { bundledLocalesDir, loadLocales, setLanguages } from "@dsh-opentui/i18n"
 import { Keymap } from "../src/context/keymap"
 import { createTuiPanelKeymapHost } from "../src/context/panel-kit-host"

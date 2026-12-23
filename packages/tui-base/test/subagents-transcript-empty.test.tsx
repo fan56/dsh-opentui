@@ -14,7 +14,7 @@ import {
 	PanelStack,
 	STATIC_MOTION,
 	createHostKeyAdapter,
-} from "@dsh-opentui/panel-kit"
+} from "@aiwayds/dsh-opentui-kit"
 import { ConfigProvider, resolve } from "../src/config"
 import { ThemeProvider, createThemeSource } from "../src/context/theme"
 import { Keymap } from "../src/context/keymap"

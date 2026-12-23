@@ -9,7 +9,10 @@
     "noUnusedLocals": true,
     "noImplicitAny": false,
     "verbatimModuleSyntax": false,
-    "baseUrl": "."
+    "baseUrl": ".",
+    "paths": {
+      "@aiwayds/dsh-ui-protocol": ["../ui-protocol/src/index.ts"]
+    }
   },
   "include": ["src", "test", "examples"]
 }

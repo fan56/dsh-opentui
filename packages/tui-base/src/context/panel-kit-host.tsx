@@ -1,5 +1,5 @@
 /**
- * panel-kit-host.tsx — the tui-base side of the @dsh-opentui/panel-kit
+ * panel-kit-host.tsx — the tui-base side of the @aiwayds/dsh-opentui-kit
  * integration (T17-INT2 wiring).
  *
  * The kit never imports tui-base (decision D1), so the host owns the three
@@ -32,13 +32,14 @@ import {
   type PanelKeymapLayer,
   type PanelOwnershipBridge,
   type PanelTheme,
-} from "@dsh-opentui/panel-kit"
+} from "@aiwayds/dsh-opentui-kit"
 import { motionDecorationsEnabled, motionFrameRate } from "../skin/motion"
 import type { ComponentTheme } from "../theme/component"
 import { ensureContrast } from "../theme/contrast"
 import { useInputOwnershipOptional, type InputOwnership, type OwnerFrame } from "./input-ownership"
 import { Keymap } from "./keymap"
 import { useTheme } from "./theme"
+import { t } from "../i18n"
 
 /** Semantic text/background projection (spec §7.1; roles v1.2). */
 export function projectPanelTheme(theme: ComponentTheme): PanelTheme {
@@ -191,6 +192,7 @@ export function PanelKitHost(props: { children?: JSX.Element }): JSX.Element {
       motion={panelKitMotion()}
       keymap={createTuiPanelKeymapHost(keymap)}
       ownership={ownership ? createTuiPanelOwnership(ownership) : undefined}
+      t={t}
     >
       <AnimationClockProvider fps={() => motionFrameRate()}>
         <PanelStack>{props.children}</PanelStack>

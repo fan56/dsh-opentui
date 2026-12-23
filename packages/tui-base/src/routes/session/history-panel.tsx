@@ -37,7 +37,7 @@
  */
 import { createEffect, createMemo, createSignal, For, onCleanup, Show, type JSX } from "solid-js"
 import { useTerminalDimensions } from "@opentui/solid"
-import { PanelActions, PanelBody, usePanelTheme, usePanels, type PanelHandle } from "@dsh-opentui/panel-kit"
+import { PanelActions, PanelBody, usePanelTheme, usePanels, type PanelHandle } from "@aiwayds/dsh-opentui-kit"
 import { Keymap } from "../../context/keymap"
 import { t } from "../../i18n"
 import { useThemeOptional } from "../../context/theme"

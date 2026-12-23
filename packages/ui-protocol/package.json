@@ -4,13 +4,35 @@
   "description": "Zero-dependency declarative plugin UI protocol and Tier-B slot contract for dsh-opentui (ADR-0015)",
   "type": "module",
   "license": "Apache-2.0",
-  "exports": {
-    ".": "./src/index.ts"
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/fan56/dsh-opentui.git",
+    "directory": "packages/ui-protocol"
   },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "bun": "./src/index.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "src",
+    "README.md"
+  ],
   "scripts": {
+    "build": "../../packages/i18n/node_modules/.bin/tsc -p tsconfig.build.json",
+    "prepack": "npm run build",
     "typecheck": "../../packages/i18n/node_modules/.bin/tsc --noEmit",
     "test": "bun test"
   },
   "dependencies": {},
-  "devDependencies": {}
+  "devDependencies": {},
+  "publishConfig": {
+    "access": "public"
+  }
 }

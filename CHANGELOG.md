@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.5.0] - 2026-12-23
+
+### Added
+
+- Published standalone SDK packages alongside `@aiwayds/dsh-opentui`: `@aiwayds/dsh-ui-protocol@0.1.0` (`packages/ui-protocol`, built ESM + `.d.ts`) and `@aiwayds/dsh-opentui-kit@0.1.0` (renamed from private `@dsh-opentui/panel-kit`, decoupled from `@dsh-opentui/i18n` via optional host-injected `t` with English defaults).
+- Completed Tier-B runtime singleton injection (`installOpenTuiRuntimePlugin` with `@aiwayds/dsh-opentui-kit`, legacy `@dsh-opentui/panel-kit` alias, and `@aiwayds/dsh-ui-protocol`) and `session.transcript.card` / `session.panel` yielding for `@aiwayds/dsh-orchestrator` (retaining built-in fallback under `--safe-mode` or older installed versions).
+
+### Changed
+
+- Raised companion default ranges in `inproc-companions.mjs` for the 6 newly adapted Tier-A plugins and Tier-B orchestrator: `dsh-cron ^0.7.7`, `dsh-vault ^0.9.5`, `dsh-model-sync ^0.17.5`, `dsh-llm-proxy ^0.10.8`, `dsh-agent-dispatch ^0.3.5`, `dsh-orchestrator ^1.14.0`.
+
 ## [2.4.1] - 2026-12-23
 
 ### Fixed

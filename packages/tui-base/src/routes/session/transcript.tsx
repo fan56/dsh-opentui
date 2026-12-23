@@ -56,6 +56,7 @@ import { motionAnimationRunning, motionDecorationsEnabled, motionFrameRate } fro
 import { transcriptFrame, unfocusedBorderColor } from "../../skin/semantic"
 import { mixSkinColor, skinFadeInColor, skinFaintColor, SKIN_FADE_IN_MS, SKIN_PULSE_DIM } from "./widgets-dock"
 import { OrchestratorFinalCard, OrchestratorPhaseCard } from "./orchestrator-cards"
+import { hasRegisteredPlugin, useDshSlotRegistry } from "../../plugins/slot-registry"
 import { skillsPanelOpen } from "./skills-panel"
 import {
 	awayFromBottom,
@@ -619,7 +620,19 @@ export function Transcript(props: TranscriptProps) {
 				return askRow(row)
 			case "injected":
 				return injectedRow(row)
-			case "orchestrator-phase":
+			case "orchestrator-phase": {
+				const slots = useDshSlotRegistry()
+				if (slots && hasRegisteredPlugin(slots.registry, "session.transcript.card", "@aiwayds/dsh-orchestrator")) {
+					const Slot = slots.Slot
+					return (
+						<Slot
+							name="session.transcript.card"
+							sessionId={() => undefined}
+							recordType="orchestrator-phase"
+							recordData={row.entry}
+						/>
+					)
+				}
 				return (
 					<OrchestratorPhaseCard
 						entry={row.entry}
@@ -628,7 +641,20 @@ export function Transcript(props: TranscriptProps) {
 						onInspect={props.onOrchestratorInspect}
 					/>
 				)
-			case "orchestrator-final":
+			}
+			case "orchestrator-final": {
+				const slots = useDshSlotRegistry()
+				if (slots && hasRegisteredPlugin(slots.registry, "session.transcript.card", "@aiwayds/dsh-orchestrator")) {
+					const Slot = slots.Slot
+					return (
+						<Slot
+							name="session.transcript.card"
+							sessionId={() => undefined}
+							recordType="orchestrator-final"
+							recordData={row.entry}
+						/>
+					)
+				}
 				return (
 					<OrchestratorFinalCard
 						entry={row.entry}
@@ -637,6 +663,7 @@ export function Transcript(props: TranscriptProps) {
 						onInspect={props.onOrchestratorInspect}
 					/>
 				)
+			}
 			default:
 				return null
 		}

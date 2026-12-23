@@ -1,5 +1,5 @@
 /**
- * Public surface for @dsh-opentui/panel-kit.
+ * Public surface for @aiwayds/dsh-opentui-kit.
  *
  * contracts.ts is the single source of truth (types + spec-pinned constants);
  * every implementation module is appended below with an explicit named export
