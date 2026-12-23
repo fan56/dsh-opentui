@@ -30,18 +30,30 @@ import { describe, expect, test } from 'bun:test'
 
 const HOST = "/opt/homebrew/lib/node_modules/@deepseek-ai/dsh/node_modules/@deepseek-ai"
 const { existsSync } = await import("node:fs")
-// On a machine without the installed host closure (e.g. a bare CI checkout) the
-// probe is inapplicable — load nothing and skip below rather than fail to import.
+// On a machine without the installed host closure (or with an incompatible host
+// version lacking the expected exports) the probe is inapplicable — skip cleanly.
 // `dsh-session-store` is the 0.3.0 owner of SessionStore/Session; its absence
 // means a pre-0.3.0 host, for which this probe has no applicable seam.
-const HOST_PRESENT = existsSync(`${HOST}/dsh-session-store/lib/index.js`)
 let Context: any, SessionStore: any, Session: any, SessionProjectionRegistry: any, ApprovalService: any, setApprovalPolicy: any, SessionData: any
-if (HOST_PRESENT) {
-  ;({ Context } = await import(`${HOST}/cordis/lib/index.js`))
-  ;({ SessionStore, Session } = await import(`${HOST}/dsh-session-store/lib/index.js`))
-  ;({ SessionProjectionRegistry } = await import(`${HOST}/dsh-session-projection/lib/index.js`))
-  ;({ ApprovalService, setApprovalPolicy } = await import(`${HOST}/dsh-user-approval/lib/index.js`))
-  ;({ PersistedSessionDataService: SessionData } = await import(`${HOST}/dsh-session-data-persisted/lib/index.js`))
+let HOST_PRESENT = false
+if (existsSync(`${HOST}/dsh-session-store/lib/index.js`)) {
+  try {
+    ;({ Context } = await import(`${HOST}/cordis/lib/index.js`))
+    ;({ SessionStore, Session } = await import(`${HOST}/dsh-session-store/lib/index.js`))
+    ;({ SessionProjectionRegistry } = await import(`${HOST}/dsh-session-projection/lib/index.js`))
+    ;({ ApprovalService, setApprovalPolicy } = await import(`${HOST}/dsh-user-approval/lib/index.js`))
+    ;({ PersistedSessionDataService: SessionData } = await import(`${HOST}/dsh-session-data-persisted/lib/index.js`))
+    HOST_PRESENT =
+      typeof Context === "function" &&
+      typeof SessionStore === "function" &&
+      typeof Session === "function" &&
+      typeof SessionProjectionRegistry === "function" &&
+      typeof ApprovalService === "function" &&
+      typeof setApprovalPolicy === "function" &&
+      typeof SessionData === "function"
+  } catch {
+    HOST_PRESENT = false
+  }
 }
 const probe = describe.skipIf(!HOST_PRESENT)
 

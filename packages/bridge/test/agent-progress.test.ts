@@ -75,7 +75,7 @@ function makeHarness() {
 			get() { return undefined },
 		},
 	}
-	apply(ctx, {})
+	apply(ctx, { progressThrottleMs: 25 })
 
 	cleanups.push(() => {
 		try { disposeBridge?.() } catch { /* already torn down */ }
@@ -174,7 +174,7 @@ describe("B3 agent.progress frames (live subagent progress)", () => {
 		let progress = h.eventFrames("agent.progress")
 		expect(progress.length).toBeGreaterThanOrEqual(1)
 		childDelta(h, "child-1", " streamed tail")
-		await sleep(450) // trailing flush
+		await sleep(60) // trailing flush
 		progress = h.eventFrames("agent.progress")
 		expect(progress.length).toBeGreaterThanOrEqual(2)
 		for (const f of progress) {
@@ -195,7 +195,7 @@ describe("B3 agent.progress frames (live subagent progress)", () => {
 		childMessage(h, "child-2", "line1")
 		childMessage(h, "child-2", "line2")
 		childMessage(h, "child-2", "line3")
-		await sleep(450) // trailing flush carries the final rounds=3 snapshot
+		await sleep(60) // trailing flush carries the final rounds=3 snapshot
 		const progress = h.eventFrames("agent.progress")
 		const rounds = progress.map((f) => f.payload.rounds as number)
 		expect(rounds.length).toBeGreaterThanOrEqual(1)
@@ -210,7 +210,7 @@ describe("B3 agent.progress frames (live subagent progress)", () => {
 		catalogChild(h, parentId, "child-r")
 		childDeltaOfType(h, "child-r", "reasoning-delta", "thinking ")
 		childDeltaOfType(h, "child-r", "text-delta", "then answering")
-		await sleep(450) // trailing flush carries the combined tail
+		await sleep(60) // trailing flush carries the combined tail
 		const progress = h.eventFrames("agent.progress")
 		expect(progress.length).toBeGreaterThanOrEqual(1)
 		// Both delta kinds scroll the child's live tail, mirroring the host's
@@ -228,7 +228,7 @@ describe("B3 agent.progress frames (live subagent progress)", () => {
 		// many more deltas inside the 400ms window — coalesced, NOT one frame each
 		for (let i = 0; i < 7; i++) childDelta(h, "child-3", "b")
 		expect(h.eventFrames("agent.progress")).toHaveLength(1)
-		await sleep(450) // window close → trailing flush
+		await sleep(60) // window close → trailing flush
 		const progress = h.eventFrames("agent.progress")
 		expect(progress).toHaveLength(2) // leading + trailing only
 		expect(progress[0]!.payload.lastLine).toBe("a")
@@ -257,11 +257,11 @@ describe("B3 agent.progress frames (live subagent progress)", () => {
 		// more deltas — noteChildProgress must no-op, so progress count is frozen.
 		h.emitSessionEvent({ id: "child-a" }, { type: "turn/end", data: {} })
 		h.emitSessionEvent({ id: "child-b" }, { type: "turn/end", data: {} })
-		await sleep(450)
+		await sleep(60)
 		const settledCount = h.eventFrames("agent.progress").length
 		childDelta(h, "child-a", "late")
 		childDelta(h, "child-b", "late")
-		await sleep(450)
+		await sleep(60)
 		expect(h.eventFrames("agent.progress")).toHaveLength(settledCount)
 	})
 
@@ -270,7 +270,7 @@ describe("B3 agent.progress frames (live subagent progress)", () => {
 		const parentId = await startTurn(h, 60)
 		catalogChild(h, parentId, "child-settle")
 		childDelta(h, "child-settle", "live tail")
-		await sleep(450) // trailing flush lands; both maps now carry the child
+		await sleep(60) // trailing flush lands; both maps now carry the child
 		const before = probeAgentProgressResidue(h.ctx)
 		expect(before?.childProgress).toBe(1)
 		expect(before?.progressSentFp).toBeGreaterThanOrEqual(1)

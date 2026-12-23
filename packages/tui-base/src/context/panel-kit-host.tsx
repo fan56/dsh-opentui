@@ -25,6 +25,7 @@
 import { RGBA, TextAttributes } from "@opentui/core"
 import type { Accessor, JSX } from "solid-js"
 import {
+  AnimationClockProvider,
   PanelKitProvider,
   PanelStack,
   type PanelKeymapHost,
@@ -191,7 +192,9 @@ export function PanelKitHost(props: { children?: JSX.Element }): JSX.Element {
       keymap={createTuiPanelKeymapHost(keymap)}
       ownership={ownership ? createTuiPanelOwnership(ownership) : undefined}
     >
-      <PanelStack>{props.children}</PanelStack>
+      <AnimationClockProvider fps={() => motionFrameRate()}>
+        <PanelStack>{props.children}</PanelStack>
+      </AnimationClockProvider>
     </PanelKitProvider>
   )
 }

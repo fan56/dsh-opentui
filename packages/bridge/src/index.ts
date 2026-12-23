@@ -34,6 +34,50 @@
  */
 
 import { randomUUID } from 'node:crypto'
+import {
+  createSubagentProgressTracker,
+  resolveProgressThrottleMs,
+  type AgentProgressResidue,
+} from './subagent-progress'
+import {
+  projectAccountViewForFrame,
+  projectAccountScalarResult,
+  sanitizeFrameForWire,
+  type AccountFrameProjection,
+} from './wire-sanitize'
+import {
+  withOwnedAbort,
+  probeOwnedAbortRelease,
+  PUSH_RELAY_METHOD_IDS,
+  classifyPushErrorCode,
+  createPushRelay,
+  ACCOUNT_WATCH_RELAY_METHOD_IDS,
+  createAccountWatchRelay,
+  type PushRelayDeps,
+  type PushRelayHandle,
+  type AccountWatchRelayDeps,
+  type AccountWatchRelayHandle,
+} from './push-relays'
+
+export {
+  projectAccountViewForFrame,
+  projectAccountScalarResult,
+  sanitizeFrameForWire,
+  withOwnedAbort,
+  probeOwnedAbortRelease,
+  PUSH_RELAY_METHOD_IDS,
+  classifyPushErrorCode,
+  createPushRelay,
+  ACCOUNT_WATCH_RELAY_METHOD_IDS,
+  createAccountWatchRelay,
+}
+export type {
+  AccountFrameProjection,
+  PushRelayDeps,
+  PushRelayHandle,
+  AccountWatchRelayDeps,
+  AccountWatchRelayHandle,
+}
 import { readFileSync, realpathSync } from 'node:fs'
 import { appendFile, lstat, mkdir, open, readFile, readdir, realpath, rename, rmdir, stat, unlink, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
@@ -163,6 +207,7 @@ import {
 // branch below refuses it, so this dedicated branch owns its wire reply.
 import { projectDiscoverModelsForWire } from './cap-discover-models'
 import { forwardOrchestratorEvent, initOrchestratorTracking, seedOrchestratorTracking } from './orchestrator-events'
+import { createUiSurfaceRegistry, SURFACE_WIRE_METHODS } from './ui-surface'
 // NOTE: the bridge deliberately does NOT import `@deepseek-ai/dsh-llm/message`.
 // Keeping that import external (build script) made a clean npm-prefix install
 // fail at module load with ERR_MODULE_NOT_FOUND: the profile has no host
@@ -211,6 +256,8 @@ export interface BridgeContext {
   on?(name: string, listener: (...args: unknown[]) => void): () => void
   /** Cordis service lookup (works without declaring an injection). */
   get?(name: string, strict?: boolean): unknown
+  /** Optional Cordis service registration (exposes `ctx.uiSurface` to plugins). */
+  provide?(name: string, value: unknown): void
   /** Direct service access; cordis proxies provided services onto ctx. */
   appExit?: unknown
   /** Injected by the plugin manifest (`inject: ['agents']`). */
@@ -500,86 +547,7 @@ interface SubagentRuntimeLike {
 // boolean "ready" signal and bounded status/phase enums may be projected.
 // --------------------------------------------------------------------------
 
-/** Account statuses allowed to cross a frame (rc.5 `AccountView.status`). */
-const S4_ACCOUNT_STATUSES: ReadonlySet<string> = new Set(['signed-out', 'credential-stored'])
-/** Attempt phases allowed to cross a frame (rc.5 `SignInAttemptView.phase`). */
-const S4_ATTEMPT_PHASES: ReadonlySet<string> = new Set([
-  'initializing', 'waiting-browser', 'exchanging', 'committing',
-  'succeeded', 'cancelled', 'expired', 'failed',
-])
-/** Auth-material keys stripped from EVERY outbound frame (defence in depth).
- *  Key-name based only — user text in `turn.token` is never rewritten. */
-const S4_AUTH_FORBIDDEN_KEYS: ReadonlySet<string> = new Set([
-  'authorizeUrl', 'authorize_url', 'code_challenge', 'code_verifier',
-  'access_token', 'id_token', 'refresh_token',
-])
-
-/** The ONLY shape allowed to represent account/PKCE state in a frame. */
-export interface AccountFrameProjection {
-  readonly status: string | null
-  readonly attemptPhase: string | null
-  readonly authorizeUrlReady: boolean
-  readonly linksPresent: boolean
-}
-
-/**
- * Project a raw host `AccountView` into a fixed, bounded frame-safe shape.
- * The authorize URL contributes ONE boolean (presence only); its value — and
- * the code_challenge/state it carries — is never copied into the result.
- */
-export function projectAccountViewForFrame(view: unknown): AccountFrameProjection {
-  const v = view as { status?: unknown; attempt?: unknown; links?: unknown } | undefined
-  const attempt = v?.attempt as { phase?: unknown; authorizeUrl?: unknown } | null | undefined
-  const isAttempt = attempt !== null && typeof attempt === 'object'
-  return {
-    status: typeof v?.status === 'string' && S4_ACCOUNT_STATUSES.has(v.status) ? v.status : null,
-    attemptPhase: isAttempt && typeof attempt.phase === 'string' && S4_ATTEMPT_PHASES.has(attempt.phase)
-      ? attempt.phase : null,
-    authorizeUrlReady: isAttempt && typeof attempt.authorizeUrl === 'string' && attempt.authorizeUrl.length > 0,
-    linksPresent: v?.links !== undefined && v?.links !== null,
-  }
-}
-
-/**
- * S4b — bounded, host-text-free reply projection for the NON-view unary
- * account wire methods. No host string / URL / object is ever copied into a
- * frame: only presence booleans, counts and an ok flag cross the boundary.
- * The four view-returning methods use `projectAccountViewForFrame` instead
- * (see ACCOUNT_VIEW_WIRE_METHODS); this helper covers the other six.
- */
-export function projectAccountScalarResult(method: string, value: unknown): Record<string, unknown> {
-  switch (method) {
-    case 'account.hasRunningAccountTasks':
-      return { running: value === true }
-    case 'account.getProfile':
-    case 'account.getBalance':
-    case 'account.getNotificationContent':
-      return { present: value !== undefined && value !== null }
-    case 'account.getNotifications':
-      return { count: Array.isArray(value) ? value.length : 0 }
-    case 'account.reportNotificationEvent':
-      return { ok: true }
-    default:
-      return { ok: true }
-  }
-}
-
-/**
- * S4 wire guard — strip auth-material keys from ANY object before it is
- * serialized to stdout. Applied centrally in `writeFrame`, so no future
- * caller (reply / emit / relay) can leak an authorize URL into a frame.
- * Structural, bounded-depth, arrays preserved; no value rewriting.
- */
-export function sanitizeFrameForWire<T>(frame: T, depth = 0): T {
-  if (depth > 12 || frame === null || typeof frame !== 'object') return frame
-  if (Array.isArray(frame)) return frame.map((v) => sanitizeFrameForWire(v, depth + 1)) as T
-  const out: Record<string, unknown> = {}
-  for (const [key, value] of Object.entries(frame as Record<string, unknown>)) {
-    if (S4_AUTH_FORBIDDEN_KEYS.has(key)) continue
-    out[key] = sanitizeFrameForWire(value, depth + 1)
-  }
-  return out as T
-}
+// S4 wire sanitization & account projection moved to ./wire-sanitize.ts (re-exported above).
 
 // M3-02 — structural slice of `ctx.systemPrompt` (dsh-system-prompt). Exported
 // so append-section.ts can consume the same shape without importing any
@@ -775,278 +743,7 @@ export const CAP_HOST_WIRED_IDS: readonly string[] = [
   '@deepseek-ai/dsh-api-settings-controller#settings/mutate',
 ]
 
-/**
- * S3 / B2 fix — release a controller WE created when the consumer stops.
- *
- * S2 review concern B2: the stream arm used to `new AbortController()` when the
- * caller omitted a signal, then hand the iterable back with no release path —
- * the host subscription lived until GC. Wrapping in an async generator with a
- * `try/finally` makes release deterministic on `return()` / `throw()` / natural
- * completion; a caller-supplied signal is never aborted by us (ownership stays
- * explicit). Values and order are unchanged — the wrapper is transparent.
- */
-export function withOwnedAbort<T>(source: AsyncIterable<T>, owned?: AbortController): AsyncIterable<T> {
-  if (owned === undefined) return source
-  return {
-    async *[Symbol.asyncIterator]() {
-      try {
-        for await (const item of source) yield item
-      } finally {
-        owned.abort()
-      }
-    },
-  }
-}
-
-/**
- * S3 / B2 — shipped-bundle self-check: drive a throwaway owned stream through
- * `withOwnedAbort`, close the iterator with `return()`, and report whether the
- * owned controller was released. No host surface is touched; both the smoke
- * (06-push-smoke.log) and the unit test call this same function.
- */
-export async function probeOwnedAbortRelease(): Promise<boolean> {
-  const owned = new AbortController()
-  const source: AsyncIterable<number> = {
-    async *[Symbol.asyncIterator]() {
-      yield 1
-      yield 2
-    },
-  }
-  const iterator = withOwnedAbort(source, owned)[Symbol.asyncIterator]()
-  await iterator.next()
-  await iterator.return?.(undefined)
-  return owned.signal.aborted
-}
-
-/**
- * S3: the host→client push relay, with invoke/emit injected so its ordering,
- * degrade and ownership rules are unit-testable without a live host. Shipped
- * bridge wires it to `createCapInvoke(ctx)` / `emitEvent` below.
- */
-export const PUSH_RELAY_METHOD_IDS = [
-  '@deepseek-ai/dsh-api-session-controller#session/observeEvent',
-  '@deepseek-ai/dsh-api-session-controller#session/observeState',
-  '@deepseek-ai/dsh-api-session-controller#session/observeProjections',
-] as const
-
-export interface PushRelayDeps {
-  invoke(frame: { methodId: never; params: unknown }): Promise<unknown>
-  emit(type: string, payload: Record<string, unknown>): void
-  isClosing?(): boolean
-}
-export interface PushRelayHandle {
-  start(sessionId: string): void
-  stop(sessionId: string): void
-  stopAll(): void
-  activeCount(): number
-}
-
-/**
- * S3 / C-1: classify a failed push-stream error into a bounded, whitelisted
- * code for `cap.end`. Only the known prefix is kept — no message body, host
- * payload or stack is ever emitted (same desensitization law as `cap.event`).
- * This lets the seam / S4 tell "surface absent" (NOT_WIRED) from a host or
- * mid-stream error (HOST_ERROR) instead of collapsing both into one opaque
- * reason.
- */
-export function classifyPushErrorCode(err: unknown): 'NOT_WIRED' | 'BAD_PARAMS' | 'BAD_KIND' | 'HOST_ERROR' {
-  const message = err instanceof Error ? err.message : typeof err === 'string' ? err : ''
-  if (message.startsWith('NOT_WIRED')) return 'NOT_WIRED'
-  if (message.startsWith('BAD_PARAMS')) return 'BAD_PARAMS'
-  if (message.startsWith('BAD_KIND')) return 'BAD_KIND'
-  return 'HOST_ERROR'
-}
-
-export function createPushRelay(deps: PushRelayDeps): PushRelayHandle {
-  interface PushSubscription {
-    readonly controller: AbortController
-    seq: number
-    task?: Promise<void>
-  }
-  const subs = new Map<string, PushSubscription>()
-  const pushKey = (sessionId: string, methodId: string): string => `${sessionId}|${methodId}`
-  const isClosing = (): boolean => deps.isClosing?.() === true
-
-  async function run(sessionId: string, methodId: string, sub: PushSubscription): Promise<void> {
-    try {
-      const value = await deps.invoke({
-        methodId: methodId as never,
-        params: { sessionId, address: { kind: 'session', sessionId }, signal: sub.controller.signal },
-      })
-      const iterable = value as AsyncIterable<SessionPushFrameLike> | undefined
-      if (iterable === null || typeof iterable !== 'object' || typeof iterable[Symbol.asyncIterator] !== 'function') {
-        throw new Error('NOT_WIRED: push stream did not return an AsyncIterable')
-      }
-      for await (const item of iterable) {
-        if (isClosing() || sub.controller.signal.aborted) break
-        sub.seq += 1
-        deps.emit('cap.event', {
-          methodId,
-          sessionId,
-          seq: sub.seq,
-          eventType: typeof item?.type === 'string' ? item.type.slice(0, 64) : 'event',
-        })
-      }
-      if (!sub.controller.signal.aborted && !isClosing()) {
-        deps.emit('cap.end', { methodId, sessionId, reason: 'stream-end' })
-      }
-    } catch (err: unknown) {
-      // Explicit degrade: a missing/failed host push surface never crashes and
-      // never fabricates events. C-1: keep the error class instead of swallowing
-      // it — `reason` stays 'unavailable' (wire contract unchanged) while the
-      // new whitelisted `code` carries the classification the seam / S4 needs to
-      // tell "surface absent" from "host/stream error". No payload is emitted.
-      if (!sub.controller.signal.aborted && !isClosing()) {
-        deps.emit('cap.end', { methodId, sessionId, reason: 'unavailable', code: classifyPushErrorCode(err) })
-      }
-    } finally {
-      const key = pushKey(sessionId, methodId)
-      if (subs.get(key) === sub) subs.delete(key)
-    }
-  }
-
-  return {
-    start(sessionId: string): void {
-      if (isClosing() || sessionId === '') return
-      for (const methodId of PUSH_RELAY_METHOD_IDS) {
-        const key = pushKey(sessionId, methodId)
-        if (subs.has(key)) continue
-        const sub: PushSubscription = { controller: new AbortController(), seq: 0 }
-        subs.set(key, sub)
-        sub.task = run(sessionId, methodId, sub)
-      }
-    },
-    stop(sessionId: string): void {
-      for (const [key, sub] of [...subs]) {
-        if (!key.startsWith(`${sessionId}|`)) continue
-        sub.controller.abort()
-        subs.delete(key)
-      }
-    },
-    stopAll(): void {
-      for (const sub of subs.values()) sub.controller.abort()
-      subs.clear()
-    },
-    activeCount(): number {
-      return subs.size
-    },
-  }
-}
-
-/**
- * S4: client-driven account watch relay — the same four-piece-set lifecycle as
- * the S3 push relay, applied to `account/watch` + `account/watchExpiry`:
- *  (a) owned-signal release via `stop`/`stopAll` (+ hostInvoke's withOwnedAbort),
- *  (b) BAD_KIND / NOT_WIRED gates inherited from `createCapHostInvoke`,
- *  (c) `cap.end{reason,code}` degrade via `classifyPushErrorCode` (C-1),
- *  (d) per-subscription seq — seam orders by the (sessionId,methodId) composite
- *      key fixed in S3/BL-1. Explicit start/stop face: no auto-resubscribe.
- * Emits ONLY whitelisted fields; the authorize URL never reaches an emit.
- */
-export const ACCOUNT_WATCH_RELAY_METHOD_IDS = [
-  '@deepseek-ai/dsh-deepseek-account#account/watch',
-  '@deepseek-ai/dsh-deepseek-account#account/watchExpiry',
-] as const
-
-export interface AccountWatchRelayDeps {
-  invoke(frame: { methodId: never; params: unknown }): Promise<unknown>
-  emit(type: string, payload: Record<string, unknown>): void
-  isClosing?(): boolean
-}
-export interface AccountWatchRelayHandle {
-  start(sessionId: string): void
-  stop(sessionId: string): void
-  stopAll(): void
-  activeCount(): number
-}
-
-/** Host item -> bounded whitelist enum; unknown types collapse to 'event'.
- *  S4 review C1: rc.5 `watchExpiry` is `AsyncIterable<'session-expired'>`
- *  (dsh-deepseek-account/src/index.ts:585-590) — it yields a BARE STRING, not
- *  `{type:'expiry'}`. Without this arm the `'expiry'` enum was unreachable in
- *  production and the integration stub asserted a shape the host never emits. */
-function accountWatchEventType(item: unknown): string {
-  if (item === 'session-expired' || (typeof item === 'string' && /expired/i.test(item))) return 'expiry'
-  const type = (item as { type?: unknown } | undefined)?.type
-  if (type === 'snapshot' || type === 'credentials-changed' || type === 'expiry') return type
-  return 'event'
-}
-
-export function createAccountWatchRelay(deps: AccountWatchRelayDeps): AccountWatchRelayHandle {
-  interface WatchSub {
-    readonly controller: AbortController
-    seq: number
-    task?: Promise<void>
-  }
-  const subs = new Map<string, WatchSub>()
-  const watchKey = (sessionId: string, methodId: string): string => `${sessionId}|${methodId}`
-  const isClosing = (): boolean => deps.isClosing?.() === true
-
-  async function run(sessionId: string, methodId: string, sub: WatchSub): Promise<void> {
-    try {
-      const value = await deps.invoke({
-        methodId: methodId as never,
-        params: { sessionId, signal: sub.controller.signal },
-      })
-      const iterable = value as AsyncIterable<unknown> | undefined
-      if (iterable === null || typeof iterable !== 'object' || typeof iterable[Symbol.asyncIterator] !== 'function') {
-        throw new Error('NOT_WIRED: account watch stream did not return an AsyncIterable')
-      }
-      for await (const item of iterable) {
-        if (isClosing() || sub.controller.signal.aborted) break
-        sub.seq += 1
-        // Fixed whitelist only: methodId / sessionId / seq / eventType.
-        // Raw account state (and its authorizeUrl) is never forwarded.
-        deps.emit('cap.event', {
-          methodId,
-          sessionId,
-          seq: sub.seq,
-          eventType: accountWatchEventType(item),
-        })
-      }
-      if (!sub.controller.signal.aborted && !isClosing()) {
-        deps.emit('cap.end', { methodId, sessionId, reason: 'stream-end' })
-      }
-    } catch (err: unknown) {
-      if (!sub.controller.signal.aborted && !isClosing()) {
-        deps.emit('cap.end', { methodId, sessionId, reason: 'unavailable', code: classifyPushErrorCode(err) })
-      }
-    } finally {
-      const key = watchKey(sessionId, methodId)
-      if (subs.get(key) === sub) subs.delete(key)
-    }
-  }
-
-  return {
-    start(sessionId: string): void {
-      if (isClosing() || sessionId === '') return
-      for (const methodId of ACCOUNT_WATCH_RELAY_METHOD_IDS) {
-        const key = watchKey(sessionId, methodId)
-        if (subs.has(key)) continue
-        const sub: WatchSub = { controller: new AbortController(), seq: 0 }
-        subs.set(key, sub)
-        sub.task = run(sessionId, methodId, sub)
-      }
-    },
-    stop(sessionId: string): void {
-      // Exact composite-key match (no startsWith mis-abort — C-3 discipline).
-      for (const methodId of ACCOUNT_WATCH_RELAY_METHOD_IDS) {
-        const key = watchKey(sessionId, methodId)
-        const sub = subs.get(key)
-        if (sub === undefined) continue
-        sub.controller.abort()
-        subs.delete(key)
-      }
-    },
-    stopAll(): void {
-      for (const sub of subs.values()) sub.controller.abort()
-      subs.clear()
-    },
-    activeCount(): number {
-      return subs.size
-    },
-  }
-}
+// S3/S4 push & account watch relays moved to ./push-relays.ts (re-exported above).
 
 /** S3: shared stream-signal validation. A non-AbortSignal `signal` is BAD_PARAMS
  *  and never reaches a host stream; absence is allowed (hostInvoke owns one). */
@@ -1727,7 +1424,7 @@ const CAP_SMOKE_SWITCH = 'DSH_OPENTUI_CAP_SMOKE'
 /** Additive capabilities advertised in the bridge.hello / bridge.ping reply.
  *  An older client that never sees this field has NO capability and keeps its
  *  legacy roster-walk behaviour; a new client gates the stop frame on it. */
-const BRIDGE_CAPABILITIES = ['subagents.interrupt', 'subagents.stopChildren', 'session.steer'] as const
+const BRIDGE_CAPABILITIES = ['subagents.interrupt', 'subagents.stopChildren', 'session.steer', 'surface.v1'] as const
 /** Upper bound on remembered finalized turn ids for abort idempotency (D3).
  *  The set is a FIFO: once more than this many turns have finalized, the oldest
  *  id is evicted. An evicted id is no longer remembered, so a late repeated
@@ -2401,7 +2098,6 @@ export function resolveMaxAskWaitMs(
 // their live sizes WITHOUT exposing them on the wire or mutating bridge state.
 // Registered once per apply(); no production behavior depends on it.
 // ---------------------------------------------------------------------------
-type AgentProgressResidue = { childProgress: number; progressSentFp: number }
 const agentProgressResidues = new WeakMap<BridgeContext, () => AgentProgressResidue>()
 
 /** Diagnostic: live residue counts for a bridge's B3 per-child progress maps.
@@ -2955,86 +2651,23 @@ export function apply(ctx: BridgeContext, config: unknown): unknown {
   // ALWAYS flushes that last value. `agent.settle` is never throttled and is the
   // authoritative terminal; before any settle we flush pending progress so no
   // progress frame can land after the terminal.
-  const PROGRESS_THROTTLE_MS = 400 // 合法区间 300–500ms；leading 即时 + trailing 尾值必发
-  interface ChildProgressState {
-    rounds: number
-    lastLine: string
-    /** host child wall clock (epoch ms); 0 when the catalog carried no clock. */
-    startedAt: number
-    /** fallback anchor when startedAt is unknown, set on first observation. */
-    anchor: number
-  }
-  interface ChildProgressSnapshot {
-    childId: string
-    sessionId: string
-    turnId: string
-    rounds: number
-    lastLine: string
-    elapsedSec: number
-  }
-  const childProgress = new Map<string, ChildProgressState>()
-  const progressPending = new Map<string, ChildProgressSnapshot>()
-  const progressTimers = new Map<string, ReturnType<typeof setTimeout>>()
-  const progressSentFp = new Map<string, string>()
-  agentProgressResidues.set(ctx, () => ({
-    childProgress: childProgress.size,
-    progressSentFp: progressSentFp.size,
-  }))
+  const progressTracker = createSubagentProgressTracker({
+    emit: emitEvent,
+    getBoundSessionId: () => binding?.sessionId,
+    getInFlightTurnId: () => inFlightTurnId,
+    getChildRow: (childId) => getSubagentIndex(ctx).get(childId),
+    throttleMs: resolveProgressThrottleMs(config),
+    onClearAll: () => clearTranscriptState(),
+  })
+  const {
+    noteChildProgress,
+    flushProgressNow,
+    clearChildProgress,
+    flushAllProgress,
+    clearProgressState,
+  } = progressTracker
+  agentProgressResidues.set(ctx, () => progressTracker.residue())
   agentTranscriptResidues.set(ctx, () => ({ childTranscripts: childTranscripts.size }))
-
-  /** Stdout write for one throttled progress snapshot, de-duped by fingerprint. */
-  function flushProgress(childId: string): void {
-    const snap = progressPending.get(childId)
-    if (snap === undefined) return
-    const fp = `${snap.rounds}|${snap.lastLine}|${snap.elapsedSec}`
-    if (progressSentFp.get(childId) === fp) return
-    progressSentFp.set(childId, fp)
-    emitEvent('agent.progress', {
-      turnId: snap.turnId,
-      sessionId: snap.sessionId,
-      childId: snap.childId,
-      rounds: snap.rounds,
-      lastLine: snap.lastLine,
-      elapsedSec: snap.elapsedSec,
-    })
-  }
-
-  /** Cancel a child's throttle window and flush its last value immediately. */
-  function flushProgressNow(childId: string): void {
-    const timer = progressTimers.get(childId)
-    if (timer !== undefined) {
-      clearTimeout(timer)
-      progressTimers.delete(childId)
-    }
-    flushProgress(childId)
-    progressPending.delete(childId)
-  }
-
-  /** Settle cleanup: drop this child's coalescing state + last-sent fingerprint
-   *  so a settled child leaves no residue in the per-child progress maps. The
-   *  index already refuses further deltas for a settled child, so this only
-   *  reclaims memory and guarantees a fresh start if the child is re-published
-   *  as running by a later authoritative list sync. */
-  function clearChildProgress(childId: string): void {
-    childProgress.delete(childId)
-    progressSentFp.delete(childId)
-  }
-
-  /** Flush ALL pending progress (called before any settle terminal). */
-  function flushAllProgress(): void {
-    for (const childId of [...progressTimers.keys()]) flushProgressNow(childId)
-    for (const childId of [...progressPending.keys()]) flushProgressNow(childId)
-  }
-
-  /** Drop all progress state on binding teardown / subscription clear. */
-  function clearProgressState(): void {
-    for (const timer of progressTimers.values()) clearTimeout(timer)
-    progressTimers.clear()
-    progressPending.clear()
-    progressSentFp.clear()
-    childProgress.clear()
-    clearTranscriptState()
-  }
 
   // ---- LIVE TRANSCRIPT — additive `agent.transcript` frames -----------------
   //
@@ -3156,52 +2789,6 @@ export function apply(ctx: BridgeContext, config: unknown): unknown {
     return ''
   }
 
-  /** Observe one host live fact for a running child of the bound session and
-   *  feed its coalesced progress snapshot into the per-child throttle. */
-  function noteChildProgress(childId: string, roundsDelta: number, textDelta: string, lastLineOverride?: string): void {
-    if (binding === undefined || childId === '' || childId === binding.sessionId) return
-    const row = getSubagentIndex(ctx).get(childId)
-    if (row === undefined || row.parentSessionId !== binding.sessionId || row.status === 'settled') return
-    const now = Date.now()
-    let st = childProgress.get(childId)
-    if (st === undefined) {
-      st = { rounds: 0, lastLine: '', startedAt: row.startedAt, anchor: now }
-      childProgress.set(childId, st)
-    }
-    st.rounds = Math.max(0, st.rounds + roundsDelta)
-    if (lastLineOverride !== undefined && lastLineOverride !== '') {
-      // assistant/message carries the completed turn's last content line (the
-      // host only writes lastLine when that text is non-empty — don't wipe a
-      // streamed tail with an empty message).
-      st.lastLine = lastLineOverride
-    } else if (textDelta !== '') {
-      // text-delta streams append to the running tail (host clamps to 240 chars).
-      const combined = st.lastLine + textDelta
-      st.lastLine = combined.length > 240 ? combined.slice(-240) : combined
-    }
-    const start = st.startedAt > 0 ? st.startedAt : st.anchor
-    const snapshot: ChildProgressSnapshot = {
-      childId,
-      sessionId: binding.sessionId,
-      turnId: inFlightTurnId ?? '',
-      rounds: st.rounds,
-      lastLine: st.lastLine,
-      elapsedSec: Math.max(0, Math.round(((now - start) / 1000) * 10) / 10),
-    }
-    const prev = progressPending.get(childId)
-    progressPending.set(childId, prev === undefined
-      ? snapshot
-      : { ...snapshot, rounds: Math.max(prev.rounds, snapshot.rounds) })
-    if (progressTimers.has(childId)) return // window open — trailing will flush the last value
-    flushProgress(childId) // leading edge: first update is immediate
-    const timer = setTimeout(() => {
-      progressTimers.delete(childId)
-      flushProgress(childId) // trailing edge: last value in the window is always sent
-      progressPending.delete(childId)
-    }, PROGRESS_THROTTLE_MS)
-    progressTimers.set(childId, timer)
-  }
-
   /** Extract the last content line from an `assistant/message` event payload,
    *  mirroring the host's blocksText(...).split('\n').pop().slice(0,80). */
   function assistantMessageLastLine(data: Record<string, unknown>): string {
@@ -3224,6 +2811,19 @@ export function apply(ctx: BridgeContext, config: unknown): unknown {
     if (text === '') return ''
     const last = text.split('\n').pop() ?? ''
     return last.slice(0, 80)
+  }
+
+  // Tier-A declarative plugin UI surface registry + Tier-B manifest discovery (ADR-0015).
+  const activeProfileName = process.env.DSH_PROFILE || 'opentui-monday'
+  const uiSurface = createUiSurfaceRegistry({
+    emitEvent,
+    logger,
+    profileDir: join(process.env.DSH_HOME || join(homedir(), '.dsh'), 'profiles', activeProfileName),
+  })
+  try {
+    ctx.provide?.('uiSurface', uiSurface.service)
+  } catch (err) {
+    logger.warn('[dsh-opentui-bridge][ui-surface] provide failed (plugin stays live): %s', err)
   }
 
   // ---- ADR-0011 T3/T4 — ask registry + answerer bridges ---------------------
@@ -6004,6 +5604,12 @@ export function apply(ctx: BridgeContext, config: unknown): unknown {
       await handleListSessions(req)
       return
     }
+    // Tier-A / Tier-B plugin UI surface RPCs (table lookup, no @manual branch).
+    if (SURFACE_WIRE_METHODS.has(req.method)) {
+      const result = await uiSurface.handleRpc(req.method, req.params)
+      replyOk(req.id, result as Record<string, unknown>)
+      return
+    }
     // retention P1 — read-only prune planner. A hand-copied protocol frame
     // (no CapIR id, no host write): registered in ledger wired_protocol.
     if (req.method === 'session.prune.plan') {
@@ -6374,6 +5980,7 @@ export function apply(ctx: BridgeContext, config: unknown): unknown {
     // S3: release ALL host push subscriptions on teardown (closed connection).
     pushRelay.stopAll()
     accountRelay.stopAll()
+    uiSurface.dispose()
     // External terminal path: every still-pending ask is settled BY eventId
     // before the answerer loop and before `ask.dispose()` drops timers, so the
     // redacted journal records `connection-closed`. `closing` is already true,

@@ -109,6 +109,14 @@ import { keyTrace } from "../src/util/key-trace"
 import { Keymap } from "../src/context/keymap"
 import { ThemeProvider, useTheme, useThemes } from "../src/context/theme"
 import { PanelKitHost } from "../src/context/panel-kit-host"
+import { createSurfaceStore } from "@dsh-opentui/panel-kit"
+import { PluginSurfaceDock, PluginSurfacePanelHost } from "../src/plugins/plugin-ui-host"
+import {
+	createDshSlotRegistry,
+	DshSlotRegistryContext,
+	hasRegisteredPlugin,
+} from "../src/plugins/slot-registry"
+import { loadTierBPlugins } from "../src/plugins/plugin-loader"
 // ADR-R4: FocusRouterProvider nests InputOwnershipProvider and exposes the
 // four-tier capture view; pageOwns now routes through the single authority.
 import { FocusRouterProvider, useIsPageOwner } from "../src/context/focus-router"
@@ -480,6 +488,76 @@ function V2SessionPageBody(props: {
 	const toast = useToast()
 	const clipboard = useClipboard()
 	const config = useConfig()
+	// ADR-0015: Tier-A declarative plugin UI surfaces + Tier-B SlotRegistry.
+	const surfaceStore = createSurfaceStore({
+		onAction: (req) =>
+			seam.surfaceAction?.(req) ?? Promise.resolve({ ok: false, error: "surface unavailable" }),
+		onToast: (message) => showNotice(message),
+	})
+	const openOrchestratorSurfaceOrFallback = () => {
+		const hasExternalPanel = surfaceStore
+			.allPanels()
+			.some((p) => p.pluginId === "@aiwayds/dsh-orchestrator" && p.id === "inspector")
+		if (hasExternalPanel) {
+			surfaceStore.openPanel("@aiwayds/dsh-orchestrator", "inspector")
+			return
+		}
+		openOrchestratorInspector()
+	}
+	const hasExternalOrchestratorDock = () =>
+		externalOrchestratorLoaded() ||
+		surfaceStore
+			.docksForSession(seam.currentSessionId?.())
+			.some((d) => d.pluginId === "@aiwayds/dsh-orchestrator")
+	const [externalOrchestratorLoaded, setExternalOrchestratorLoaded] = createSignal(false)
+	const pluginHostCtx = {
+		apiVersion: 1 as const,
+		theme: () => theme,
+		syntaxStyle: () => undefined,
+		locale: () => "en",
+		registerMessages: () => {},
+		panels: {
+			open: () => ({ close() {} }),
+			toast: (message: string) => showNotice(message),
+		},
+		keymap: {
+			registerLayer: () => ({ dispose() {} }),
+			registerCommand: () => ({ dispose() {} }),
+		},
+		animation: {
+			onTick: () => () => {},
+		},
+		bridge: {
+			invoke: async () => undefined as never,
+			onPluginEvent: () => ({ dispose() {} }),
+			readSessionRecords: async () => [],
+		},
+	}
+	const slotBundle = createDshSlotRegistry(renderer, pluginHostCtx)
+	onMount(() => {
+		const unsubSurface = seam.onSurfaceEvent?.((ev) => surfaceStore.applyEvent(ev))
+		if (unsubSurface) onCleanup(unsubSurface)
+		void seam.surfaceSnapshot?.().then((snap) => surfaceStore.applySnapshot(snap)).catch(() => {})
+		let pluginLoadResult: { disposeAll(): void } | undefined
+		void seam.surfaceManifests?.()
+			.then((manifests) =>
+				loadTierBPlugins({
+					manifests,
+					registry: slotBundle.registry,
+					hostCtx: pluginHostCtx,
+					argv: process.argv,
+					env: process.env,
+				}),
+			)
+			.then((res) => {
+				pluginLoadResult = res
+				setExternalOrchestratorLoaded(
+					hasRegisteredPlugin(slotBundle.registry, "session.dock", "@aiwayds/dsh-orchestrator"),
+				)
+			})
+			.catch(() => {})
+		onCleanup(() => pluginLoadResult?.disposeAll())
+	})
 	onMount(() => {
 		const onCapabilities = (capabilities: { rgb: boolean } | null) => confirmTerminalCapabilities(capabilities)
 		renderer.on("capabilities", onCapabilities)
@@ -1139,7 +1217,7 @@ function V2SessionPageBody(props: {
 				return false
 			}
 		},
-		openOrchestratorView: () => openOrchestratorInspector(),
+		openOrchestratorView: () => openOrchestratorSurfaceOrFallback(),
 		// Footer-quickwins bug fix (/think parity with tui-pi): setting commands
 		// (/think, /model) re-run the page's footer refresh right
 		// after the seam mutation settles — the same entry the turn-end effect
@@ -1229,7 +1307,7 @@ function V2SessionPageBody(props: {
 				id: "orchestrator.inspector",
 				title: "Open orchestrator inspector",
 				group: "Session",
-				run: () => openOrchestratorInspector(),
+				run: () => openOrchestratorSurfaceOrFallback(),
 			},
 		],
 	}))
@@ -1525,6 +1603,10 @@ function V2SessionPageBody(props: {
 						if (dialog.stack.length === 0 && composerRef && !composerRef.focused()) composerRef.focus()
 					},
 				}),
+				createComponent(PluginSurfacePanelHost, {
+					store: surfaceStore,
+					sessionId: () => seam.currentSessionId?.(),
+				}),
 				createComponent(OrchestratorConfigHost, {
 					get seam() {
 						return seam
@@ -1545,7 +1627,7 @@ function V2SessionPageBody(props: {
 				createComponent(Transcript, {
 					seam,
 					projection,
-					onOrchestratorInspect: () => openOrchestratorInspector(),
+					onOrchestratorInspect: () => openOrchestratorSurfaceOrFallback(),
 					// Scrollbar (round7 AMEND): the v2 page opts in by default,
 					// but an explicit `session.scrollbar: false` turns it off.
 					// `configLoad()`'s whitelist omits nested `session`, so the
@@ -1588,10 +1670,24 @@ function V2SessionPageBody(props: {
 					// bottom of the transcript flow (inside the scrollbox).
 					pending: () => composerPending(),
 				}),
+				createComponent(DshSlotRegistryContext.Provider, {
+					value: slotBundle,
+					get children() {
+						return createComponent(PluginSurfaceDock, {
+							store: surfaceStore,
+							sessionId: () => seam.currentSessionId?.(),
+							width: () => terminalSize().cols,
+							busy: () => busy(),
+						})
+					},
+				}),
 				createComponent(OrchestratorDock, {
-					state: () => projection.orchestratorState(),
+					state: () =>
+						hasExternalOrchestratorDock()
+							? { ...projection.orchestratorState(), role: null }
+							: projection.orchestratorState(),
 					isRunning: () => busy(),
-					onInspect: () => openOrchestratorInspector(),
+					onInspect: () => openOrchestratorSurfaceOrFallback(),
 				}),
 				// Composer seat, lifted out of Transcript's bottom slot into the
 				// page-root column (spec §2): DockSeat is a sibling of Transcript,

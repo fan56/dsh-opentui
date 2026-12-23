@@ -139,3 +139,58 @@ export type {
 
 // -- Stack host (T17-INT2) --------------------------------------------------
 export { PanelStack, usePanels } from "./stack"
+
+// -- Shared AnimationClock --------------------------------------------------
+export {
+  AnimationClockProvider,
+  useAnimationClock,
+  useAnimationTick,
+} from "./animation-clock"
+export type {
+  AnimationClockHandle,
+  AnimationClockProviderProps,
+} from "./animation-clock"
+
+// -- OpenTUI 0.8.1 native components & design-system primitives -------------
+export { registerOpenTuiPrimitives } from "./primitives/register-opentui"
+export { ScrollView } from "./components/scroll-view"
+export type { ScrollViewProps } from "./components/scroll-view"
+export { DataTable } from "./components/data-table"
+export type { DataTableProps } from "./components/data-table"
+export { CodeView } from "./components/code-view"
+export type { CodeViewProps } from "./components/code-view"
+export { DiffView } from "./components/diff-view"
+export type { DiffViewProps } from "./components/diff-view"
+export { TabBar } from "./components/tab-bar"
+export type { TabBarItem, TabBarProps } from "./components/tab-bar"
+export { SelectList } from "./components/select-list"
+export type { SelectListProps } from "./components/select-list"
+export {
+  Badge,
+  Card,
+  Divider,
+  EmptyState,
+  KeyValueRow,
+  ProgressBar,
+  Section,
+  SplitPane,
+} from "./components/layout"
+export type {
+  BadgeProps,
+  BadgeTone,
+  CardProps,
+  DividerProps,
+  EmptyStateProps,
+  KeyValueRowProps,
+  ProgressBarProps,
+  SectionProps,
+  SplitPaneProps,
+} from "./components/layout"
+
+// -- Tier-A declarative plugin UI surface store & renderer ------------------
+export { createSurfaceStore, panelLookupKey } from "./surface/surface-store"
+export type { CreateSurfaceStoreOptions, SurfaceStore } from "./surface/surface-store"
+export { SurfaceBlockRenderer } from "./surface/block-renderer"
+export type { SurfaceBlockRendererProps } from "./surface/block-renderer"
+export { SurfaceDockHost, SurfacePanelHost } from "./surface/surface-hosts"
+export type { SurfaceDockHostProps, SurfacePanelHostProps } from "./surface/surface-hosts"

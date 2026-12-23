@@ -36,6 +36,7 @@ import {
 } from "./remote-agent-profiles.ts"
 import { setAgentField } from "./remote-local-fs.ts"
 import { mergeConfig, saveWorkspaceConfig, type ThemeMode, type WorkspaceOverlay } from "./workspace-config.ts"
+import { CURRENT_PROFILE_CONFIG_SCHEMA_VERSION, migrateProfileConfig } from "./config-migrations.ts"
 import type {
 	SeamAgentOfficialCaps,
 	SeamAgentRow,
@@ -372,7 +373,13 @@ export class LocalConfigStore {
 	}
 
 	#readProfile(): Record<string, unknown> {
-		try { return asRecord(JSON.parse(readFileSync(this.#configPath, "utf8"))) } catch { return {} }
+		try {
+			const parsed = asRecord(JSON.parse(readFileSync(this.#configPath, "utf8")))
+			if (Object.keys(parsed).length === 0) return parsed
+			return migrateProfileConfig(parsed).config
+		} catch {
+			return {}
+		}
 	}
 
 	configRaw(): Record<string, unknown> {
@@ -408,7 +415,11 @@ export class LocalConfigStore {
 	/** Profile-layer half of configSave; kept separate so it can be chained
 	 *  AFTER the workspace write (marker must never precede its config). */
 	#writeProfile(rest: Record<string, unknown>): void {
-		const merged = { ...this.#readProfile(), ...rest }
+		const merged = {
+			...this.#readProfile(),
+			...rest,
+			schemaVersion: CURRENT_PROFILE_CONFIG_SCHEMA_VERSION,
+		}
 		atomicWrite(this.#configPath, JSON.stringify(merged, null, 2) + "\n")
 	}
 

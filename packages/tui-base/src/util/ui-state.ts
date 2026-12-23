@@ -18,14 +18,15 @@
 import path from "node:path"
 import { readFileSync } from "node:fs"
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises"
-import { Global } from "@opencode/util/global"
+import { defaultStateDir } from "./state-path"
 import { activityPanelHeightFromConfig, type ActivityPanelGear } from "../routes/session/widgets-dock"
 
 export const UI_STATE_FILE = "ui-state.json"
+export const UI_STATE_SCHEMA_VERSION = 1
 
 /** The state file lives beside `model.json` in the client's state directory. */
 export function defaultUiStatePath(): string {
-	return path.join(Global.Path.state, UI_STATE_FILE)
+	return path.join(defaultStateDir(), UI_STATE_FILE)
 }
 
 /** Config-shaped slice: `{ session: { activity_panel_height } }`. */
@@ -89,7 +90,7 @@ export async function readUiState(filePath: string): Promise<UiState> {
 export async function writeUiState(filePath: string, state: UiState): Promise<void> {
 	await mkdir(path.dirname(filePath), { recursive: true })
 	const temporary = `${filePath}.${process.pid}.${crypto.randomUUID()}.tmp`
-	await writeFile(temporary, JSON.stringify(decodeUiState(state))).catch(async (error) => {
+	await writeFile(temporary, JSON.stringify({ ...decodeUiState(state), schemaVersion: UI_STATE_SCHEMA_VERSION })).catch(async (error) => {
 		await rm(temporary, { force: true }).catch(() => undefined)
 		throw error
 	})

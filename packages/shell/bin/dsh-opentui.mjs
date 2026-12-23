@@ -58,6 +58,16 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { ancestorPids, formatUsage, killStaleProcesses, launcherFlagConflict, LAUNCHER_TIMEOUT_FLAGS, parseLauncherArgs, parseLauncherOptions, parseProcessHomes, parseProcessRows, readLauncherVersion, selectStaleProcesses, validateLauncherArgs } from './lib/launcher.mjs'
 import { runUpgrade } from '../scripts/upgrade.mjs'
+import {
+  BOOT_STAMP_SCHEMA_VERSION,
+  bootStampPath,
+  clearBootStamp,
+  collectBootFingerprint,
+  readBootStamp,
+  shouldSkipProvision,
+  writeBootStamp,
+} from '../scripts/lib/boot-stamp.mjs'
+import { DEFAULT_PROFILE } from '../scripts/lib/profile-name.mjs'
 
 const pkgRoot = dirname(dirname(fileURLToPath(import.meta.url)))
 const dshHome = process.env.DSH_HOME || join(homedir(), '.dsh')
@@ -181,6 +191,7 @@ if (validation.unknown.length > 0) {
 // and never changes the default seam (that is M2's job). The provisioner owns
 // the lock, the repair logic and the T5 identity guard; its exit status is ours.
 if (repairBridgeFlag) {
+  clearBootStamp(bootStampPath(dshHome, DEFAULT_PROFILE))
   // Clean up this profile's stale instances first (the old `--force` sweep),
   // scoped to THIS dsh home; the launcher's own process tree is excluded.
   const rows = parseProcessRows(capture('ps', ['-A', '-o', 'pid=,ppid=,command=']))
@@ -227,7 +238,8 @@ if (!spawnSync('which', ['bun'], { encoding: 'utf8' }).stdout.trim()) {
 }
 
 // --- 2. dsh: the host CLI carrying the session -----------------------------
-if (!spawnSync('which', ['dsh'], { encoding: 'utf8' }).stdout.trim()) {
+const dshBinPath = spawnSync('which', ['dsh'], { encoding: 'utf8' }).stdout.trim()
+if (!dshBinPath) {
   exitWithGuidance('the dsh CLI', 'npm i -g @deepseek-ai/dsh')
 }
 
@@ -236,22 +248,57 @@ if (!spawnSync('which', ['dsh'], { encoding: 'utf8' }).stdout.trim()) {
 // in-process-only build: no process is killed or reset. Both flags are removed
 // in the next minor release; stale-instance cleanup belongs to --repair-bridge.
 
-// --- 3. In-process bridge profile provisioning ------------------------------
-// The bridge is the sole seam, so this runs on EVERY launch. The script
-// provisions ONLY the active in-process profile: bundle manifest + the shipped
-// dist/bridge artifact (real directory copy). A non-zero exit is fatal because
-// the client cannot use its in-process bridge without this profile.
+// --- 3. In-process bridge profile provisioning (jump-safe fast-path) --------
+// Warm launches skip spawning provision-inproc-profile.mjs ONLY when the boot
+// stamp matches the live fingerprint over launcher/bridge/provision/companion
+// policy/dsh binary/profile mtimes AND the installed bridge matches shipped sha.
+// Any multi-version jump or profile edit invalidates the stamp and converges.
 {
-  const r = spawnSync(process.execPath, [join(pkgRoot, 'scripts', 'provision-inproc-profile.mjs')], {
-    stdio: 'inherit',
+  const forceProvision = process.env.DSH_OPENTUI_FORCE_PROVISION === '1'
+  const pre = collectBootFingerprint({
+    pkgRoot,
+    dshHome,
+    profile: DEFAULT_PROFILE,
+    env: process.env,
+    dshBinPath,
   })
-  if (r.error) {
-    console.error(`dsh-opentui: in-process profile provisioning failed: ${r.error.message}`)
-    process.exit(1)
-  }
-  if (r.status !== 0) {
-    console.error(`dsh-opentui: in-process profile provisioning exited ${r.status}; aborting.`)
-    process.exit(1)
+  const decision = shouldSkipProvision({
+    stamp: readBootStamp(pre.stampPath),
+    currentFingerprint: pre.fingerprint,
+    forceProvision,
+    repairBridge: false,
+    requiredFilesPresent: pre.requiredFilesPresent,
+  })
+  if (!decision.skip) {
+    const r = spawnSync(process.execPath, [join(pkgRoot, 'scripts', 'provision-inproc-profile.mjs')], {
+      stdio: 'inherit',
+    })
+    if (r.error) {
+      console.error(`dsh-opentui: in-process profile provisioning failed: ${r.error.message}`)
+      process.exit(1)
+    }
+    if (r.status !== 0) {
+      console.error(`dsh-opentui: in-process profile provisioning exited ${r.status}; aborting.`)
+      process.exit(1)
+    }
+    const post = collectBootFingerprint({
+      pkgRoot,
+      dshHome,
+      profile: DEFAULT_PROFILE,
+      env: process.env,
+      dshBinPath,
+    })
+    if (post.requiredFilesPresent) {
+      try {
+        writeBootStamp(post.stampPath, {
+          schemaVersion: BOOT_STAMP_SCHEMA_VERSION,
+          fingerprint: post.fingerprint,
+          writtenAt: new Date().toISOString(),
+        })
+      } catch {
+        /* non-fatal: next launch simply runs full provisioning */
+      }
+    }
   }
 }
 

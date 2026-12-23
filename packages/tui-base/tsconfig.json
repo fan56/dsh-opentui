@@ -12,11 +12,7 @@
     "baseUrl": ".",
     "paths": {
       "@opencode/theme/tui": ["src/vendor/theme/src/tui/index.ts"],
-      "@opencode/schema": ["src/vendor/schema/src/index.ts"],
-      "@opencode/schema/*": ["src/vendor/schema/src/*"],
       "@opencode/theme/tui/*": ["src/vendor/theme/src/tui/*"],
-      "@opencode/util/*": ["src/vendor/util/src/*"],
-      "#global-roots": ["src/vendor/util/src/global-roots.ts"],
       "#string-width": ["src/util/string-width.bun.ts"],
       "@dsh-opentui/panel-kit": ["../panel-kit/src/index.ts"],
       "@dsh-opentui/panel-kit/*": ["../panel-kit/src/*"]

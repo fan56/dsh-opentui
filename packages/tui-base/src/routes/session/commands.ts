@@ -20,10 +20,7 @@
  *   plain text            → not a command; caller sends/steers as batch 4
  */
 import { t, activeLanguage, installedLanguages, setLanguage, LANGUAGE_CHOICES } from "../../i18n"
-import type { SeamAccountState, SeamConfigurableProviderRow, SeamEffortOption, SeamHostCommandRow, SeamLoginRoute, SeamPermissionCatalog, SeamPresetRow, SeamRegisterRoutePlan, SeamSessionSummary, SeamSettingsMutateResult, SeamSettingsOp, SessionSeam } from "../../seams/session"
-
-/** The sanctioned patch-write channel: the host settings mutate face. */
-type SettingsMutate = (ns: string, ops: SeamSettingsOp[], revision?: number) => Promise<SeamSettingsMutateResult>
+import type { SeamEffortOption, SeamLoginRoute, SeamPermissionCatalog, SeamPresetRow, SeamRegisterRoutePlan, SeamSessionSummary, SessionSeam } from "../../seams/session"
 import type { ComposerFlushResult } from "./composer-state"
 import { stopEverything } from "./stop-all"
 import { hotkeyRows, hotkeysHeader } from "./hotkeys"
@@ -32,11 +29,7 @@ import {
 	corruptSessionIds,
 	emptyFilteredCopy,
 	filterSessionsBySizeFloor,
-	isRepairableLogRow,
-	repairConfirmBody,
-	repairConfirmOptions,
 	resumePickerOptions,
-	type BrokenLogRow,
 } from "./resume-picker"
 import { formatSessionInfoPanel, sessionInfoRows } from "./session-info"
 import {
@@ -55,20 +48,7 @@ import {
 	readModelPrefsFromConfig,
 	toggleStringList,
 } from "./model-picker"
-import {
-	CUSTOM_STEPS,
-	LOGIN_MODES,
-	LOGIN_PICKER_TITLE,
-	PROVIDER_CATALOG,
-	buildCustomEntry,
-	catalogEntriesFromDirectory,
-	deriveKeyRef,
-	providerProfileFor,
-	validateBaseUrl,
-	validateRouteId,
-	type CatalogEntry,
-	type LoginMode,
-} from "./login"
+import { LOGIN_MODES } from "./login"
 import {
 	hintsShown,
 	setHintsShown,
@@ -98,8 +78,39 @@ import {
 } from "./command-families/prune"
 import { findPresetRow, presetNextRow } from "./command-families/preset"
 import { cwdBasename, isRiskPermissionPreset } from "./command-families/permission-cwd"
-import { ORCHESTRATOR_CONFIG_NS, enableOrchestratorOpsForDoc } from "./orchestrator-config"
-import { commitHostWrite } from "./settings-panel"
+import { runOrchestratorCommand, mergeHostCommands } from "./command-families/host-commands"
+import {
+	applyRoutePlan,
+	loginStepTitle,
+	profileDirsAgree,
+	commitLoginRoute,
+	offerCorruptedLogRepair,
+	resolveLoginCatalog,
+	commitCatalogLogin,
+	runCustomLoginChain,
+	loginModeOptions,
+	runThirdPartyLogin,
+	runAccountFlow,
+	runAccountEntrance,
+	logoutTargets,
+	type LoginFace,
+	type LogoutTarget,
+} from "./command-families/auth"
+
+export { runOrchestratorCommand, mergeHostCommands }
+export {
+	loginStepTitle,
+	commitLoginRoute,
+	offerCorruptedLogRepair,
+	resolveLoginCatalog,
+	commitCatalogLogin,
+	runCustomLoginChain,
+	loginModeOptions,
+	runThirdPartyLogin,
+	runAccountFlow,
+	logoutTargets,
+}
+export type { LoginFace, LogoutTarget }
 
 export {
 	pruneReasonLabel,
@@ -198,152 +209,7 @@ export interface SlashCommand {
 	run(ctx: SlashCommandContext, argText: string): void | Promise<void>
 }
 
-// ------------------------------------------------------------ host commands --
-// Host-published command rows (the seam's `hostCommands` face) merged into
-// the local registry for the slash palette. Pure + table-testable: the row
-// mapping, the duplicate-name double-listing (the local row keeps its name,
-// the host twin gets an i18n source suffix), alphabetical order with
-// local-first ties, and the 100-row host cap (local rows are never capped).
-// `dispatchLine` and `coreCommands` stay untouched — this is a palette-level
-// merge, not a dispatch change.
-
-/** Max host rows merged into the palette; the rest are dropped. */
-const HOST_COMMAND_CAP = 100
-
-/**
- * Merge host-published command rows into the local registry.
- *
- * NAME NORMALIZATION (the palette-vocabulary seam): the wire's
- * `commands/list` rows carry the host's BARE command name (`dsh`
- * CommandDescriptor: "Lowercase command name without the leading slash"),
- * while this palette's whole vocabulary — filterCommands, dispatchLine,
- * Tab completion, exact submit — is slash-anchored and every local row
- * carries the leading `/`. The merge therefore keys each host row by its
- * GESTURE form (`/name`; an already-slash-prefixed wire name passes
- * through): filtering, execution and usage all ride the normalized `name`,
- * never the raw wire bytes. The row's `run` proxies the SAME gesture name
- * plus the typed arguments through `hostCommands.execute` — the host's
- * parseCommand requires the leading slash, so the executed line is exactly
- * the line the user typed.
- *
- * Duplicate names are listed TWICE: the local row unchanged, the host twin
- * keeping the same `name` (so `/`-prefix matching still resolves it) with
- * the i18n source suffix in `displayName` — the suffix rides i18n, never a
- * hardcoded label, and never pollutes the match key. The seam's echoed text
- * is the feedback row, and the remaining arms degrade through i18n lines —
- * `undefined` (seam contract: the command failed) and a throw both paint the
- * failure copy, a settled no-text round paints the executed copy (never a
- * rejection — the palette runs `run` fire-and-forget).
- */
-export async function runOrchestratorCommand(
-	ctx: SlashCommandContext,
-	argText: string,
-): Promise<"handled" | "not-found"> {
-	const trimmed = argText.trim()
-	const sub = trimmed.toLowerCase()
-	if (sub === "config" || sub.startsWith("config ")) {
-		if (ctx.openOrchestratorConfig !== undefined) {
-			const opened = await ctx.openOrchestratorConfig()
-			if (opened !== false) return "handled"
-		}
-	}
-	if (sub === "view" || sub.startsWith("view ")) {
-		if (ctx.openOrchestratorView !== undefined) {
-			ctx.openOrchestratorView()
-			return "handled"
-		}
-	}
-	const line = trimmed !== "" ? `/orchestrator ${trimmed}` : "/orchestrator"
-	if (ctx.seam?.hostCommands === undefined) return "not-found"
-	try {
-		let result = await ctx.seam.hostCommands.execute(line)
-		if (
-			sub === "on" &&
-			typeof result?.text === "string" &&
-			/disabled\s*\(config/i.test(result.text) &&
-			ctx.seam.settings !== undefined
-		) {
-			try {
-				const doc = await ctx.seam.settings.describe()
-				const auto = doc.writable ? enableOrchestratorOpsForDoc(doc, process.cwd()) : undefined
-				if (auto !== undefined) {
-					const face = ctx.seam.settings
-					const outcome = await commitHostWrite({
-						mutate: (ns, ops, rev) => face.mutate(ns, ops, rev),
-						describe: () => face.describe(),
-						ns: ORCHESTRATOR_CONFIG_NS,
-						ops: auto.ops,
-						revision: auto.revision,
-					})
-					if (outcome.result.ok) {
-						result = await ctx.seam.hostCommands.execute(line)
-					}
-				}
-			} catch {
-				/* fall back to host error message when settings auto-enable cannot run */
-			}
-		}
-		ctx.say(
-			result === undefined
-				? t("command.hostExecuteFailed", { name: "/orchestrator" })
-				: (result.text ?? t("command.hostExecuted", { name: "/orchestrator" })),
-		)
-	} catch {
-		ctx.say(t("command.hostExecuteFailed", { name: "/orchestrator" }))
-	}
-	ctx.refreshFooter?.()
-	return "handled"
-}
-
-export function mergeHostCommands(
-	local: readonly SlashCommand[],
-	host: readonly SeamHostCommandRow[],
-	deps: { t: (k: string, p?: Record<string, unknown>) => string },
-): SlashCommand[] {
-	const localNames = new Set(local.map((command) => command.name.toLowerCase()))
-	const hostRows: SlashCommand[] = host.slice(0, HOST_COMMAND_CAP).map((row) => {
-		// Wire name → palette gesture name: the leading `/` the host omits
-		// (an already-prefixed name — the old test shape — passes through).
-		const name = row.name.startsWith("/") ? row.name : `/${row.name}`
-		const duplicate = localNames.has(name.toLowerCase())
-		return {
-			name,
-			// Display-only suffix for the duplicate twin: rendering reads
-			// `displayName ?? name`, filtering/matching never does.
-			...(duplicate ? { displayName: deps.t("command.hostSource", { name }) } : {}),
-			description: row.description,
-			source: "host",
-			run: async (ctx, argText) => {
-				if (name.toLowerCase() === "/orchestrator") {
-					await runOrchestratorCommand(ctx, argText)
-					return
-				}
-				const line = argText ? `${name} ${argText}` : name
-				try {
-					const result = await ctx.seam?.hostCommands?.execute(line)
-					// seam contract: `undefined` = the command FAILED — paint the
-					// failure copy, never the success one. `{}` (settled, no echo
-					// text) and `{text}` are both successes; a throw stays failed.
-					ctx.say(
-						result === undefined
-							? deps.t("command.hostExecuteFailed", { name })
-							: (result.text ?? deps.t("command.hostExecuted", { name })),
-					)
-				} catch {
-					ctx.say(deps.t("command.hostExecuteFailed", { name }))
-				}
-			},
-		}
-	})
-	return [...local, ...hostRows].sort((a, b) => {
-		const order = a.name.localeCompare(b.name)
-		if (order !== 0) return order
-		// Gesture-name-identical rows (the host merge): local rows first (the
-		// host twin's suffix lives in displayName, so this tie is the ordering
-		// rule itself, with the sort key as a defensive last resort).
-		return (a.source === "host" ? 1 : 0) - (b.source === "host" ? 1 : 0)
-	})
-}
+// host command helpers moved to ./command-families/host-commands.ts (re-exported above).
 
 /**
  * One in-picker key action (A4, gap-analysis C14; the DialogSelect
@@ -561,468 +427,7 @@ export interface SlashCommandContext {
 	openOrchestratorView?(): void
 }
 
-// ----------------------------------------------------------- /login helpers --
-// Batch H4 (tui-pi 65-ux-batch parity). The commit is the old-stack
-// double-write; the chain is the six-step loop. Exported for table tests.
-
-export interface LoginFace {
-	credentialStatus(ref: string): Promise<{ configured: boolean }>
-	login(ref: string, apiKey: string): Promise<void>
-	logout(ref: string): Promise<void>
-	/** The configured routes with their profile bodies (see SeamLoginRoute). */
-	routes(): Promise<SeamLoginRoute[]>
-	/** Plan a route write; the caller applies it via the settings face. */
-	registerRoute(providerId: string, profile: Record<string, unknown> | undefined): Promise<SeamRegisterRoutePlan>
-}
-
-/** Apply a planned provider-route write through the host settings channel. */
-async function applyRoutePlan(
-	plan: SeamRegisterRoutePlan,
-	settings: SettingsMutate | undefined,
-	onFailure: (reason: string) => void,
-): Promise<boolean> {
-	if (plan.kind === "invalid") {
-		onFailure(plan.reason)
-		return false
-	}
-	if (plan.kind === "noop") return true
-	if (settings === undefined) {
-		onFailure("host settings channel unavailable")
-		return false
-	}
-	const result = await settings(plan.ns, plan.ops).catch((error: unknown) => ({
-		ok: false as const,
-		conflict: false,
-		error: error instanceof Error ? error.message : String(error),
-	}))
-	if (!result.ok) {
-		onFailure(result.error)
-		return false
-	}
-	return true
-}
-
-/** A step title with an inline validation error appended (re-prompt view). */
-export function loginStepTitle(stepTitle: string, error?: string): string {
-	return error ? `${stepTitle} — ${error}` : stepTitle
-}
-
-/**
- * P0-3 — pre-write consistency check for the profile-directory writes that
- * /login and /logout perform. Both the route plan and the key file land in the
- * client's profile directory; if the dsh process that is actually running
- * loads a DIFFERENT profile, a "successful" login is invisible to /model and
- * the user gets no hint. Refuse before writing and say both directories plus
- * the repair. A seam that does not publish the fact skips the check (it is
- * never guessed from the client's own value).
- */
-function profileDirsAgree(seam: SessionSeam, say: (text: string) => void): boolean {
-	const state = seam.settings?.profileConsistency?.()
-	if (!state || state.ok) return true
-	say(t("command.profile.mismatch", { clientDir: state.clientDir, hostDir: state.hostDir }))
-	return false
-}
-
-async function resolveEntryKeyRef(entry: CatalogEntry, seam?: SessionSeam): Promise<string> {
-	if (entry.settingsNs === "llm-deepseek" || entry.id === "deepseek-official") {
-		try {
-			const doc = await seam?.settings?.describe()
-			if (doc?.source === "host") {
-				const row = doc.namespaces.find((n) => n.ns === "llm-deepseek")
-				if (row?.value && typeof row.value === "object" && !Array.isArray(row.value)) {
-					const env = (row.value as Record<string, unknown>).apiKeyEnv
-					if (typeof env === "string" && env.trim() !== "") return env.trim()
-				}
-			}
-		} catch {
-			// Fall back to entry.keyRef / DEEPSEEK_API_KEY when settings describe fails.
-		}
-		return entry.keyRef ?? "DEEPSEEK_API_KEY"
-	}
-	return entry.keyRef ?? deriveKeyRef(entry.id)
-}
-
-/**
- * The commit half both flows share (old-stack commitLogin): register the
- * route through the settings seam first (for llm-pi-ai routes), then store
- * the key through the credentials seam. Route failure keeps the key unstored
- * (no garbage credential without its route). Built-in host routes such as
- * `llm-deepseek` (`deepseek-official`) do not live in `llm-pi-ai`, so they
- * write only the host credential under their configured ref.
- */
-export async function commitLoginRoute(
-	say: (text: string) => void,
-	face: LoginFace,
-	entry: CatalogEntry,
-	key: string,
-	settings?: SettingsMutate,
-	seam?: SessionSeam,
-): Promise<void> {
-	// The old stack's empty-commit guard: an empty key fired a credentials.set
-	// the host rejects AND registered a garbage route. An empty key is a
-	// swallowed no-op (esc stays the cancel path).
-	if (!key.trim()) {
-		say(t("command.login.cancelledEmptyKey"))
-		return
-	}
-	// P0-3: refuse the WHOLE commit (route + key) before touching either file
-	// when the client's profile directory is not the one the host loads.
-	if (seam && !profileDirsAgree(seam, say)) return
-	const keyRef = entry.keyRef ?? (await resolveEntryKeyRef(entry, seam))
-	if (entry.settingsNs === "llm-deepseek" || entry.id === "deepseek-official") {
-		try {
-			await face.login(keyRef, key)
-		} catch (e) {
-			say(t("command.login.keyStoreFailed", { id: entry.id, detail: String(e instanceof Error ? e.message : e).slice(0, 150) }))
-			return
-		}
-		say(t("command.login.credentialStored", { name: entry.name, ref: keyRef }))
-		return
-	}
-	if (entry.settingsNs !== undefined && entry.settingsNs !== "llm-pi-ai") {
-		say(
-			t("command.login.routeRegistrationFailed", {
-				id: entry.id,
-				reason: `unsupported provider settings namespace "${entry.settingsNs}"`,
-			}),
-		)
-		return
-	}
-	const plan = await face.registerRoute(entry.id, providerProfileFor(entry))
-	const registered = await applyRoutePlan(plan, settings, (reason) => {
-		say(t("command.login.routeRegistrationFailed", { id: entry.id, reason }))
-	})
-	if (!registered) {
-		return
-	}
-	try {
-		await face.login(keyRef, key)
-	} catch (e) {
-		say(t("command.login.keyStoreFailed", { id: entry.id, detail: String(e instanceof Error ? e.message : e).slice(0, 150) }))
-		return
-	}
-	say(t("command.login.subscribed", { name: entry.name }))
-}
-
-/**
- * C13 /resume repair flow (dsh-tui-pi `offerCorruptedLogRepair` parity, the
- * repair-dialog.ts semantics on the generic pickOne modal): the picked
- * session's log failed the integrity scan, so the repair is offered behind
- * an EXPLICIT confirmation dialog. It never runs silently:
- *
- *   - Cancel (or esc) leaves the log untouched and reports the original
- *     reasons — the resume path does NOT run.
- *   - Confirm runs the guarded seam repair (the repaired copy is verified
- *     beside the original before the canonical name is touched). A `failed`
- *     result keeps the log untouched-or-restored and stops the resume;
- *     `clean` (nothing needed) and `repaired` both let the resume proceed.
- *   - A non-repairable category (0-byte / zstd) NEVER reaches the confirm
- *     dialog: no "Repair & resume" option is offered for a repair that
- *     cannot succeed — the reason is reported plainly instead.
- *
- * Resolves true only when the resume path should re-enter.
- */
-export async function offerCorruptedLogRepair(
-	ctx: Pick<SlashCommandContext, "say" | "pickOne"> & { seam: SessionSeam },
-	sessionId: string,
-	broken: readonly BrokenLogRow[],
-): Promise<boolean> {
-	if (broken.length === 0) {
-		ctx.say(t("command.repair.noBrokenLog", { id: sessionId }))
-		return false
-	}
-	if (!ctx.seam.repairSessionLog) {
-		ctx.say(t("command.repair.unavailable"))
-		return false
-	}
-	const unrepairable = broken.filter((row) => !isRepairableLogRow(row))
-	if (unrepairable.length > 0) {
-		// A doomed action gets no confirm option: report the reason directly,
-		// touch nothing, and do not resume.
-		ctx.say(
-			t("command.repair.unrepairable", { id: sessionId, detail: repairConfirmBody(unrepairable).join("; ") }),
-		)
-		return false
-	}
-	const confirm = await ctx.pickOne(
-		`Session ${sessionId} has a broken log (${repairConfirmBody(broken).join("; ")}) — repair it?`,
-		repairConfirmOptions(),
-	)
-	if (confirm !== "repair") {
-		ctx.say(t("command.repair.cancelled", { detail: repairConfirmBody(broken).join("; ") }))
-		return false
-	}
-	for (const row of broken) {
-		const result = ctx.seam.repairSessionLog(row.path)
-		if (result.kind === "failed") {
-			ctx.say(t("command.repair.failed", { name: row.name, detail: result.detail }))
-			return false
-		}
-		if (result.kind === "clean") {
-			ctx.say(t("command.repair.notNeeded", { name: row.name }))
-		} else {
-			ctx.say(t("command.repair.done", { name: row.name, backupPath: result.backupPath }))
-		}
-	}
-	return true
-}
-
-/** The masked key step + commit for a catalog provider. */
-/**
- * 025-w2-4 — resolve /login picker entries from the REAL host directory first,
- * falling back to the static catalog with an honest notice when the directory
- * is absent (service UNSUPPORTED / NOT_WIRED) or empty. Never a fake-empty
- * picker: the static catalog always fills the list, and `degraded` drives the
- * user-facing "real directory unavailable" line. The registered + configurable
- * faces are independent: one failing does not discard the other's rows.
- */
-export async function resolveLoginCatalog(
-	seam: SessionSeam,
-	say: (text: string) => void,
-): Promise<{ entries: CatalogEntry[]; degraded: boolean; warning?: string }> {
-	const dir = seam.providerDirectory
-	// A seam without the face at all is an older client: use the static catalog
-	// silently (no notice — there was no real-directory promise to degrade).
-	if (!dir) return { entries: [...PROVIDER_CATALOG], degraded: false }
-	let registered: { id: string; name: string }[] = []
-	let configurable: SeamConfigurableProviderRow[] = []
-	let failed = false
-	try {
-		registered = await dir.registered()
-	} catch {
-		failed = true
-	}
-	try {
-		configurable = await dir.configurable()
-	} catch {
-		failed = true
-	}
-	const real = catalogEntriesFromDirectory(registered, configurable)
-	if (real.length === 0) {
-		return { entries: [...PROVIDER_CATALOG], degraded: true, warning: t("command.login.directoryDegraded") }
-	}
-	if (failed) {
-		const warning = t("command.login.directoryPartial")
-		say(warning)
-		return { entries: real, degraded: false, warning }
-	}
-	return { entries: real, degraded: false }
-}
-
-export async function commitCatalogLogin(
-	ctx: Pick<SlashCommandContext, "promptText" | "say" | "seam">,
-	face: LoginFace,
-	entry: CatalogEntry,
-	warning?: string,
-): Promise<void> {
-	const keyRef = await resolveEntryKeyRef(entry, ctx.seam)
-	const key = await ctx.promptText?.(
-		`API key for ${entry.name} (${keyRef})`,
-		warning === undefined ? { mask: true } : { mask: true, details: { warning, items: [] } },
-	)
-	if (key === undefined) return
-	await commitLoginRoute(
-		ctx.say,
-		face,
-		{ ...entry, keyRef },
-		key,
-		ctx.seam.settings?.mutate?.bind(ctx.seam.settings),
-		ctx.seam,
-	)
-}
-
-/**
- * The six-step chained form (the reference 65 flow). Each step re-prompts
- * on an invalid value (the inline error rides the title); esc at any step
- * aborts the WHOLE flow; the optional steps (2 display name, 3 protocol)
- * commit on an empty Enter with their defaults.
- */
-export async function runCustomLoginChain(
-	ctx: Pick<SlashCommandContext, "promptText" | "say" | "seam">,
-	face: LoginFace,
-	existingRoutes: string[],
-): Promise<void> {
-	const answers: { routeId?: string; displayName?: string; protocol?: string; baseURL?: string; models?: string } = {}
-	for (let step = 0; step < CUSTOM_STEPS.length; step++) {
-		const def = CUSTOM_STEPS[step]!
-		// Per-step validation loop: an invalid value re-prompts the SAME step
-		// with the error inline (the reference's "keeps the form on step N"
-		// arms). undefined (esc) abandons the whole flow.
-		let error: string | undefined
-		let value: string | undefined
-		for (;;) {
-			value = await ctx.promptText?.(loginStepTitle(def.title, error), { mask: def.mask })
-			if (value === undefined) {
-				ctx.say(t("command.login.cancelled"))
-				return
-			}
-			const trimmed = value.trim()
-			if (!trimmed && def.optional) break
-			if (!trimmed && !def.optional) {
-				error = "this field is required"
-				continue
-			}
-			if (step === 0) error = validateRouteId(trimmed, existingRoutes)
-			else if (step === 3) error = validateBaseUrl(trimmed)
-			else error = undefined
-			if (!error) break
-		}
-		const trimmed = value!.trim()
-		if (step === 0) answers.routeId = trimmed
-		else if (step === 1) answers.displayName = trimmed
-		else if (step === 2) answers.protocol = trimmed
-		else if (step === 3) answers.baseURL = trimmed
-		else if (step === 4) answers.models = trimmed
-		else {
-			// step 6 — the masked key; the commit consumes it directly.
-			const entry = buildCustomEntry(answers as { routeId: string; baseURL: string; models: string })
-			await commitLoginRoute(ctx.say, face, entry, trimmed, ctx.seam.settings?.mutate?.bind(ctx.seam.settings), ctx.seam)
-			return
-		}
-	}
-}
-
-/**
- * D8 — the bare `/login` entrance rows. Labels ride i18n (the leak guard
- * forbids hardcoded user copy in this file); the values are the closed
- * LoginMode set so a pick can only be one of the three contracted entrances.
- */
-export function loginModeOptions(): { title: string; value: LoginMode; description: string }[] {
-	return [
-		{ title: t("command.login.mode.account.title"), value: "account", description: t("command.login.mode.account.hint") },
-		{ title: t("command.login.mode.thirdParty.title"), value: "third-party", description: t("command.login.mode.thirdParty.hint") },
-		{ title: t("command.login.mode.custom.title"), value: "custom", description: t("command.login.mode.custom.hint") },
-	]
-}
-
-/**
- * The third-party entrance: the real provider directory (static fallback),
- * the masked key step, then the shared double-write. P0-3 lives in
- * commitLoginRoute, so this entrance cannot write into a mismatched profile.
- */
-export async function runThirdPartyLogin(
-	ctx: Pick<SlashCommandContext, "promptText" | "say" | "seam" | "pickOne">,
-	face: LoginFace,
-): Promise<void> {
-	const { entries, degraded, warning } = await resolveLoginCatalog(ctx.seam, ctx.say)
-	if (degraded) ctx.say(t("command.login.directoryDegraded"))
-	const picked = await ctx.pickOne(
-		LOGIN_PICKER_TITLE,
-		entries.map((e) => ({ title: e.name, value: e.id, description: e.hint })),
-		// A-5: directory warnings (degraded or partial) are inlined into the
-		// picker's description/header line (the opaque backdrop hides the
-		// transcript row printed just before this dialog opens).
-		warning,
-	)
-	if (!picked) return
-	const entry = entries.find((e) => e.id === picked)
-	if (!entry) return
-	await commitCatalogLogin(ctx, face, entry, warning)
-}
-
-/**
- * The DeepSeek-account state machine, shared by /account and the /login
- * "account" entrance. Uses ONLY the existing seam.account face; the TUI never
- * invents an authorize URL or a callback port (the seam deliberately projects
- * no URL value). The host requires an explicit port on the sign-in origin, and
- * the TUI must not fabricate one, so browser sign-in stays unavailable in this
- * build until the carrier supplies a real loopback origin.
- */
-export async function runAccountFlow(
-	ctx: Pick<SlashCommandContext, "say" | "seam">,
-	argText: string,
-): Promise<void> {
-	const face = ctx.seam.account
-	if (!face) {
-		ctx.say(t("command.account.unavailable"))
-		return
-	}
-	const show = (state: SeamAccountState): void => {
-		ctx.say(t("command.account.state", {
-			status: state.status ?? "—",
-			phase: state.attemptPhase ?? "—",
-			urlReady: state.authorizeUrlReady ? "✓" : "—",
-			links: state.linksPresent ? "✓" : "—",
-		}))
-	}
-	const arg = argText.trim().toLowerCase()
-	try {
-		if (!arg || arg === "state") show(await face.getState())
-		else if (arg === "signin") {
-			// The TUI never supplies an origin: the host requires an explicit
-			// port and this build has no carrier loopback origin to pass.
-			ctx.say(t("command.account.signinUnavailable"))
-			return
-		}
-		else if (arg === "signout") show(await face.signOut())
-		else ctx.say(t("command.account.unknownAction", { action: argText.trim() }))
-	} catch (error) {
-		ctx.say(t("command.account.failed", { reason: seamFailureReason(error) }))
-	}
-}
-
-/** The account entrance's own panel: probe the face first (P1-1), then pick
- * among the two actions this build supports. Esc leaves every account state
- * untouched; browser sign-in is not offered because the TUI has no real
- * loopback origin to hand the host. */
-async function runAccountEntrance(ctx: Pick<SlashCommandContext, "say" | "seam" | "pickOne">): Promise<void> {
-	if (!ctx.seam.account) {
-		ctx.say(t("command.account.unavailable"))
-		return
-	}
-	const action = await ctx.pickOne(t("command.login.account.title"), [
-		{ title: t("command.login.account.state"), value: "state" },
-		{ title: t("command.login.account.signout"), value: "signout" },
-	])
-	if (!action) return
-	await runAccountFlow(ctx, action)
-}
-
-// ----------------------------------------------------------- /logout helpers --
-// Gap fix (C8): the login/logout seam has existed since batch H4, but /logout
-// had no caller. Behavior mirrors the reference (dsh-tui-pi openLogoutFlow):
-// list the routes whose key ref holds a stored credential, pick one, drop the
-// key first (the security-critical half), then clear the route — EXCEPT for
-// custom (hand-declared) routes, whose api/baseURL/models profile the catalog
-// commit cannot re-create, so they keep the route (the reference's
-// hand-declared arm). Picker selection is the commit boundary — the reference
-// drives no extra confirm dialog.
-
-/** One actionable logout target derived from a configured route. */
-export interface LogoutTarget {
-	id: string
-	/** Profile display name, else the catalog name, else the raw route id. */
-	name: string
-	/**
-	 * The env-ref the key is stored under: the profile's own `apiKeyEnv` when
-	 * it names one (a hand-edited profile may point anywhere — deriving from
-	 * the id would unset an unrelated key and strand the real one), else the
-	 * conventional derived ref (the reference contract,
-	 * tui-pi login.ts logoutCandidatesFromSection).
-	 */
-	ref: string
-	/** Hand-declared route: logout drops only the key, never the route. */
-	custom: boolean
-}
-
-/**
- * Pure classifier: configured routes → picker rows. A live `declared` flag
- * (profile carries its own api/baseURL/models) marks the route hand-declared
- * even when the client's static catalog mirror lists the id; an id absent
- * from the mirror is custom too (the mirror is the fallback signal — the
- * reference prefers the live flag and falls back to its catalog stand-in).
- */
-export function logoutTargets(routes: readonly SeamLoginRoute[]): LogoutTarget[] {
-	return routes.map((route) => {
-		const entry = PROVIDER_CATALOG.find((e) => e.id === route.id)
-		return {
-			id: route.id,
-			name: route.displayName ? route.displayName : (entry?.name ?? route.id),
-			ref: route.apiKeyEnv ?? deriveKeyRef(route.id),
-			custom: route.declared === true || entry === undefined,
-		}
-	})
-}
+// /login, /logout, /account, and corrupted-log repair helpers moved to ./command-families/auth.ts (re-exported above).
 
 /** The batch-8 core set, bound to a context at call time (pure table). */
 export function coreCommands(): SlashCommand[] {

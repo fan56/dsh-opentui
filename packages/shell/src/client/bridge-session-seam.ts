@@ -102,7 +102,14 @@ import { projectJournalRecord } from "./journal-projection.ts"
 import { deriveAskOutcomeNotice, type AskOutcomeNotice } from "./ask-outcome.ts"
 // 025-w2-1 — /btw side session (create -> prompt -> wait) over the generic arm.
 import { runSideSession, SideSessionError } from "./bridge-side-session.ts"
-import { tokensPerSecond } from "../agent/loop.ts"
+import { tokensPerSecond } from "./turn-stats.ts"
+import type {
+	DiscoveredUiPluginManifest,
+	SurfaceActionRequest,
+	SurfaceActionResult,
+	SurfaceSnapshotResult,
+	SurfaceWireEvent,
+} from "../../../ui-protocol/src/index.ts"
 // S5 — real local config/settings/agents faces replace the old `{}` / honest-
 // failure degrades (no mocks; every read/write touches the operator's files).
 import { LocalAgentsFace, LocalConfigStore, LocalLoginFace, LocalPresetFace, LocalSettingsStore } from "./local-config-faces.ts"
@@ -180,6 +187,104 @@ export {
 } from "./seam-projections/prune-purge.ts"
 export type { BridgePrunePlan, BridgePrunePlanEntry } from "./seam-projections/prune-purge.ts"
 export { projectBridgeSessionList, projectCurrentCwd } from "./seam-projections/session-list.ts"
+import {
+	askTurnId,
+	optionalStringField,
+	parseAskRequest,
+	approvalArgs,
+	approvalQuestion,
+	approvalVerdictFromPicks,
+	answersFor,
+	unavailableResponse,
+	type BridgeAskRequestPayload,
+	type BridgeApproveVerdict,
+} from "./seam-projections/ask-payload.ts"
+import {
+	ROUTE_ROW_TYPES,
+	routeFromSelection,
+	routeFromSelectionEvent,
+	foldBridgeModelRoute,
+	foldModelRouteCache,
+	reconcileLivePending,
+	liveModelRoute,
+	type BridgeReplayRow,
+	type ModelRouteSelection,
+	type ModelRouteFold,
+	type ModelRouteCache,
+} from "./seam-projections/model-route.ts"
+import {
+	bridgeReplayRowsToSeamTranscript,
+	seamReplayEventKey,
+	bridgeReplayRowsToSeamEvents,
+} from "./seam-projections/replay-transcript.ts"
+import {
+	BRIDGE_AGENT_START,
+	BRIDGE_AGENT_END,
+	BRIDGE_SUBAGENT_CATALOG,
+	BRIDGE_SUBAGENT_SETTLED,
+	BRIDGE_CATALOG_RUN_PREFIX,
+	EXTERNAL_UNKNOWN_MS,
+	EXTERNAL_SETTLED_CAP,
+	bridgeAgentRunKey,
+	bridgeExternalSettledStatus,
+	bridgeSettleChild,
+	bridgeFoldAgentRecord,
+	bridgeReplayRowsToSubagentViews,
+	bridgeSweepSettledChildIds,
+	bridgeChildJournalMeta,
+	bridgeReplayRowsToChildLog,
+	CHILD_TRANSCRIPT_MAX_LINES,
+	CHILD_TRANSCRIPT_MAX_BYTES,
+	capChildLog,
+	childTranscriptRowToLine,
+	splitChildLogLines,
+	bridgeChildStopReason,
+	bridgeChildJournalKey,
+	bridgeRestoreSettled,
+	type BridgeChildJournalMeta,
+	type BridgeSettleSnapshot,
+} from "./seam-projections/subagent-views.ts"
+import {
+	journalHasTurnTerminal,
+	lastJournalTurnTerminal,
+	projectBridgeEvent,
+	parseUsage,
+	journalUsage,
+	type BridgeEventFrame,
+	type UsageAccumulator,
+} from "./seam-projections/event-projection.ts"
+
+export type {
+	BridgeAskRequestPayload,
+	BridgeReplayRow,
+	ModelRouteSelection,
+	ModelRouteFold,
+	BridgeChildJournalMeta,
+	BridgeSettleSnapshot,
+	BridgeEventFrame,
+}
+export {
+	foldBridgeModelRoute,
+	liveModelRoute,
+	bridgeReplayRowsToSeamTranscript,
+	seamReplayEventKey,
+	bridgeReplayRowsToSeamEvents,
+	EXTERNAL_UNKNOWN_MS,
+	bridgeExternalSettledStatus,
+	bridgeReplayRowsToSubagentViews,
+	bridgeSweepSettledChildIds,
+	bridgeChildJournalMeta,
+	bridgeReplayRowsToChildLog,
+	CHILD_TRANSCRIPT_MAX_LINES,
+	CHILD_TRANSCRIPT_MAX_BYTES,
+	capChildLog,
+	childTranscriptRowToLine,
+	splitChildLogLines,
+	bridgeChildStopReason,
+	journalHasTurnTerminal,
+	lastJournalTurnTerminal,
+	projectBridgeEvent,
+}
 
 /**
  * 025-w2-3 (R6) — seam-side confirm gate (structural mirror of the tui-base
@@ -236,12 +341,6 @@ const HOST_COMMANDS_REFRESH_DEBOUNCE_MS = 100
 // ---------------------------------------------------------------------------
 // Injected transport surface (ADR-0010 frame shapes)
 // ---------------------------------------------------------------------------
-
-/** One `event{type,payload}` frame from the bridge. */
-export interface BridgeEventFrame {
-	type: string
-	payload: unknown
-}
 
 // ---- S3 host→client push face ------------------------------------------------
 /** One whitelisted `cap.event` push item. No host payload is echoed. */
@@ -362,172 +461,8 @@ export interface BridgeSessionSeamOptions {
 }
 
 // ---------------------------------------------------------------------------
-// ADR-0011 ask frames (host → client events, client → host ask.response)
+// ADR-0011 ask frames & account helpers (projections moved to seam-projections/)
 // ---------------------------------------------------------------------------
-
-/** One `ask.request` payload, structurally mirrored from ADR-0011 §3.2. Kept
- *  local to the shell client so this file never imports the bridge package at
- *  runtime (same rule as BridgeTransport above). */
-export interface BridgeAskRequestPayload {
-	eventId: string
-	sessionId: string
-	kind: "approval" | "questions"
-	toolName?: string
-	callId?: string
-	reason?: string
-	questions?: SeamAskQuestion[]
-	deadlineAt?: number
-	detachGraceMs?: number
-	escalation?: boolean
-	/** F1-A3: present only on a subagent ask — the requesting child session id.
-	 *  Lets the TUI tell a child card apart from a parent card. */
-	childSessionId?: string
-	/** F1-A3: present only on a subagent ask — the parent session whose ask
-	 *  channel carries it (equals `sessionId`). Lets the TUI mount the child
-	 *  card under the parent trajectory. A parent ask carries neither field. */
-	parentSessionId?: string
-}
-
-/** Derive the turn id from the ADR-0011 association key `${turnId}:ask-${seq}`. */
-function askTurnId(eventId: string): string {
-	const i = eventId.lastIndexOf(":ask-")
-	return i === -1 ? "" : eventId.slice(0, i)
-}
-
-function optionalStringField(row: Record<string, unknown>, key: string): string | undefined {
-	const value = row[key]
-	return typeof value === "string" && value !== "" ? value : undefined
-}
-
-/** Parse an `ask.request` payload. Returns undefined for malformed frames —
- *  a bad ask frame must never poison the pending queue or throw on the event
- *  pump (the seam's event path is shared with the render loop). */
-function parseAskRequest(value: unknown): BridgeAskRequestPayload | undefined {
-	const row = asRecord(value)
-	const eventId = optionalStringField(row, "eventId")
-	const sessionId = optionalStringField(row, "sessionId")
-	const kind = row.kind
-	if (eventId === undefined || sessionId === undefined || (kind !== "approval" && kind !== "questions")) {
-		return undefined
-	}
-	const out: BridgeAskRequestPayload = { eventId, sessionId, kind }
-	// F1-A3: the two child-ask identity fields ride the same wire payload. They
-	// are optional — a parent ask omits both, so parsing stays backward-safe.
-	for (const key of ["toolName", "callId", "reason", "childSessionId", "parentSessionId"] as const) {
-		const v = optionalStringField(row, key)
-		if (v !== undefined) out[key] = v
-	}
-	for (const key of ["deadlineAt", "detachGraceMs"] as const) {
-		const v = row[key]
-		if (typeof v === "number" && Number.isFinite(v)) out[key] = v
-	}
-	if (row.escalation === true) out.escalation = true
-	if (Array.isArray(row.questions)) {
-		const questions: SeamAskQuestion[] = []
-		for (const raw of row.questions) {
-			const q = asRecord(raw)
-			const id = optionalStringField(q, "id")
-			const prompt = optionalStringField(q, "prompt")
-			if (id === undefined || prompt === undefined || !Array.isArray(q.options)) continue
-			const options: SeamAskQuestion["options"] = []
-			for (const rawOpt of q.options) {
-				const opt = asRecord(rawOpt)
-				const label = optionalStringField(opt, "label")
-				if (label === undefined) continue
-				const description = optionalStringField(opt, "description")
-				options.push({ label, ...(description !== undefined ? { description } : {}) })
-			}
-			if (options.length === 0) continue
-			const question: SeamAskQuestion = { id, prompt, options }
-			for (const key of ["header", "description", "detail"] as const) {
-				const v = optionalStringField(q, key)
-				if (v !== undefined) question[key] = v
-			}
-			if (q.multiSelect === true) question.multiSelect = true
-			questions.push(question)
-		}
-		if (questions.length > 0) out.questions = questions
-	}
-	return out
-}
-
-/** `SeamApprovalVerdict` plus the two escalated behaviors the wire exposes.
- *  `onApprove`'s real type only promises the first two; the latter two are
- *  handled defensively (a view/caller may widen it) and gated on the ask's
- *  `escalation` flag before a frame is ever sent (ASK_INVALID_RESPONSE). */
-type BridgeApproveVerdict = SeamApprovalVerdict | "always" | "session"
-
-/** Args passed to `onApprove(name, args)` — the ask.request wire carries no
- *  tool arguments, so surface the identifying fields the host did send.
- *
- *  F1-A3: a child ask also carries `eventId`, which is the globally-unique
- *  `${parentTurnId}:ask-N` key. When a parent card and a child card coexist in
- *  the same turn, the controller uses it to correlate each card to its own
- *  snapshot row (no cross-over / no double card). A parent ask keeps the
- *  legacy `{callId, reason}` shape — it is the single-card path. */
-function approvalArgs(request: BridgeAskRequestPayload): Record<string, unknown> {
-	return {
-		...(request.callId !== undefined ? { callId: request.callId } : {}),
-		...(request.reason !== undefined ? { reason: request.reason } : {}),
-		...(request.parentSessionId !== undefined ? { eventId: request.eventId } : {}),
-	}
-}
-
-/** A registered ask provider answers an approval ask via a synthesized
- *  allow/deny question (the default-surface fallback when no turn-scoped
- *  onApprove is active). Real approvals should go through onApprove. */
-function approvalQuestion(request: BridgeAskRequestPayload): SeamAskQuestion {
-	const toolName = request.toolName ?? "tool"
-	return {
-		id: request.eventId,
-		prompt: request.reason ?? `Allow ${toolName}?`,
-		options: [{ label: "allow" }, { label: "deny" }],
-		header: "Approval",
-		...(request.callId !== undefined ? { detail: `callId: ${request.callId}` } : {}),
-	}
-}
-
-function approvalVerdictFromPicks(request: BridgeAskRequestPayload, picks: SeamAskPick[]): BridgeApproveVerdict {
-	const pick = picks.find((p) => p.questionId === request.eventId)
-	const choice = pick?.custom ?? pick?.selections?.[0] ?? pick?.selected ?? ""
-	return /^(allow|allowed-once|yes|approve)$/i.test(choice) ? "allowed-once" : "rejected"
-}
-
-/** Map SeamAskPick[] → the wire `{id, selected[], custom?}` answers shape,
- *  mirroring remote-waterfall.ts:206-223 `answersValue` exactly: custom wins,
- *  missing/empty picks become `{selected:[],custom:"declined"}`, multi-select
- *  rides `selections` with `selected` as the first pick. */
-function answersFor(request: BridgeAskRequestPayload, picks: SeamAskPick[]): { id: string; selected: string[]; custom?: string }[] {
-	const questions = request.questions ?? []
-	if (questions.length === 0) {
-		return picks.map((pick) => ({
-			id: pick.questionId,
-			selected: pick.selections?.length ? [...pick.selections] : [pick.selected],
-			...(pick.custom !== undefined && pick.custom !== "" ? { custom: pick.custom } : {}),
-		}))
-	}
-	return questions.map((q) => {
-		const pick = picks.find((p) => p.questionId === q.id)
-		if (pick?.custom !== undefined && pick.custom !== "") return { id: q.id, selected: [], custom: pick.custom }
-		if (pick === undefined || (pick.selected === "" && (pick.custom ?? "") === "")) {
-			return { id: q.id, selected: [], custom: "declined" }
-		}
-		return {
-			id: q.id,
-			selected: pick.selections?.length ? [...pick.selections] : [pick.selected],
-		}
-	})
-}
-
-/** Fail-closed response for a provider-less ask: `verdict:"unavailable"` per
- *  ADR-0011 §5 ASK_CHANNEL_UNAVAILABLE (never a silent approve). Questions
- *  additionally carry declined answers because the host rejects a questions
- *  response with no answers (ask-registry.ts:310). */
-function unavailableResponse(request: BridgeAskRequestPayload): Record<string, unknown> {
-	return request.kind === "questions"
-		? { eventId: request.eventId, kind: "questions", verdict: "unavailable", answers: answersFor(request, []) }
-		: { eventId: request.eventId, kind: "approval", verdict: "unavailable" }
-}
 
 // 025-w1b E — account domain helpers. The bridge already projects account
 // frames to the four bounded fields; these re-project defensively so no future
@@ -577,206 +512,6 @@ function unsupported(capability: string): never {
 	)
 }
 
-/** One `journal.replay` row (the bridge's read-only durable row shape). */
-export interface BridgeReplayRow {
-	seq: number
-	type: string
-	time?: number
-	payload: unknown
-}
-
-// ---------------------------------------------------------------------------
-// RESTORE — session-level live model route folded from the durable journal.
-// `payload` on a replay row IS the host event's `data` (see the projection note
-// below), so `request/header` carries `{header:{config:{provider,model,..}}}`
-// (rc.2 dsh-session `EpochHeader`) and `model/selection` carries the staged
-// ModelSelection. rc.5 is not pinned line-by-line, so both a direct and a
-// wrapped/alias shape are accepted — a miss degrades to the default, never a
-// fabricated route.
-// ---------------------------------------------------------------------------
-
-/** One complete model route (the wire's `ModelSelection` shape). */
-export interface ModelRouteSelection {
-	providerID: string
-	modelID: string
-	reasoningEffort?: string
-}
-
-/** Mutable per-session fold state. `pending` is a staged `model/selection` a
- *  request has not consumed yet; `lastUsed` is the latest `request/header` config. */
-export interface ModelRouteFold {
-	pending?: ModelRouteSelection
-	lastUsed?: ModelRouteSelection
-}
-
-/**
- * The session cache adds three facts the pure fold does not carry:
- *  - `sessionId`: which session the fold belongs to (reply/drain races);
- *  - `complete`: a FULL journal read (`from===1`) has fed it. An incremental
- *    drain (from>1) may only UPDATE an existing cache; creating one from a
- *    partial window would pin a permanently empty route because
- *    #ensureModelRoute short-circuits on any existing cache. NB: a CLAMPED
- *    drain is NOT full — #drainJournal re-reads from `cursor`, not from 1.
- *  - `lastSeq`: the highest journal seq already folded. A late replay of OLD
- *    rows must never overwrite a newer incremental fact (P1-1), and rows read
- *    while the establishment replay was in flight are admitted by seq once it
- *    lands (P1-2).
- */
-type ModelRouteCache = ModelRouteFold & {
-	sessionId: string
-	complete: boolean
-	lastSeq: number
-	livePending?: { route: ModelRouteSelection; seq?: number }
-}
-
-function routeFromSelection(value: unknown): ModelRouteSelection | undefined {
-	const row = asRecord(value)
-	const providerID = typeof row.providerID === "string" ? row.providerID : typeof row.provider === "string" ? row.provider : ""
-	const modelID = typeof row.modelID === "string" ? row.modelID : typeof row.model === "string" ? row.model : ""
-	if (!providerID || !modelID) return undefined
-	const reasoningEffort = typeof row.reasoningEffort === "string" && row.reasoningEffort !== ""
-		? row.reasoningEffort : undefined
-	return { providerID, modelID, ...(reasoningEffort !== undefined ? { reasoningEffort } : {}) }
-}
-
-/** `model/selection` event data → the staged selection. Accept the selection
- *  directly or under `selection` / `data` (rc.2 vs rc.5 drift). */
-function routeFromSelectionEvent(payload: unknown): ModelRouteSelection | undefined {
-	const data = asRecord(payload)
-	const nested = asRecord(data.data)
-	return routeFromSelection(data.selection)
-		?? routeFromSelection(data)
-		?? routeFromSelection(nested.selection)
-		?? routeFromSelection(nested)
-}
-
-/** `request/header` event data → the config the last request actually ran
- *  under. rc.2 `EpochHeader` is `{header:{config:LlmCallConfig}}`; the extra
- *  paths only guard an rc.5 field rename without inventing a route. */
-function routeFromHeader(payload: unknown): ModelRouteSelection | undefined {
-	const data = asRecord(payload)
-	const header = asRecord(data.header)
-	const nested = asRecord(data.data)
-	const nestedHeader = asRecord(nested.header)
-	for (const candidate of [header.config, nestedHeader.config, data.config, header, nestedHeader]) {
-		const route = routeFromSelection(candidate)
-		if (route !== undefined) return route
-	}
-	return undefined
-}
-
-/**
- * `request/context` event data → the route the request actually ran under.
- * The in-process host journals `request/context` (NOT `request/header`) for
- * child/session requests; the shape is `{provider, model, contextWindow, ...}`
- * at the top level (bridge-session-seam.ts:3161-3164 reads the SAME fields for
- * the context-window guard, and bridgeChildJournalMeta reads data.model).
- * No reasoningEffort rides this row; `applyUsedRoute` inherits a known effort
- * from a matching staged/previous route instead of clearing it.
- */
-function routeFromContext(payload: unknown): ModelRouteSelection | undefined {
-	const data = asRecord(payload)
-	const providerID = optionalStringField(data, "provider")
-	const modelID = optionalStringField(data, "model")
-	if (providerID === undefined || modelID === undefined) return undefined
-	return { providerID, modelID }
-}
-
-/** An actually-used route becomes `lastUsed` and consumes a matching pending
- *  selection so a stale staged route never overrides the newer one.
- *  P1-3: `request/context` carries no `reasoningEffort`. When the used route
- *  matches a known route (the staged selection or the previous `lastUsed`),
- *  inherit its effort so `currentEffort()` does not forget the effort the host
- *  is actually running. A DIFFERENT provider/model never inherits — effort is
- *  per-route. A `request/header` that already carries an effort is authoritative. */
-function applyUsedRoute(fold: ModelRouteFold, used: ModelRouteSelection): void {
-	if (used.reasoningEffort === undefined) {
-		const matches = (route: ModelRouteSelection | undefined) =>
-			route !== undefined
-			&& route.providerID === used.providerID
-			&& route.modelID === used.modelID
-			&& route.reasoningEffort !== undefined
-		const known = matches(fold.pending) ? fold.pending
-			: matches(fold.lastUsed) ? fold.lastUsed
-			: undefined
-		if (known !== undefined) used = { ...used, reasoningEffort: known.reasoningEffort }
-	}
-	fold.lastUsed = used
-	if (fold.pending !== undefined
-		&& fold.pending.providerID === used.providerID
-		&& fold.pending.modelID === used.modelID) {
-		fold.pending = undefined
-	}
-}
-
-/** Fold replay rows into a session's live route. Newest row wins; a request
- *  row whose route matches the pending selection consumes it so a stale pending
- *  never overrides a newer lastUsed route. Both wire shapes are accepted:
- *  `request/header` (rc.2 header.config) and `request/context` (inproc host). */
-export function foldBridgeModelRoute(fold: ModelRouteFold, rows: readonly BridgeReplayRow[]): void {
-	for (const row of rows) {
-		if (row.type === "model/selection") {
-			const staged = routeFromSelectionEvent(row.payload)
-			if (staged !== undefined) fold.pending = staged
-		} else if (row.type === "request/header") {
-			const used = routeFromHeader(row.payload)
-			if (used !== undefined) applyUsedRoute(fold, used)
-		} else if (row.type === "request/context") {
-			const used = routeFromContext(row.payload)
-			if (used !== undefined) applyUsedRoute(fold, used)
-		}
-	}
-}
-
-/** The only journal row types that can change a live model route. */
-const ROUTE_ROW_TYPES = new Set(["model/selection", "request/header", "request/context"])
-
-/**
- * P1-1/P1-2: fold ONLY rows newer than the cache's seq watermark, then advance
- * it. Overlapping drains are safe: a row at or below the watermark is a fact we
- * already folded, so a late replay of OLD rows can never overwrite a newer
- * incremental fact. Rows buffered during an in-flight replay (newer than the
- * replay cursor) enter through the same gate exactly once (dedup by seq), in
- * ascending order so "newest row wins" still holds inside the batch.
- */
-function foldModelRouteCache(cache: ModelRouteCache, rows: readonly BridgeReplayRow[]): void {
-	if (rows.length === 0) return
-	const bySeq = new Map<number, BridgeReplayRow>()
-	let maxSeq = cache.lastSeq
-	for (const row of rows) {
-		if (!Number.isFinite(row.seq) || row.seq <= cache.lastSeq) continue
-		bySeq.set(row.seq, row)
-		if (row.seq > maxSeq) maxSeq = row.seq
-	}
-	if (bySeq.size === 0) return
-	const fresh = [...bySeq.values()].sort((a, b) => a.seq - b.seq)
-	foldBridgeModelRoute(cache, fresh)
-	cache.lastSeq = maxSeq
-}
-
-/** Reconcile a live selection against journal rows drained so far. */
-function reconcileLivePending(cache: ModelRouteCache, completingInitialFold: boolean): void {
-	const live = cache.livePending
-	if (live === undefined) return
-	if (live.seq !== undefined) {
-		if (cache.lastSeq >= live.seq) {
-			cache.livePending = undefined
-		} else {
-			cache.pending = live.route
-		}
-		return
-	}
-	if (completingInitialFold) {
-		cache.pending = live.route
-		cache.livePending = undefined
-	}
-}
-
-/** The route in force: a staged selection wins until a request consumes it. */
-export function liveModelRoute(fold: ModelRouteFold): ModelRouteSelection | undefined {
-	return fold.pending ?? fold.lastUsed
-}
-
 /**
  * A4+A5: read-only outcome of a post-DEAD session recovery. Exposed on the
  * seam so the UI branch (A8) can render "已连接未挂载" / "补齐 N 条" without
@@ -798,1188 +533,11 @@ export interface BridgeRecoveryResult {
 	error?: { code: string; message: string }
 }
 
-/**
- * `journal.replay` rows `{seq,type,payload}` → `SeamTranscriptRow[]`.
- *
- * `payload` is the host event's `data`, so each row is structurally a
- * `RemoteJournalEntry` (`{type,seq,time,data}`) with `data = payload`; `time`
- * is absent on the bridge wire and irrelevant to the transcript projection.
- * Reusing `journalToTranscriptRows` keeps the call→result pairing, ask-row
- * merge and subagent-origin filtering EXACTLY the same as the remote seam —
- * no second implementation of those rules (ticket hard constraint 3).
- * The final SeamTranscriptRow mapping mirrors session-seam-adapter.ts:208-230.
- *
- * `skip` (a ROW COUNT) and `journal.replay`'s `from` (an INCLUSIVE SEQ LOWER
- * BOUND) are NOT equivalent: seqs are sparse — non-human events (turn/start,
- * tool/call, compaction markers) occupy seqs, and compaction can drop whole
- * ranges — so "skip the first 2 rows" over seqs [1,5,9] must yield [9], while
- * `from=2` would yield [5,9]. `cursor` is `maxSeq+1`, the FULL log's exclusive
- * upper bound and independent of `from`, so it cannot express a row offset
- * either. Therefore this seam sends `journal.replay` WITHOUT `from`, reads the
- * whole log, and slices by row count locally (see storedTranscript below).
- */
-function filterOrchestratorReplayEntries(
-	entries: readonly RemoteJournalEntry[],
-	skip: number,
-): { full: RemoteJournalEntry[]; sliced: RemoteJournalEntry[] } {
-	let orchActive = false
-	const full: RemoteJournalEntry[] = []
-	const sliced: RemoteJournalEntry[] = []
-	for (let i = 0; i < entries.length; i++) {
-		const entry = entries[i]!
-		if (entry.type === "plugin:dsh-orchestrator/role") {
-			const role = entry.data.role
-			const reason = typeof entry.data.reason === "string" ? entry.data.reason : undefined
-			orchActive = (role === "planner" || role === "executor") && reason !== "done" && reason !== "aborted" && reason !== "error"
-		} else if (entry.type === "plugin:dsh-orchestrator/phase") {
-			if (entry.data.status === "start" || entry.data.status === "continue") orchActive = true
-		} else if (entry.type === "plugin:dsh-orchestrator/completion") {
-			orchActive = false
-		}
-		if (orchActive && (entry.type === "assistant/message" || entry.type === "tool/call" || entry.type === "tool/result")) {
-			continue
-		}
-		full.push(entry)
-		if (i >= skip) sliced.push(entry)
-	}
-	return { full, sliced }
-}
-
-export function bridgeReplayRowsToSeamTranscript(
-	rows: readonly BridgeReplayRow[],
-	skip = 0,
-	/** Bound/read session id. Only callers painting the session transcript
-	 *  (storedTranscript → hydrate, and #recover's result.rows) pass it; the
-	 *  child-log and sessionInfo callers omit it, so those paths stay at ZERO
-	 *  notice output. */
-	sessionId?: string,
-): SeamTranscriptRow[] {
-	const entries: RemoteJournalEntry[] = rows.map((row) => ({
-		type: row.type,
-		seq: row.seq,
-		time: typeof row.time === "number" && Number.isFinite(row.time) ? row.time : 0,
-		data: asRecord(row.payload),
-	}))
-	const hasOrchestrator = rows.some((row) => row.type.startsWith("plugin:dsh-orchestrator/"))
-	const filtered = hasOrchestrator ? filterOrchestratorReplayEntries(entries, skip) : undefined
-	const durable = filtered !== undefined
-		? journalToTranscriptRowsWithSeq(filtered.sliced, 0)
-		: journalToTranscriptRows(entries, skip)
-	const stored: SeamTranscriptRow[] = durable.map((row) => {
-		const seqProp = "seq" in row && typeof row.seq === "number" ? { seq: row.seq } : {}
-		if (row.kind === "ask") {
-			return { kind: "ask", text: "", final: true, entries: row.entries, ...seqProp }
-		}
-		if (row.kind === "tool") {
-			return { kind: "tool", text: row.name, final: true, args: row.args, output: row.brief, ok: row.ok, ...seqProp }
-		}
-		// append-toggle-system-rows: injected rows MUST carry their provenance
-		// through the production resume/re-attach mapping. `source`/`name` are
-		// optional on SeamTranscriptRow, so dropping them here is a SILENT
-		// degradation (the label would fall back to "system" on every resume).
-		if (row.kind === "injected") {
-			return {
-				kind: "injected",
-				source: row.source,
-				...(row.name !== undefined ? { name: row.name } : {}),
-				text: row.text,
-				final: true,
-				...seqProp,
-			}
-		}
-		return { kind: row.kind, text: row.text, final: true, ...seqProp }
-	})
-	if (sessionId === undefined || sessionId === "" || sessionId === "unknown") return stored
-
-	// Hydrate carrier (§8.3 / A21): derive NOTICES from the RAW journal via the
-	// same single derivation the DEAD events path uses, then merge by anchorSeq.
-	// The stored row keeps its own kind `"notice"` (never an assistant row) and
-	// carries the shared `ask-outcome:<eventId>` id; `toStoredRow` builds the
-	// fixed `notice:<id>` view key. No event is emitted on this path.
-	const notices = deriveAskOutcomeNoticeViews(rows, sessionId)
-	if (notices.length === 0) return stored
-
-	// `anchorSeq` is a journal SEQ (sparse: turn/start, tool/call, compaction
-	// markers occupy seqs that emit no stored row). Count how many stored rows
-	// the journal prefix up to the anchor produces, then subtract `skip` to get
-	// the insertion point in `stored` — the notice lands right after the row
-	// that carries the anchor (terminal ask row, or the turn/end's last line).
-	const noticeEntries = filtered !== undefined ? filtered.full : entries
-	const prefixCounts = new Map<number, number>()
-	const byInsert = new Map<number, AskOutcomeNoticeView[]>()
-	for (const notice of notices) {
-		let count = prefixCounts.get(notice.anchorSeq)
-		if (count === undefined) {
-			count = journalToTranscriptRows(noticeEntries.filter((e) => e.seq <= notice.anchorSeq), 0).length
-			prefixCounts.set(notice.anchorSeq, count)
-		}
-		const insertAt = Math.max(0, Math.min(stored.length, count - skip))
-		const bucket = byInsert.get(insertAt)
-		if (bucket === undefined) byInsert.set(insertAt, [notice])
-		else bucket.push(notice)
-	}
-	const merged: SeamTranscriptRow[] = []
-	for (let i = 0; i <= stored.length; i++) {
-		for (const notice of byInsert.get(i) ?? []) {
-			merged.push({
-				kind: "notice",
-				id: notice.id,
-				text: notice.text,
-				final: true,
-				...(hasOrchestrator ? { seq: notice.anchorSeq } : {}),
-			})
-		}
-		if (i < stored.length) merged.push(stored[i]!)
-	}
-	return merged
-}
-
-/**
- * P1-2: drained journal rows → the SAME wire events `seam-rows.ts` already
- * consumes for the remote seam (`message.updated` / `message.part.updated` /
- * `session.error`). Emitting them through `onSessionEvent` is the ADR-0010:35
- * "经既有 transcript 管线 apply" path: no new render path, and the existing
- * keyed upsert (`user:${id}`, `assistant:${messageID}:${partID}`,
- * `tool:${messageID}:${partID}`) is naturally idempotent.
- *
- * Text/user/notice/error records go through `projectJournalRecord` verbatim —
- * the remote seam's journal feed uses the identical projector, so the source
- * filter, ask merge and seq-derived ids stay in one place. `projectJournalRecord`
- * deliberately skips tool records (the live turn paints those), so replay
- * `tool/call`+`tool/result` pairs are projected here with the same call→result
- * pairing and brief as `journalToTranscriptRows`, under a seq-derived messageID
- * so a re-delivered drain patches the same row instead of appending a second.
- *
- * `seen` is the keys-level half of the seq/keys double insurance: even if a
- * paged drain overlaps (or a second DEAD replays a row already painted live),
- * an event whose key was already emitted is skipped — no duplicate line.
- */
-export function seamReplayEventKey(event: SeamSessionEvent): string {
-	const details = asRecord(event.details)
-	return `${event.type}:${String(details.id ?? details.messageID ?? "")}:${String(asRecord(details.part).id ?? "")}`
-}
-
-/** Journal kind from either the payload's `kind` or the plugin record type on
- *  the wire (`plugin:opentui/ask/responded` etc.). */
-function askJournalKind(row: BridgeReplayRow, data: Record<string, unknown>): string | undefined {
-	if (typeof data.kind === "string" && data.kind !== "") return data.kind
-	const prefix = "plugin:opentui/ask/"
-	if (row.type.startsWith(prefix)) return `ask.${row.type.slice(prefix.length)}`
-	return undefined
-}
-
-/**
- * One fully-shaped ask-outcome notice view. Both consumers — the DEAD replay
- * event path and the hydrate (stored) path — are built from these SAME objects,
- * so id / text / anchorSeq are byte-identical (§8.4 / A18 / A28 / A29) and the
- * stored path covers every notice category the events path can paint.
- */
-interface AskOutcomeNoticeView {
-	/** `ask-outcome:<eventId>` (A11 conflicts append `:seq-N`). */
-	id: string
-	text: string
-	anchorSeq: number
-	sessionId: string
-	childSessionId?: string
-}
-
-/**
- * The SINGLE journal→notice derivation, shared by the DEAD events path and the
- * hydrate/stored path (research §8.4 / hydrate contract §3). It calls the one
- * `deriveAskOutcomeNotice` for every terminal / orphan row, so text is fixed
- * in one place only.
- *
- * - `ask.responded` / `ask.cancelled` → one notice per `eventId`, the MAX-seq
- *   terminal; distinct real terminal reasons stay distinguishable (A11).
- * - `source:'summary'`, missing/unknown/mismatched sessionId are dropped by
- *   `deriveAskOutcomeNotice` and the session guard below (A19 / A17 / A27).
- * - a `requested` row with NO terminal in this window AND a `turn/end` on the
- *   same turnId yields an orphan anchored after that turn/end (A23 / A29).
- */
-function deriveAskOutcomeNoticeViews(rows: readonly BridgeReplayRow[], sessionId: string): AskOutcomeNoticeView[] {
-	const out: AskOutcomeNoticeView[] = []
-
-	// 1. Terminal rows, grouped by eventId.
-	const terminals = new Map<string, BridgeReplayRow[]>()
-	for (const row of rows) {
-		const data = asRecord(row.payload)
-		const kind = askJournalKind(row, data)
-		if (kind !== "ask.responded" && kind !== "ask.cancelled") continue
-		const eventId = optionalStringField(data, "eventId")
-		if (eventId === undefined || optionalStringField(data, "sessionId") !== sessionId) continue
-		const group = terminals.get(eventId)
-		if (group === undefined) terminals.set(eventId, [row])
-		else group.push(row)
-	}
-
-	for (const [eventId, group] of terminals) {
-		// By seq: last row is the canonical terminal (A11 max-seq rule).
-		const ordered = [...group].sort((a, b) => a.seq - b.seq)
-		const canonical = ordered[ordered.length - 1]!
-		const noticeOf = (row: BridgeReplayRow): AskOutcomeNotice | undefined => {
-			const data = asRecord(row.payload)
-			return deriveAskOutcomeNotice({
-				eventId,
-				sessionId,
-				anchorSeq: row.seq,
-				settleReason: optionalStringField(data, "settleReason"),
-				journalKind: askJournalKind(row, data),
-				askKind: optionalStringField(data, "askKind"),
-				outcome: optionalStringField(data, "outcome"),
-				source: optionalStringField(data, "source"),
-				cancelReason: optionalStringField(data, "reason"),
-				childSessionId: optionalStringField(data, "childSessionId"),
-			})
-		}
-		const canonicalNotice = noticeOf(canonical)
-		if (canonicalNotice === undefined) continue
-		const canonicalChild = optionalStringField(asRecord(canonical.payload), "childSessionId")
-		out.push({
-			id: canonicalNotice.id,
-			text: canonicalNotice.text,
-			anchorSeq: canonicalNotice.anchorSeq,
-			sessionId,
-			...(canonicalChild !== undefined ? { childSessionId: canonicalChild } : {}),
-		})
-
-		// A11 conflict guard: a second DISTINCT real terminal reason must stay
-		// distinguishable instead of collapsing into one silent merged line.
-		const seenText = new Set([canonicalNotice.text])
-		for (const row of ordered) {
-			if (row === canonical) continue
-			const other = noticeOf(row)
-			if (other === undefined || seenText.has(other.text)) continue
-			seenText.add(other.text)
-			const childSessionId = optionalStringField(asRecord(row.payload), "childSessionId")
-			out.push({
-				id: `${other.id}:seq-${row.seq}`,
-				text: `【日志结局冲突】${other.text}`,
-				anchorSeq: other.anchorSeq,
-				sessionId,
-				...(childSessionId !== undefined ? { childSessionId } : {}),
-			})
-		}
-	}
-
-	// 2. Strong-kill orphans: a `requested` row with no terminal here, joined to
-	//    the same turnId's `turn/end` (never a client-invented terminal reason).
-	const terminalIds = new Set(terminals.keys())
-	const turnEnds = new Map<string, BridgeReplayRow>()
-	for (const row of rows) {
-		if (row.type !== "turn/end") continue
-		const data = asRecord(row.payload)
-		const keys = [optionalStringField(data, "turnId")]
-		if (typeof data.turn === "number" && Number.isFinite(data.turn)) keys.push(String(data.turn))
-		for (const key of keys) {
-			if (key === undefined) continue
-			const prior = turnEnds.get(key)
-			if (prior === undefined || row.seq > prior.seq) turnEnds.set(key, row)
-		}
-	}
-	for (const row of rows) {
-		const data = asRecord(row.payload)
-		if (askJournalKind(row, data) !== "ask.requested") continue
-		const eventId = optionalStringField(data, "eventId")
-		if (eventId === undefined || terminalIds.has(eventId)) continue
-		if (optionalStringField(data, "sessionId") !== sessionId) continue
-		const turnKey = optionalStringField(data, "turnId") ?? askTurnId(eventId)
-		if (turnKey === undefined || turnKey === "") continue
-		const turnEnd = turnEnds.get(turnKey)
-		if (turnEnd === undefined) continue
-		const notice = deriveAskOutcomeNotice({
-			eventId,
-			sessionId,
-			anchorSeq: turnEnd.seq,
-			orphan: true,
-			askKind: optionalStringField(data, "askKind"),
-			childSessionId: optionalStringField(data, "childSessionId"),
-		})
-		if (notice !== undefined) {
-			const childSessionId = optionalStringField(data, "childSessionId")
-			out.push({
-				id: notice.id,
-				text: notice.text,
-				anchorSeq: notice.anchorSeq,
-				sessionId,
-				...(childSessionId !== undefined ? { childSessionId } : {}),
-			})
-		}
-	}
-
-	return out
-}
-
-/** Project one shared notice view to the wire event seam-rows consumes.
- *  `role:'notice'` makes seam-rows upsert it under `notice:<id>` (=
- *  `notice:ask-outcome:<eventId>`); no `stored:` key and no cross-path dedup. */
-function askOutcomeEvent(view: AskOutcomeNoticeView): SeamSessionEvent {
-	return {
-		type: "message.updated",
-		details: {
-			id: view.id,
-			role: "notice",
-			text: view.text,
-			sessionID: view.sessionId,
-			...(view.childSessionId !== undefined ? { childSessionId: view.childSessionId } : {}),
-		},
-	}
-}
-
-export function bridgeReplayRowsToSeamEvents(
-	rows: readonly BridgeReplayRow[],
-	sessionId: string,
-): SeamSessionEvent[] {
-	const events: SeamSessionEvent[] = []
-	const seen = new Set<string>()
-	const push = (event: SeamSessionEvent): void => {
-		const key = seamReplayEventKey(event)
-		if (seen.has(key)) return
-		seen.add(key)
-		events.push(event)
-	}
-	// Ask-outcome notices are derived from the raw journal, NOT from
-	// projectJournalRecord (that stays unchanged). Flush each notice right
-	// after the row carrying its anchorSeq so this path keeps the same anchor
-	// ordering as hydrate/stored instead of appending all notices at the end.
-	// seamReplayEventKey dedups repeated ids here; hydrate uses a view key.
-	const noticeViews = [...deriveAskOutcomeNoticeViews(rows, sessionId)].sort(
-		(a, b) => a.anchorSeq - b.anchorSeq,
-	)
-	let nextNotice = 0
-	const flushNoticesThrough = (seq: number): void => {
-		while (nextNotice < noticeViews.length && noticeViews[nextNotice]!.anchorSeq <= seq) {
-			push(askOutcomeEvent(noticeViews[nextNotice]!))
-			nextNotice++
-		}
-	}
-	const toolCalls = new Map<string, { seq: number; name: string; args: string }>()
-	for (const row of rows) {
-		const entry: RemoteJournalEntry = {
-			type: row.type,
-			seq: row.seq,
-			time: typeof row.time === "number" && Number.isFinite(row.time) ? row.time : 0,
-			data: asRecord(row.payload),
-		}
-		for (const event of projectJournalRecord(entry, sessionId)) push(event)
-		const data = entry.data
-		if (row.type === "tool/call") {
-			const callId = data.callId === undefined ? "" : String(data.callId)
-			if (callId) {
-				toolCalls.set(callId, {
-					seq: row.seq,
-					name: typeof data.name === "string" ? data.name : "tool",
-					args: typeof data.arguments === "string" ? data.arguments : "",
-				})
-			}
-		} else if (row.type === "tool/result") {
-			const message = asRecord(data.message)
-			const callId = data.callId !== undefined
-				? String(data.callId)
-				: message.toolCallId !== undefined ? String(message.toolCallId) : ""
-			const call = callId ? toolCalls.get(callId) : undefined
-			if (call !== undefined) {
-				toolCalls.delete(callId)
-				const messageID = `journal-${call.seq}`
-				const ok = data.isError !== true && message.isError !== true
-				push({
-					type: "message.part.updated",
-					details: {
-						messageID,
-						sessionID: sessionId,
-						part: {
-							type: "tool",
-							id: callId,
-							name: call.name,
-							input: call.args,
-							status: ok ? "done" : "failed",
-							output: JSON.stringify(data.output ?? data).slice(0, 300),
-						},
-					},
-				})
-			}
-		}
-		flushNoticesThrough(row.seq)
-	}
-	// Defensive: a notice anchored past the last row still has to land.
-	flushNoticesThrough(Number.POSITIVE_INFINITY)
-	return events
-}
-
-// ---------------------------------------------------------------------------
-// Subagent lifecycle projection (row 33 on the inproc path)
-// ---------------------------------------------------------------------------
-//
-// The remote seam's subagent panel (RemoteSubagentPanel) is fed by TWO sources:
-// durable parent-journal records `tool-workflow/agent-start|agent-end` (paired
-// by runId:seq) and a session/list sweep. The inproc bridge has no subagent RPC,
-// but its `journal.replay` reads the SAME host journal, so the durable records
-// are available; its live `session/event` firehose carries the same events,
-// which the bridge forwards as additive `agent.spawn`/`agent.settle` frames.
-// Both paths fold through this ONE function so the view FIELD SET matches the
-// remote adapter's `#projectSubagentViews` (session-seam-adapter.ts:708). 0.23.0
-// T2 closes the P3-3 value debt for `rounds`/`lastLine`/`model`: the seam lazily
-// reads each child's journal via `journal.replay` (see #ensureChildJournal) and
-// writes the real values into the roster. `elapsedSec`/`endedAt` are frozen at
-// the FIRST settle via a per-run snapshot (#freezeSettles) — a later replay
-// re-fold that revives+re-settles the child restores that snapshot instead of
-// recomputing with the current wall clock (session-seam-adapter.ts:715-721
-// settle-freeze parity).
-
-/** The host's durable agent lifecycle record types (dsh-tool-workflow/types.ts:47-57). */
-const BRIDGE_AGENT_START = "tool-workflow/agent-start"
-const BRIDGE_AGENT_END = "tool-workflow/agent-end"
-/** Plain `subagent` calls (the common delegation path) record `subagent/catalog`
- *  on the parent instead of the tool-workflow agent records above. Same childId
- *  + label. A live `agent.settle` from the child's own turn/end settles the row
- *  immediately; the parent journal's `user/message` source.kind "subagent-settled"
- *  notice (P1-2) remains the durable fallback for a missed live frame, and the
- *  live settle is made sticky against catalog-only re-folds (P1-1). */
-const BRIDGE_SUBAGENT_CATALOG = "subagent/catalog"
-/** source.kind on a `user/message` row that carries an async child's terminal. */
-const BRIDGE_SUBAGENT_SETTLED = "subagent-settled"
-/** The catalog family's synthetic runId namespace (also the P3-1 collision guard). */
-const BRIDGE_CATALOG_RUN_PREFIX = "catalog:"
-
-/** External rows without a settle frame become unknown fifteen minutes after
- * live discovery (or durable `createdAt` on replay). */
-export const EXTERNAL_UNKNOWN_MS = 15 * 60 * 1000
-const EXTERNAL_SETTLED_CAP = 20
-
-function bridgeAgentRunKey(runId: string, seq: number): string {
-	return `${runId}:${seq}`
-}
-
-/**
- * outcome → settled status. `failed`/`cancelled` pass through; `aborted` (the
- * journal `subagent-settled.stopReason` / child `turn/end.reason.kind` for a
- * user interrupt) maps to the dedicated interrupted display state — folding
- * it into `completed` was the 0.23.0 P1-3 display bug. Everything else stays
- * the conservative "completed" (never paint a false failure for an unknown
- * reason).
- *
- * `"interrupted"` is part of the `SeamSubagentView.status` union in tui-base
- * (L3), so the aborted outcome is returned directly — no narrow assertion.
- */
-function bridgeSettledStatus(outcome: unknown): SeamSubagentView["status"] {
-	if (outcome === "failed" || outcome === "cancelled") return outcome
-	if (outcome === "aborted") return "interrupted"
-	return "completed"
-}
-
-/** Frozen ACP/agy terminal mapping. Unlike local children, an unrecognised or
- * missing external stop reason is explicitly unknown, never completed. */
-export function bridgeExternalSettledStatus(stopReason: unknown): SeamSubagentView["status"] {
-	if (stopReason === "completed") return "completed"
-	if (stopReason === "aborted") return "interrupted"
-	if (stopReason === "error" || stopReason === "max-tokens" || stopReason === "refusal") return "failed"
-	return "unknown"
-}
-
-/** Freeze a running child into the settled projection: drop `startedAt`, carry
- *  `elapsedSec` + `endedAt` (the exact shape of session-seam-adapter.ts:715-721).
- *
- *  DROPPING `startedAt` IS LOAD-BEARING (P1-3a): the lazy child-journal cache key
- *  is `id@<startedAt>` (bridgeChildJournalKey / #ensureChildJournal), so a settle
- *  flips it to `id@""`. The caller's #syncSubagentMeta then sees an
- *  UNLOADED key and re-reads the FULL child journal, folding the terminal
- *  rounds/lastLine/model that a running child's first (short) read could not
- *  yet contain. This is the支柱 for ctrl+g terminal accuracy after a completed
- *  child settles — do NOT preserve `startedAt` here or the settled view freezes
- *  the stale pre-settle meta. */
-function bridgeSettleChild(
-	existing: SeamSubagentView,
-	outcome: unknown,
-	startedAt: number,
-	now: number,
-): SeamSubagentView {
-	return {
-		id: existing.id,
-		label: existing.label,
-		...(existing.name !== undefined ? { name: existing.name } : {}),
-		...(existing.model !== undefined ? { model: existing.model } : {}),
-		status: bridgeSettledStatus(outcome),
-		rounds: existing.rounds,
-		elapsedSec: Number(((now - startedAt) / 1000).toFixed(1)),
-		endedAt: now,
-		...(existing.injectedRound !== undefined ? { injectedRound: existing.injectedRound } : {}),
-		...(existing.hardStopRound !== undefined ? { hardStopRound: existing.hardStopRound } : {}),
-		...(existing.spinStopRound !== undefined ? { spinStopRound: existing.spinStopRound } : {}),
-		...(existing.lastLine !== undefined ? { lastLine: existing.lastLine } : {}),
-	}
-}
-
-/**
- * Fold ONE agent lifecycle record (durable journal row OR live frame payload)
- * into the canonical `SeamSubagentView` map. TWO families share this map:
- *   - tool-workflow: agent-start / agent-end paired by runId:seq (the exact
- *     remote pairing, remote-subagents.ts:152/235-249); NO revive after settle;
- *   - catalog: subagent/catalog (spawn) + user/message subagent-settled
- *     (terminal) joined by childId directly — no runId pairing, and REVIVE IS
- *     allowed (journal order is unambiguous: a catalog of a settled child is a
- *     new run of it).
- * `liveStarts` remembers which children got a REAL wall-clock start from a live
- * frame so a later replay sweep never overwrites it with an approximate one.
- *
- * Returns true when the map changed (caller decides whether to re-emit).
- */
-function bridgeFoldAgentRecord(
-	children: Map<string, SeamSubagentView>,
-	runSeq: Map<string, string>,
-	liveStarts: Set<string>,
-	type: string,
-	data: Record<string, unknown>,
-	now: number,
-	live: boolean,
-): boolean {
-	// F5: both families carry the host's optional child reservation `name`
-	// (raw catalog rows directly; agent.spawn frames forwarded by the bridge).
-	// Empty/missing stays absent so the renderer can fall back to label alone.
-	const name = typeof data.name === "string" && data.name !== "" ? data.name : undefined
-	// P1-2 (catalog-family terminal): the host journals an async child's settle
-	// as a `user/message` notice, NOT an agent-end. Real evidence — ad45fecb
-	// seq37 source = {kind:"subagent-settled", stopReason:"completed",
-	// senderSessionId:"caf48fb3-..."}, byte-identical to the seq21 subagent/catalog
-	// childId. Pair by childId directly; no runId:seq needed.
-	// KNOWN RESIDUE: an ABORTED parent turn NEVER journals this notice (sample
-	// 2d692fc9: catalog seq24, turn/end aborted seq32, no settle row) — that ghost
-	// cannot converge through this branch and gets NO wall-clock fallback
-	// (ADR-0010). Do not add one: a timed force-settle would be a client-invented
-	// fact about a host that is still running.
-	if (type === "user/message") {
-		const source = asRecord(data.source)
-		if (source.kind !== BRIDGE_SUBAGENT_SETTLED) return false
-		const childId = typeof source.senderSessionId === "string" ? source.senderSessionId : ""
-		if (!childId) return false
-		const existing = children.get(childId)
-		if (!existing || existing.status !== "running") return false
-		children.set(childId, bridgeSettleChild(existing, source.stopReason, existing.startedAt ?? now, now))
-		return true
-	}
-
-	// Plain `subagent` calls emit `subagent/catalog` (childId + label/name) on the
-	// parent, never tool-workflow/agent-* (those belong to the `workflow` tool).
-	if (type === BRIDGE_SUBAGENT_CATALOG) {
-		// External catalog rows belong to the standalone external map. Folding
-		// them here would duplicate #subagentViews and schedule child journal
-		// reads for ids that have no local child session.
-		if (data.mode === "external") return false
-		const childId = typeof data.childId === "string" ? data.childId : ""
-		if (!childId) return false
-		const label = typeof data.label === "string" && data.label
-			? data.label
-			: (typeof data.name === "string" ? data.name : "")
-		const childCreatedAt = typeof data.childCreatedAt === "number" && Number.isFinite(data.childCreatedAt)
-			? data.childCreatedAt
-			: undefined
-		const existing = children.get(childId)
-		// CATALOG-FAMILY REVIVE: a settle followed by another catalog of the same
-		// childId is a new run of that child (journal order is unambiguous), so the
-		// row goes back to running. Deliberately the OPPOSITE of the tool-workflow
-		// family's no-revive guard below — revive permission is PER ROW FAMILY.
-		if (existing !== undefined && existing.status !== "running") {
-			runSeq.set(bridgeAgentRunKey(`${BRIDGE_CATALOG_RUN_PREFIX}${childId}`, 0), childId)
-			const revivedName = name ?? existing.name
-			children.set(childId, {
-				id: existing.id,
-				label: label || existing.label,
-				...(revivedName !== undefined ? { name: revivedName } : {}),
-				status: "running",
-				rounds: 0,
-				startedAt: childCreatedAt ?? now,
-				...(existing.model !== undefined ? { model: existing.model } : {}),
-			})
-			if (live) liveStarts.add(childId)
-			return true
-		}
-		return bridgeFoldAgentRecord(children, runSeq, liveStarts, BRIDGE_AGENT_START, {
-			childId, label, runId: `${BRIDGE_CATALOG_RUN_PREFIX}${childId}`, seq: 0,
-			...(name !== undefined ? { name } : {}),
-			...(childCreatedAt !== undefined ? { childCreatedAt } : {}),
-			viaCatalog: true,
-		}, now, live)
-	}
-	if (type === BRIDGE_AGENT_START) {
-		const childId = typeof data.childId === "string" ? data.childId : ""
-		if (!childId) return false
-		const runId = data.runId === undefined ? "" : String(data.runId)
-		// P3-1: the "catalog:" prefix belongs to the catalog family's synthetic
-		// pairing key. A real tool-workflow agent-start carrying it would collide
-		// with a catalog child's runSeq key (two families, one map) — reject it.
-		// The catalog branch marks its own synthesized start with viaCatalog and
-		// never reaches this guard.
-		if (data.viaCatalog !== true && runId.startsWith(BRIDGE_CATALOG_RUN_PREFIX)) return false
-		const seq = typeof data.seq === "number" ? data.seq : -1
-		runSeq.set(bridgeAgentRunKey(runId, seq), childId)
-		// P3-2: catalog rows carry the host's real child-creation clock (epoch ms).
-		// Use it instead of `now` so a recovered child shows its true duration; a
-		// catalog row is the exception to the "replay rows carry no clock" rule.
-		const childCreatedAt = typeof data.childCreatedAt === "number" && Number.isFinite(data.childCreatedAt)
-			? data.childCreatedAt
-			: undefined
-		const existing = children.get(childId)
-		if (existing !== undefined) {
-			// P3-5: a later spawn may refine the label (remote #registerChild parity).
-			const newLabel = typeof data.label === "string" ? data.label : ""
-			const labelChanged = newLabel !== "" && newLabel !== existing.label
-			// F5: a later spawn may also fill/refine the child reservation name.
-			const nameChanged = name !== undefined && name !== existing.name
-			// A live spawn arriving after a replay approximation upgrades the start
-			// clock to a real wall clock; a replay sweep never downgrades it.
-			// P3-1: only a RUNNING row may take that upgrade — a spawn arriving after
-			// settle must not revive the row or overwrite its frozen start clock.
-			const upgradeStart = live && existing.status === "running" && !liveStarts.has(childId)
-			if (!labelChanged && !nameChanged && !upgradeStart) return false
-			children.set(childId, {
-				...existing,
-				...(labelChanged ? { label: newLabel } : {}),
-				...(nameChanged ? { name } : {}),
-				...(upgradeStart ? { startedAt: childCreatedAt ?? now } : {}),
-			})
-			if (upgradeStart) liveStarts.add(childId)
-			return true
-		}
-		const label = typeof data.label === "string" && data.label ? data.label : `subagent ${childId.slice(0, 8)}`
-		children.set(childId, {
-			id: childId, label, status: "running", rounds: 0, startedAt: childCreatedAt ?? now,
-			...(name !== undefined ? { name } : {}),
-		})
-		if (live) liveStarts.add(childId)
-		return true
-	}
-	if (type === BRIDGE_AGENT_END) {
-		const runId = data.runId === undefined ? "" : String(data.runId)
-		const seq = typeof data.seq === "number" ? data.seq : -1
-		const key = bridgeAgentRunKey(runId, seq)
-		const childId = runSeq.get(key)
-		if (!childId) return false
-		const existing = children.get(childId)
-		if (!existing || existing.status !== "running") return false
-		children.set(childId, bridgeSettleChild(existing, data.outcome, existing.startedAt ?? now, now))
-		runSeq.delete(key)
-		return true
-	}
-	return false
-}
-
-/**
- * Pure replay projection: drained journal rows → `SeamSubagentView[]`.
- * tool-workflow spawn→running→settle folds by runId:seq; a child with
- * agent-start but no agent-end stays `running` (the remote panel's "start
- * without terminal = running" rule, remote-subagents.ts:460-473). The catalog
- * family folds by childId and settles on a `user/message` subagent-settled
- * notice. Replayed tool-workflow rows carry no wall clock, so `now` is the
- * discovery anchor (duration from first observation) — EXCEPT a catalog row,
- * which carries the host's real `childCreatedAt` epoch ms and anchors to that
- * instead, so a recovered child shows its true duration (P3-2).
- */
-export function bridgeReplayRowsToSubagentViews(
-	rows: readonly BridgeReplayRow[],
-	now: number = Date.now(),
-): SeamSubagentView[] {
-	const children = new Map<string, SeamSubagentView>()
-	const runSeq = new Map<string, string>()
-	const liveStarts = new Set<string>()
-	for (const row of rows) {
-		bridgeFoldAgentRecord(children, runSeq, liveStarts, row.type, asRecord(row.payload), now, false)
-	}
-	return [...children.values()]
-}
-
-// ---------------------------------------------------------------------------
-// 0.23.0 T1/T2 — registry sweep + child-journal meta (subagent visibility)
-// ---------------------------------------------------------------------------
-
-/**
- * The decision half of remote-subagents.ts:277-304 `refreshFromList()`, plus
- * the ADR-0010 guard "only settle a child we STILL believe running". Pure and
- * exported for unit tests. A row is considered ONLY when it is an explicit
- * `origin:"subagent"` row of THIS parent whose host `running` flag is exactly
- * `false`. Malformed rows are skipped — never flattened into an empty registry
- * (the caller handles a failed/malformed list read separately, keeping the
- * roster unchanged).
- */
-export function bridgeSweepSettledChildIds(
-	rows: readonly unknown[],
-	parentId: string | undefined,
-	locallyRunning: ReadonlySet<string>,
-): string[] {
-	if (parentId === undefined || parentId === "") return []
-	const settled: string[] = []
-	for (const raw of rows) {
-		const row = asRecord(raw)
-		if (row.origin !== "subagent") continue
-		if (row.parentSessionId !== parentId) continue
-		const id = row.sessionId
-		if (typeof id !== "string" || id === "") continue
-		if (row.running !== false) continue
-		if (!locallyRunning.has(id) || settled.includes(id)) continue
-		settled.push(id)
-	}
-	return settled
-}
-
-/** ctrl+g meta folded from ONE child session's `journal.replay` rows. */
-export interface BridgeChildJournalMeta {
-	rounds: number
-	lastLine?: string
-	model?: string
-}
-
-/** `blocksText` parity (remote-follow.ts:219) — text blocks joined by newline. */
-function bridgeBlocksText(content: unknown): string {
-	if (typeof content === "string") return content.trim()
-	if (!Array.isArray(content)) return ""
-	let text = ""
-	for (const block of content) {
-		const typed = block as { type?: unknown; text?: unknown } | null
-		if (typed?.type === "text" && typeof typed.text === "string") {
-			text += (text === "" ? "" : "\n") + typed.text
-		}
-	}
-	return text.trim()
-}
-
-/** `lastContentLine` parity (remote-subagents.ts:717): last non-blank line. */
-function bridgeLastContentLine(text: string | undefined): string | undefined {
-	if (text === undefined) return undefined
-	const lines = text.replace(/\r\n?/g, "\n").split("\n")
-	for (let i = lines.length - 1; i >= 0; i--) {
-		const line = lines[i]!.trim()
-		if (line !== "") return line.replace(/\s+/gu, " ").slice(0, 240)
-	}
-	return undefined
-}
-
-/**
- * Parse one child journal's rows into the real ctrl+g values, mirroring the
- * remote seam's fold (remote-subagents.ts:589-628):
- *  - `rounds` = `assistant/message` ROW COUNT (one-shot children never turn/end);
- *  - `lastLine` = tail of the LAST assistant/message body OR a non-error
- *    `tool/result` body (P2-3b — remote parity, see the branch below);
- *  - `model` = `request/context.data.model`, falling back to
- *    `subagent/descriptor.data.agentModel` (KNOWN FORK vs remote — see below).
- * Unknown rows are ignored. This is display catch-up ONLY — no wall-clock
- * inference, and a caller that cannot read the journal keeps its degraded view
- * rather than calling this with an empty array.
- */
-export function bridgeChildJournalMeta(rows: readonly BridgeReplayRow[]): BridgeChildJournalMeta {
-	let rounds = 0
-	let lastLine: string | undefined
-	let contextModel: string | undefined
-	let descriptorModel: string | undefined
-	for (const row of rows) {
-		const data = asRecord(row.payload)
-		if (row.type === "assistant/message") {
-			rounds += 1
-			const message = asRecord(data.message)
-			const tail = bridgeLastContentLine(bridgeBlocksText(message.content ?? data.content))
-			if (tail !== undefined) lastLine = tail
-		} else if (row.type === "tool/result") {
-			// P2-3b: remote surfaces a NON-error tool-result's content tail as
-			// lastLine (remote-subagents.ts:639-664) — a child that "prints" via
-			// bash echoes / search hits exposes its real progress only here.
-			// Error results keep the previous good tail (a failure string would
-			// mask the last real progress line); the ⎿ failed log still carries it.
-			if (data.isError !== true) {
-				const message = asRecord(data.message)
-				const tail = bridgeLastContentLine(bridgeBlocksText(message.content ?? data.content))
-				if (tail !== undefined) lastLine = tail
-			}
-		} else if (row.type === "request/context") {
-			if (contextModel === undefined && typeof data.model === "string" && data.model !== "") {
-				contextModel = data.model
-			}
-		} else if (row.type === "subagent/descriptor") {
-			if (descriptorModel === undefined && typeof data.agentModel === "string" && data.agentModel !== "") {
-				descriptorModel = data.agentModel
-			}
-		}
-	}
-	// KNOWN FORK (P2-3c): the remote seam resolves a child's model from the
-	// descriptor's `agentProvider`/`agentModel` JOIN plus a LATER `request/header`
-	// override (remote-subagents.ts:589-600,735-748). The inproc child journal
-	// carries no `request/header` for children; it carries `request/context`, so we
-	// prefer that over the bare `descriptor.agentModel` instead. The two seams are
-	// intentionally NOT aligned here — aligning would mean reading a row type the
-	// bridge never journals. Documented rather than "fixed" to avoid a fabricated
-	// provider/model string.
-	const model = contextModel ?? descriptorModel
-	return {
-		rounds,
-		...(lastLine !== undefined ? { lastLine } : {}),
-		...(model !== undefined ? { model } : {}),
-	}
-}
-
-/**
- * 025-w1b D — one child's durable journal rows → the viewer's transcript lines.
- * Reuses the SAME `bridgeReplayRowsToSeamTranscript` projection the session
- * transcript uses (single source of truth for call/result pairing, ask merge and
- * subagent-origin rules); only the final string rendering is viewer-specific.
- * No live/pushed text is fabricated — lines come from real replay rows.
- */
-export function bridgeReplayRowsToChildLog(rows: readonly BridgeReplayRow[]): string[] {
-	// No session id is passed, so the projection derives zero ask-outcome
-	// notices here. Filter explicitly too: a child log is a raw log view, not a
-	// notice consumer (A26 — zero `ask-outcome:` / `notice:ask-outcome:` lines).
-	return bridgeReplayRowsToSeamTranscript(rows).filter((row) => row.kind !== "notice").map((row) => {
-		if (row.kind === "tool") {
-			return row.output ? `▶ ${row.text}\n⎿ ${row.output}` : `▶ ${row.text}`
-		}
-		if (row.kind === "ask") return "[ask]"
-		return row.text
-	}).filter((line) => line !== "")
-}
-
-// ---- LIVE TRANSCRIPT — additive `agent.transcript` row projection + cap ----
-
-/** 500 rows / 64 KiB (UTF-8) per child transcript. Both limits are hard. */
-export const CHILD_TRANSCRIPT_MAX_LINES = 500
-export const CHILD_TRANSCRIPT_MAX_BYTES = 64 * 1024
-
-const childTextEncoder = new TextEncoder()
-// fatal:true makes decode throw on a partial trailing glyph, so the cut can be
-// walked back to a clean UTF-8 boundary instead of emitting a replacement char.
-const childStrictTextDecoder = new TextDecoder("utf-8", { fatal: true })
-
-function childTranscriptBytes(line: string): number {
-	return childTextEncoder.encode(line).length
-}
-
-/** A single line may use the whole byte budget minus the +1 separator counted by capChildLog. */
-const CHILD_TRANSCRIPT_LINE_BUDGET = CHILD_TRANSCRIPT_MAX_BYTES - 1
-/** Visible marker so a truncated line is distinguishable from a naturally short one. */
-const CHILD_TRANSCRIPT_TRUNCATION_MARKER = "…"
-const CHILD_TRANSCRIPT_TRUNCATION_MARKER_BYTES = childTextEncoder.encode(CHILD_TRANSCRIPT_TRUNCATION_MARKER).length
-
-/**
- * Truncate an over-budget single line on a UTF-8 boundary, keeping a marker.
- * A line that fits is returned verbatim; otherwise cut to LINE_BUDGET minus the
- * marker, decode strictly (no split multibyte glyph), append the marker. This
- * keeps the line instead of letting capChildLog's head-drop discard it whole.
- */
-function childTranscriptTruncate(line: string): string {
-	const bytes = childTextEncoder.encode(line)
-	if (bytes.length <= CHILD_TRANSCRIPT_LINE_BUDGET) return line
-	const cutBudget = CHILD_TRANSCRIPT_LINE_BUDGET - CHILD_TRANSCRIPT_TRUNCATION_MARKER_BYTES
-	for (let end = cutBudget; end > 0; end -= 1) {
-		try {
-			return childStrictTextDecoder.decode(bytes.slice(0, end)) + CHILD_TRANSCRIPT_TRUNCATION_MARKER
-		} catch {
-			// partial multibyte glyph at the cut — try one byte earlier
-		}
-	}
-	return CHILD_TRANSCRIPT_TRUNCATION_MARKER
-}
-
-/**
- * Cap the per-child log: drop the OLDEST rows until both the row count and the
- * byte budget fit, and truncate any single row that alone exceeds the budget.
- * Pure and shared by the journal-baseline and live-append paths.
- */
-export function capChildLog(lines: readonly string[]): string[] {
-	const out = lines.map((line) => childTranscriptTruncate(line))
-	let bytes = out.reduce((total, line) => total + childTranscriptBytes(line) + 1, 0)
-	while (out.length > CHILD_TRANSCRIPT_MAX_LINES || (out.length > 0 && bytes > CHILD_TRANSCRIPT_MAX_BYTES)) {
-		const dropped = out.shift()!
-		bytes -= childTranscriptBytes(dropped) + 1
-	}
-	return out
-}
-
-/**
- * One whitelisted wire row → one viewer line. Only finalized assistant/tool
- * kinds survive; `notice` / token / delta rows are filtered (notice filtering:
- * the child log is a raw log view, never a notice consumer). Tool rendering
- * mirrors `bridgeReplayRowsToChildLog` (▶ call / ⎿ result).
- */
-export function childTranscriptRowToLine(row: unknown): string {
-	const r = asRecord(row)
-	if (r.kind !== "assistant" && r.kind !== "tool") return ""
-	const text = typeof r.text === "string" ? r.text : ""
-	const output = typeof r.output === "string" ? r.output : ""
-	if (r.kind === "tool") return output !== "" ? `▶ ${text}\n⎿ ${output}` : `▶ ${text}`
-	return text
-}
-
-/**
- * Round5 — the viewer renders every transcript element as a height=1 single-line
- * `<text>` node, so a folded `▶ ${text}\n⎿ ${output}` string loses its second
- * line. Split every embedded newline into a SEPARATE array element before the
- * log is written to #subagentTranscripts. Applied at BOTH entry points (journal
- * baseline + live append). Empty segments are dropped, matching the existing
- * `line !== ""` filtering already done by both paths (journal projection and
- * live loop) so empty-line handling stays consistent across the two entries.
- */
-export function splitChildLogLines(lines: readonly string[]): string[] {
-	const out: string[] = []
-	for (const line of lines) {
-		for (const part of line.split("\n")) {
-			if (part !== "") out.push(part)
-		}
-	}
-	return out
-}
-
 /** L2b C3: first confirm poll delay, the doubling ceiling, and the total cap
- *  (45s, inside the plan's 30–60s band). A child that is still host-running at
- *  the cap is NOT force-settled — the marker is dropped so the turn-boundary
- *  `#sweepSubagents` fallback can converge it from a later registry snapshot. */
+ *  (45s, inside the plan's 30–60s band). */
 const CONFIRM_POLL_INITIAL_MS = 250
 const CONFIRM_POLL_MAX_MS = 1000
 const CONFIRM_TIMEOUT_MS = 45_000
-
-/**
- * L2b C3: read a child's REAL stop reason from its journal. Priority:
- *   ① `user/message source.kind=subagent-settled` → `source.stopReason`;
- *   ② the child session's `turn/end` → `data.reason.kind`;
- *   ③ neither → `undefined` (the caller degrades to `"aborted"`).
- * Scans newest-first so the latest terminal wins when a child ran multiple
- * turns. Pure/testable — the confirm coroutine is the only production caller.
- */
-export function bridgeChildStopReason(rows: readonly BridgeReplayRow[]): string | undefined {
-	for (let i = rows.length - 1; i >= 0; i -= 1) {
-		const row = rows[i]
-		if (row.type !== "user/message") continue
-		const source = asRecord(asRecord(row.payload).source)
-		if (source.kind !== BRIDGE_SUBAGENT_SETTLED) continue
-		const reason = source.stopReason
-		if (typeof reason === "string" && reason !== "") return reason
-	}
-	for (let i = rows.length - 1; i >= 0; i -= 1) {
-		const row = rows[i]
-		if (row.type !== "turn/end") continue
-		const reason = asRecord(asRecord(row.payload).reason)
-		const kind = reason.kind
-		if (typeof kind === "string" && kind !== "") return kind
-	}
-	return undefined
-}
-
-/** Lazy-read / settle-snapshot cache key — a catalog revive (new startedAt) starts a new run. */
-function bridgeChildJournalKey(view: SeamSubagentView): string {
-	return `${view.id}@${view.startedAt ?? ""}`
-}
-
-/**
- * 0.23.0 P1: the frozen facts of a child's FIRST settle, keyed by the RUN key
- * (`id@<startedAt>` before settle). Remote parity: settle freezes the duration
- * (session-seam-adapter.ts:715-721) — a later durable replay re-fold revives a
- * catalog child and re-settles it with the CURRENT wall clock; restoring these
- * facts instead keeps elapsedSec/endedAt/status stable for the whole session.
- */
-export interface BridgeSettleSnapshot {
-	status: SeamSubagentView["status"]
-	elapsedSec: number
-	endedAt: number
-}
-
-/** Rebuild the settled shape from a frozen snapshot: `startedAt` is dropped
- *  (settle parity), status/elapsedSec/endedAt come from the snapshot, all other
- *  display/meta fields are carried through from the freshly-folded view. */
-function bridgeRestoreSettled(view: SeamSubagentView, snap: BridgeSettleSnapshot): SeamSubagentView {
-	const { startedAt: _startedAt, ...rest } = view
-	return { ...rest, status: snap.status, elapsedSec: snap.elapsedSec, endedAt: snap.endedAt }
-}
-
-/**
- * A7: does the drained journal carry a TERMINAL for the turn that was in
- * flight when the bridge died? The host journal records `turn/end` with
- * `data.reason.kind` (completed / aborted / error / interrupted / blocked /
- * forked / max-tokens); a crash mid-turn leaves `turn/start` with NO following
- * `turn/end`. turnId is a bridge-side UUID and is NOT in the journal, so the
- * association is by order: the terminal closing the in-flight turn is any
- * `turn/end` (or a defensive `turn/error`) at a seq ABOVE the last
- * `turn/start`, or — when that start was applied before this drain window —
- * any such row in the drained window.
- *
- * Read-only: this never writes to the journal (blocky 2.4: journal is the
- * single source of truth; the client only infers a LOCAL marker).
- */
-export function journalHasTurnTerminal(rows: readonly BridgeReplayRow[]): boolean {
-	let lastStart = -Infinity
-	let hasStart = false
-	for (const row of rows) {
-		if (row.type === "turn/start") {
-			lastStart = row.seq
-			hasStart = true
-		}
-	}
-	return rows.some((row) =>
-		(row.type === "turn/end" || row.type === "turn/error") && (!hasStart || row.seq > lastStart),
-	)
-}
-
-/**
- * The journal row that TERMINATES the in-flight turn — the highest-seq
- * `turn/end` / `turn/error` above the last `turn/start` (any terminal when the
- * start fell outside this drain window). Same association rule as
- * `journalHasTurnTerminal`; `undefined` when the journal stays silent about it.
- * Read-only: the row's `payload` is the host's real terminal shape (`reason`,
- * `usage`, …) and is never rewritten by the client.
- */
-export function lastJournalTurnTerminal(
-	rows: readonly BridgeReplayRow[],
-	startOutsideWindow = false,
-): BridgeReplayRow | undefined {
-	// P2-1: when the in-flight turn's `turn/start` was applied BEFORE this drain
-	// window, a `turn/start` that DOES appear in the window belongs to a LATER
-	// (possibly other-writer) turn. The old "highest terminal above the LAST
-	// start" rule then attributed that later turn's terminal to ours. Two
-	// guards, in the spirit of the recommendation:
-	//   - rows carrying a turn id: a terminal whose id matches a start present
-	//     in this window is that later turn's — never ours (id association);
-	//   - otherwise: only a terminal BEFORE the next (first) turn/start can be
-	//     ours, because our start precedes the whole window (order association).
-	if (startOutsideWindow) {
-		let nextStart = Infinity
-		const startIds = new Set<unknown>()
-		for (const row of rows) {
-			if (row.type === "turn/start") {
-				nextStart = Math.min(nextStart, row.seq)
-				const id = journalTurnId(row)
-				if (id !== undefined) startIds.add(id)
-			}
-		}
-		let latest: BridgeReplayRow | undefined
-		for (const row of rows) {
-			if (row.type !== "turn/end" && row.type !== "turn/error") continue
-			if (row.seq >= nextStart) continue
-			const id = journalTurnId(row)
-			if (id !== undefined && startIds.has(id)) continue
-			if (latest === undefined || row.seq > latest.seq) latest = row
-		}
-		return latest
-	}
-	let lastStart = -Infinity
-	let hasStart = false
-	for (const row of rows) {
-		if (row.type === "turn/start") {
-			lastStart = row.seq
-			hasStart = true
-		}
-	}
-	let latest: BridgeReplayRow | undefined
-	for (const row of rows) {
-		if ((row.type === "turn/end" || row.type === "turn/error") && (!hasStart || row.seq > lastStart)) {
-			if (latest === undefined || row.seq > latest.seq) latest = row
-		}
-	}
-	return latest
-}
-
-/** The journal's per-turn identifier (`data.turn` on host rows, defensively a
- *  string `turnId` too). The bridge's UUID turnId is NOT in the journal — this
- *  is the host's numeric turn number and is only used for same-window turn
- *  association (P2-1). */
-function journalTurnId(row: BridgeReplayRow): number | string | undefined {
-	const payload = asRecord(row.payload)
-	if (typeof payload.turn === "number" && Number.isFinite(payload.turn)) return payload.turn
-	if (typeof payload.turnId === "string" && payload.turnId !== "") return payload.turnId
-	return undefined
-}
-
-/**
- * Bridge turn events → the seam-event shapes seam-rows.ts consumes.
- *
- * Explicitly NOT projected (ticket §2 seq 4 / ADR-0010 event list):
- *   - `turn.token` / `turn.tool`: delivered live through the turn() callbacks;
- *     re-emitting them as events would double-paint the transcript rows.
- *   - `permission.asked` / host-initiated `session.updated` / `bridge.shutdown`:
- *     the bridge emits none of these (emitEvent has only the 5 turn.* types).
- * The onSessionEvent registration logs this once as a sync-member degrade.
- */
-export function projectBridgeEvent(frame: BridgeEventFrame, sessionId: string): SeamSessionEvent[] {
-	const payload = asRecord(frame.payload)
-	const turnId = typeof payload.turnId === "string" ? payload.turnId : ""
-	if (frame.type === "turn.start") {
-		return [{ type: "session.updated", details: { sessionID: sessionId, turnId, turn: "starting" } }]
-	}
-	if (frame.type === "turn.end") {
-		return [{ type: "session.updated", details: { sessionID: sessionId, turnId, turn: "idle" } }]
-	}
-	if (frame.type === "turn.error") {
-		return [{
-			type: "session.error",
-			details: {
-				sessionID: sessionId,
-				turnId,
-				code: typeof payload.code === "string" ? payload.code : "INTERNAL",
-				message: typeof payload.message === "string" ? payload.message : "turn failed",
-			},
-		}]
-	}
-	return []
-}
-
-/** Accumulated `turn.end.usage` (host `{prompt,completion,cacheRead,cacheWrite}`). */
-interface UsageAccumulator {
-	turns: number
-	prompt: number
-	completion: number
-	cacheRead: number
-	cacheWrite: number
-}
-
-/**
- * Parse ONE usage object into the accumulator's canonical fields.
- *
- * The bridge host's `turn.end` frame carries the LAST `assistant/message`
- * row's `data.usage` (bridge/src/index.ts:1006,1066), whose wire fields are
- * `{inputTokens, outputTokens, totalTokens, cacheReadTokens?, cacheWriteTokens?}`
- * — NOT `{prompt, completion, cacheRead, cacheWrite}`. The remote seam maps
- * exactly these aliases (`scanUsageChunk`, remote-follow.ts:199-212); the old
- * bridge-only numeric names are kept first so legacy callers/fixtures still
- * work. A field is set only when at least one alias is present; multiple
- * aliases take the max (the remote scanner's rule). This mismatch is the
- * root cause of the inproc /session "cache read/write 0/0" panel: the journal
- * row DOES carry `cacheReadTokens`, but the seam never read that field.
- */
-function parseUsage(value: unknown): Partial<UsageAccumulator> {
-	const u = asRecord(value)
-	const num = (...aliases: string[]): number | undefined => {
-		let present = false
-		let best = 0
-		for (const alias of aliases) {
-			const v = u[alias]
-			if (typeof v === "number" && Number.isFinite(v)) {
-				present = true
-				best = Math.max(best, v)
-			}
-		}
-		return present ? best : undefined
-	}
-	const out: Partial<UsageAccumulator> = {}
-	const prompt = num("prompt", "promptTokens", "inputTokens", "prompt_tokens")
-	if (prompt !== undefined) out.prompt = prompt
-	const completion = num("completion", "completionTokens", "outputTokens", "completion_tokens")
-	if (completion !== undefined) out.completion = completion
-	const cacheRead = num("cacheRead", "cacheReadTokens", "cache_read_tokens")
-	if (cacheRead !== undefined) out.cacheRead = cacheRead
-	const cacheWrite = num("cacheWrite", "cacheWriteTokens", "cache_write_tokens")
-	if (cacheWrite !== undefined) out.cacheWrite = cacheWrite
-	return out
-}
-
-/**
- * One durable `assistant/message.data.usage` row → the same canonical fields
- * plus the host's authoritative `totalTokens` (billed input + output; on
- * cache-splitting adapters input = prompt + cacheRead + cacheWrite). This is
- * the 🧠 numerator's source: the host's own billed base
- * (`input + cacheRead + cacheWrite + output`, see `stats.contextTokens =
- * usage.total` below) is exactly `totalTokens`.
- */
-function journalUsage(payload: unknown): (Partial<UsageAccumulator> & { total: number }) | undefined {
-	const usage = asRecord(asRecord(payload).usage)
-	const parsed = parseUsage(usage)
-	if (Object.keys(parsed).length === 0) return undefined
-	const billed = (parsed.prompt ?? 0) + (parsed.cacheRead ?? 0) + (parsed.cacheWrite ?? 0)
-	const rawTotal = usage.totalTokens
-	const total = typeof rawTotal === "number" && Number.isFinite(rawTotal) && rawTotal > 0
-		? rawTotal
-		: billed + (parsed.completion ?? 0)
-	return { ...parsed, total }
-}
 
 const fmtTokens = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : `${n}`)
 
@@ -3141,6 +1699,7 @@ export class BridgeSessionSeam implements SessionSeam {
 	readonly #externalLiveIds = new Set<string>()
 	#externalUnknownTimer: ReturnType<typeof setTimeout> | undefined
 	readonly #subagentListeners = new Set<(views: SeamSubagentView[]) => void>()
+	readonly #surfaceListeners = new Set<(event: SurfaceWireEvent) => void>()
 	/**
 	 * B3 — latest host-driven live progress per running child, from additive
 	 * `agent.progress` frames. This is RUNTIME data layered on top of the
@@ -5176,6 +3735,52 @@ export class BridgeSessionSeam implements SessionSeam {
 		}
 	}
 
+	onSurfaceEvent(listener: (event: SurfaceWireEvent) => void): () => void {
+		this.#surfaceListeners.add(listener)
+		return () => {
+			this.#surfaceListeners.delete(listener)
+		}
+	}
+
+	async surfaceSnapshot(): Promise<SurfaceSnapshotResult> {
+		try {
+			return (await this.#transport.request("surface.snapshot", {})) as SurfaceSnapshotResult
+		} catch {
+			return {
+				protocolVersion: 0,
+				capabilities: [],
+				statuses: [],
+				docks: [],
+				panels: [],
+				transcriptCards: [],
+				settingsSections: [],
+				commands: [],
+			}
+		}
+	}
+
+	async surfaceAction(req: SurfaceActionRequest): Promise<SurfaceActionResult> {
+		try {
+			return (await this.#transport.request(
+				"surface.action",
+				req as unknown as Record<string, unknown>,
+			)) as SurfaceActionResult
+		} catch (err) {
+			return { ok: false, error: err instanceof Error ? err.message : String(err) }
+		}
+	}
+
+	async surfaceManifests(): Promise<readonly DiscoveredUiPluginManifest[]> {
+		try {
+			const res = (await this.#transport.request("surface.manifests", {})) as {
+				manifests?: DiscoveredUiPluginManifest[]
+			}
+			return Array.isArray(res?.manifests) ? res.manifests : []
+		} catch {
+			return []
+		}
+	}
+
 	/** Emit the current snapshot to every listener; one stale UI listener is contained. */
 	#emitSubagentViews(): void {
 		if (this.#subagentListeners.size === 0) return
@@ -6261,6 +4866,7 @@ export class BridgeSessionSeam implements SessionSeam {
 		this.#unsubEvent()
 		this.#listeners.length = 0
 		this.#subagentListeners.clear()
+		this.#surfaceListeners.clear()
 		this.#subagentViews.clear()
 		this.#resetExternalSubagents()
 		this.#subagentRunSeq.clear()
@@ -6885,6 +5491,18 @@ export class BridgeSessionSeam implements SessionSeam {
 
 		// S3: push frames own their own face; never projected as transcript rows.
 		if (this.#onCapPushEvent(frame)) return
+
+		// ADR-0015: Tier-A declarative plugin UI surface frames.
+		if (frame.type.startsWith("surface.")) {
+			for (const listener of [...this.#surfaceListeners]) {
+				try {
+					listener(frame as unknown as SurfaceWireEvent)
+				} catch {
+					/* isolate listener failures */
+				}
+			}
+			return
+		}
 
 		// Additive subagent lifecycle frames (row 33 inproc) + B3 live progress:
 		// feed the onSubagentViews face, never the transcript/status pipeline.

@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.4.0] - 2026-12-23
+
+### Added
+
+- ADR-0015 two-tier Plugin UI Architecture: standalone zero-dep `@aiwayds/dsh-ui-protocol` (`packages/ui-protocol`), bridge `ctx.uiSurface` with `forPlugin` namespace isolation and `kind: "dock"` actions, client Tier-A renderers (`SurfaceDockHost`, `SurfaceStatusBar`, `SurfacePanelHost`), and Tier-B `SlotRegistry` loader.
+- OpenTUI 0.8.1 native kit components (`DataTable`, `CodeView`, `DiffView`, `TabBar`, `SelectList`, `ScrollView`, layout primitives), `AnimationClockProvider`, and `renderKitTest` helper.
+- Cumulative jump-upgrade config migrations (`packages/shell/src/client/config-migrations.ts`) with `jump-upgrade-matrix.test.ts` and jump-safe boot fast-path stamp (`packages/shell/scripts/lib/boot-stamp.mjs`).
+- Tier-A E2E pilot ft tests for `@aiwayds/dsh-llm-stats` and `@aiwayds/dsh-orchestrator`.
+
+### Changed
+
+- Removed all `effect` `Schema` runtime imports from `packages/tui-base/src/` (`0` `node_modules/effect` modules in `dist/client/index.js.map`).
+- Decomposed god-files (`bridge-session-seam.ts`, `bridge/src/index.ts`, `commands.ts`) into `seam-projections/`, `wire-sanitize.ts`, `push-relays.ts`, and `command-families/`, and removed ~9,200 LOC of dead code.
+- Extracted `packages/bridge/src/subagent-progress.ts` with configurable throttling (`progressThrottleMs`, default 400ms), added Tier-A/Tier-B deduplication for `@aiwayds/dsh-orchestrator` dock/inspector in `v2-entry.tsx`, and synced `0.3.0-rc.4` devDependency pins.
+
+### Fixed
+
+- Fixed `SurfaceDockHost` border height calculation (`maxHeight + 2`) so bordered dock content rows are not clipped by the bottom border.
+- Cleaned up idle spinner and turn-overlay polling loops.
+- Skip zero-dependency workspace packages (e.g. `packages/ui-protocol`) in `scripts/test-parallel.mjs` `preflightDeps`.
+
 ## [2.3.1] - 2026-12-21
 
 ### Changed

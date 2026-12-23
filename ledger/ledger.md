@@ -55,21 +55,21 @@ Corrections applied in provenance mapping data:
 
 | method | kind | source line | protocol nature |
 |---|---|---:|---|
-| bridge.ping | meta | 5966 | protocol version negotiation (no host call) |
-| bridge.hello | meta | 5975 | protocol version negotiation (no host call) |
-| session.prune.plan | business | 6009 | retention P1 read-only dry run: session.list drain + sessionPersistence.stat locations + read-only path gates; no CapIR id, no host write, no deletion |
-| session.prune.apply | business | 6015 | retention P2 host-recomputed trash apply: fingerprint/max-age/config checks + host-side apply lock + rename-to-trash with rollback/journal; client entries/policy rejected; no CapIR id |
-| session.prune.purge | business | 6021 | retention P3 trash-only deletion: server-issued single-use HMAC token + host re-validation of trash realpath/header/manifest/residence + full gate re-probe (live agent, live path, flock) + recursive delete with per-entry failure and crash manifest; client path/policy rejected; no CapIR id |
-| session.prune.restore | business | 6027 | retention B4/C7 trash restore by entry id: read-only list of {id,movedAt,size?} (no path) + host re-validation of trash realpath/manifest/artifact header.id/live roster/live destination containment + refuse-if-exists + read-only flock probe + reverse rename; client path/policy rejected; no CapIR id |
-| subagents.interrupt | business | 6094 | L1 0.23.1 added; subagent authorization gate (binding ownership) + index reconcile + per-child cancel |
-| subagents.stopChildren | business | 6098 | L1 0.23.1 added; subagent authorization gate (binding ownership) + index reconcile + per-child cancel |
-| session.open | business | 6102 | binding orchestration (agents.create/resume + push relay/grants); multi-step, stateful |
-| session.send | business | 6106 | single in-flight turn state machine + streaming turn |
-| session.steer | business | 6110 | 029 A: bridge-owned steer into the running turn; accepts only a live non-aborting turn with agent.status==='running', calls agent.steer(createBridgeUserMessage(text)) directly, no turn id / inFlightTurnId / turn.start, no followup downgrade; typed STEER_IDLE / STEER_ENDED / STEER_ABORTING rejections never reach the host |
-| session.close | business | 6114 | binding dispose |
-| turn.abort | business | 6118 | turn state machine + terminalTurnIds FIFO idempotency + fire-and-forget agent.cancel |
-| ask.response | business | 6122 | bridge-internal AskRegistry settlement (no host call) |
-| journal.replay | business | 6126 | I-class persistence read (persistence.open(id,'read')); no same-name CapIR id |
+| bridge.ping | meta | 5566 | protocol version negotiation (no host call) |
+| bridge.hello | meta | 5575 | protocol version negotiation (no host call) |
+| session.prune.plan | business | 5615 | retention P1 read-only dry run: session.list drain + sessionPersistence.stat locations + read-only path gates; no CapIR id, no host write, no deletion |
+| session.prune.apply | business | 5621 | retention P2 host-recomputed trash apply: fingerprint/max-age/config checks + host-side apply lock + rename-to-trash with rollback/journal; client entries/policy rejected; no CapIR id |
+| session.prune.purge | business | 5627 | retention P3 trash-only deletion: server-issued single-use HMAC token + host re-validation of trash realpath/header/manifest/residence + full gate re-probe (live agent, live path, flock) + recursive delete with per-entry failure and crash manifest; client path/policy rejected; no CapIR id |
+| session.prune.restore | business | 5633 | retention B4/C7 trash restore by entry id: read-only list of {id,movedAt,size?} (no path) + host re-validation of trash realpath/manifest/artifact header.id/live roster/live destination containment + refuse-if-exists + read-only flock probe + reverse rename; client path/policy rejected; no CapIR id |
+| subagents.interrupt | business | 5700 | L1 0.23.1 added; subagent authorization gate (binding ownership) + index reconcile + per-child cancel |
+| subagents.stopChildren | business | 5704 | L1 0.23.1 added; subagent authorization gate (binding ownership) + index reconcile + per-child cancel |
+| session.open | business | 5708 | binding orchestration (agents.create/resume + push relay/grants); multi-step, stateful |
+| session.send | business | 5712 | single in-flight turn state machine + streaming turn |
+| session.steer | business | 5716 | 029 A: bridge-owned steer into the running turn; accepts only a live non-aborting turn with agent.status==='running', calls agent.steer(createBridgeUserMessage(text)) directly, no turn id / inFlightTurnId / turn.start, no followup downgrade; typed STEER_IDLE / STEER_ENDED / STEER_ABORTING rejections never reach the host |
+| session.close | business | 5720 | binding dispose |
+| turn.abort | business | 5724 | turn state machine + terminalTurnIds FIFO idempotency + fire-and-forget agent.cancel |
+| ask.response | business | 5728 | bridge-internal AskRegistry settlement (no host call) |
+| journal.replay | business | 5732 | I-class persistence read (persistence.open(id,'read')); no same-name CapIR id |
 
 ## Wired manual host-copy (@manual count source — must be 0)
 

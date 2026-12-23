@@ -191,7 +191,7 @@ describe("handshake capabilities (additive)", () => {
     const hello = await h.waitFor(1)
     expect(hello.ok).toBe(true)
     expect(hello.result.protocolVersion).toBe(1)
-    expect(hello.result.capabilities).toEqual(["subagents.interrupt", "subagents.stopChildren", "session.steer"])
+    expect(hello.result.capabilities).toEqual(["subagents.interrupt", "subagents.stopChildren", "session.steer", "surface.v1"])
   })
 
   test("bridge.ping advertises the same capabilities", async () => {
@@ -199,7 +199,7 @@ describe("handshake capabilities (additive)", () => {
     h.send({ id: 2, method: "bridge.ping" })
     const ping = await h.waitFor(2)
     expect(ping.ok).toBe(true)
-    expect(ping.result.capabilities).toEqual(["subagents.interrupt", "subagents.stopChildren", "session.steer"])
+    expect(ping.result.capabilities).toEqual(["subagents.interrupt", "subagents.stopChildren", "session.steer", "surface.v1"])
   })
 })
 

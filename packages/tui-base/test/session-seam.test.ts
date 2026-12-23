@@ -51,10 +51,14 @@ describe("SessionSeam", () => {
 		expect(view.status).toBe("interrupted")
 	})
 
-	test("dependency direction: seam module imports nothing outside the package", async () => {
+	test("dependency direction: seam module imports nothing outside the package except ui-protocol types", async () => {
 		const source = await Bun.file(new URL("../src/seams/session.ts", import.meta.url)).text()
 		expect(source).not.toMatch(/from "@dsh-opentui\//)
-		expect(source).not.toMatch(/from "\.\.\/\.\./)
+		const withoutUiProtocolTypes = source.replace(
+			/import\s+type\s+\{[^}]*\}\s+from\s+"\.\.\/\.\.\/\.\.\/ui-protocol\/src\/index\.ts"/g,
+			"",
+		)
+		expect(withoutUiProtocolTypes).not.toMatch(/from "\.\.\/\.\./)
 	})
 })
 

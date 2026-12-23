@@ -1,0 +1,7 @@
+{
+  "theme": "dracula",
+  "retentionDays": 120,
+  "maxRounds": 80,
+  "lang": "en",
+  "skinMigration": "done"
+}

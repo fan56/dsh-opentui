@@ -133,12 +133,26 @@ const tl = (event, fields = {}) => {
 // ---------------------------------------------------------------------------
 // preflight (serial, before any worker starts)
 
+const hasDeclaredDeps = (pkgDir) => {
+	try {
+		const manifest = JSON.parse(readFileSync(join(pkgDir, "package.json"), "utf8"))
+		return (
+			Object.keys(manifest.dependencies || {}).length > 0 ||
+			Object.keys(manifest.devDependencies || {}).length > 0 ||
+			Object.keys(manifest.optionalDependencies || {}).length > 0
+		)
+	} catch {
+		return true
+	}
+}
+
 const preflightDeps = () => {
 	const missing = []
 	const pkgs = readdirSync(join(ROOT, "packages"), { withFileTypes: true })
 		.filter((d) => d.isDirectory() && existsSync(join(ROOT, "packages", d.name, "package.json")))
 		.map((d) => `packages/${d.name}`)
 	for (const pkg of pkgs) {
+		if (!hasDeclaredDeps(join(ROOT, pkg))) continue
 		if (!existsSync(join(ROOT, pkg, "node_modules"))) missing.push(pkg)
 	}
 	if (missing.length) {

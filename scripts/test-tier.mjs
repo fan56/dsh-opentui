@@ -16,7 +16,7 @@
 // queue-flush-repro.mjs) are opt-in via DSH_E2E_LIVE=1; the /agents bun gate is
 // opt-in via DSH_AGENTS_E2E=1. Every leg that does not run is printed as NOT
 // RUN and tallied, so the final summary never calls a partial run a PASS.
-import { spawnSync } from "node:child_process"
+import { spawn, spawnSync } from "node:child_process"
 import { existsSync, readdirSync, readFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { basename, delimiter, dirname, join, relative, resolve } from "node:path"
@@ -117,8 +117,9 @@ const run = (cmd, args, opts = {}) => {
 // Do not use `failed || run(...)` — that would short-circuit and skip legs.
 const keepFirst = (current, status) => (current !== 0 ? current : status)
 
-const runBunTier = (name, files) => {
-	banner(`test:${name} (${files.length} files)`)
+const runBunTier = async (name, files, opts = {}) => {
+	const coverage = Boolean(opts.coverage)
+	banner(`test:${name} (${files.length} files${coverage ? ", coverage" : ""})`)
 	if (files.length === 0) {
 		console.error(`test:${name}: no test files matched — refusing to pass an empty tier`)
 		return 1
@@ -133,14 +134,48 @@ const runBunTier = (name, files) => {
 		if (!byPackage.has(pkg)) byPackage.set(pkg, [])
 		byPackage.get(pkg).push(relative(pkg, file))
 	}
+	const orderedPkgs = [...byPackage.keys()].sort()
+	const results = await Promise.all(
+		orderedPkgs.map((pkg) => {
+			const rels = byPackage.get(pkg).sort()
+			const args = ["test", ...(coverage ? ["--coverage"] : []), ...rels]
+			return new Promise((resolvePkg) => {
+				const stdoutChunks = []
+				const stderrChunks = []
+				const child = spawn(BUN, args, { cwd: pkg, stdio: ["ignore", "pipe", "pipe"] })
+				child.stdout.on("data", (chunk) => stdoutChunks.push(chunk))
+				child.stderr.on("data", (chunk) => stderrChunks.push(chunk))
+				child.on("error", (err) => {
+					resolvePkg({
+						pkg,
+						rels,
+						args,
+						status: 1,
+						stdout: "",
+						stderr: `test-tier: failed to spawn ${BUN}: ${err.message}\n`,
+					})
+				})
+				child.on("close", (code) => {
+					resolvePkg({
+						pkg,
+						rels,
+						args,
+						status: code ?? 1,
+						stdout: Buffer.concat(stdoutChunks).toString("utf8"),
+						stderr: Buffer.concat(stderrChunks).toString("utf8"),
+					})
+				})
+			})
+		}),
+	)
 	let failed = 0
-	for (const pkg of [...byPackage.keys()].sort()) {
-		const rels = byPackage.get(pkg).sort()
-		console.log(`\n$ bun test ${rels.join(" ")}    (cwd: ${relative(ROOT, pkg)})`)
-		const status = run(BUN, ["test", ...rels], { cwd: pkg })
+	for (const res of results) {
+		console.log(`\n$ bun ${res.args.join(" ")}    (cwd: ${relative(ROOT, res.pkg)})`)
+		if (res.stdout) process.stdout.write(res.stdout)
+		if (res.stderr) process.stderr.write(res.stderr)
 		// Keep the FIRST nonzero (a product FAIL) as the aggregate result: a
 		// later exit 2 (environment / NOT RUN) must not overwrite it.
-		if (status !== 0 && failed === 0) failed = status
+		if (res.status !== 0 && failed === 0) failed = res.status
 	}
 	return failed
 }
@@ -280,17 +315,20 @@ const printMatrix = () => {
 	console.log("  DSH_AGENTS_E2E=1: packages/shell/test/agents-mount-client.test.ts")
 }
 
-const main = () => {
-	const tier = process.argv[2] || "all"
+const main = async () => {
+	const rawArgs = process.argv.slice(2)
+	const coverage = rawArgs.includes("--coverage")
+	const positional = rawArgs.filter((a) => a !== "--coverage")
+	const tier = positional[0] || "all"
 	if (tier === "list") return printMatrix(), 0
 	const tiers = classify()
 	let failed = 0
-	if (tier === "unit" || tier === "all") failed = keepFirst(failed, runBunTier("unit", tiers.unit))
-	if (tier === "ft" || tier === "all") failed = keepFirst(failed, runBunTier("ft", tiers.ft))
+	if (tier === "unit" || tier === "all") failed = keepFirst(failed, await runBunTier("unit", tiers.unit, { coverage }))
+	if (tier === "ft" || tier === "all") failed = keepFirst(failed, await runBunTier("ft", tiers.ft, { coverage }))
 	if (tier === "ui" || tier === "all") failed = keepFirst(failed, runUi())
 	if (tier === "e2e" || tier === "all") failed = keepFirst(failed, runE2e())
 	if (!["unit", "ft", "ui", "e2e", "all"].includes(tier)) {
-		console.error(`test-tier: unknown tier '${tier}' (unit|ft|ui|e2e|all|list)`)
+		console.error(`test-tier: unknown tier '${tier}' (unit|ft|ui|e2e|all|list) [--coverage]`)
 		return 2
 	}
 	if (failed) {
@@ -308,4 +346,4 @@ const main = () => {
 	return 0
 }
 
-process.exit(main())
+main().then((code) => process.exit(code))
