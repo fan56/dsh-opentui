@@ -161,7 +161,8 @@ export function createUiSurfaceRegistry(options: UiSurfaceRegistryOptions): UiSu
   const capabilitySet: ReadonlySet<string> = new Set(SURFACE_CAPABILITIES)
 
   const statuses = new Map<string, SurfaceItemEnvelope<StatusSpec>>()
-  const docks = new Map<string, SurfaceItemEnvelope<DockSpec>>()
+  const docks = new Map<string, SurfaceItemEnvelope<Omit<DockSpec, 'onAction'>>>()
+  const dockHandlers = new Map<string, NonNullable<DockSpec['onAction']>>()
   const panels = new Map<string, SurfaceItemEnvelope<PanelView>>()
   const panelHandlers = new Map<string, NonNullable<PanelRegistration['onAction']>>()
   const transcriptCards = new Map<string, SurfaceItemEnvelope<TranscriptCardSpec>>()
@@ -228,6 +229,7 @@ export function createUiSurfaceRegistry(options: UiSurfaceRegistryOptions): UiSu
     return {
       protocolVersion: SURFACE_PROTOCOL_VERSION,
       capabilities: capabilitySet,
+      forPlugin,
 
       registerStatus(def: StatusSpec): Disposable {
         const key = itemKey(cleanPluginId, 'status', def.id)
@@ -249,23 +251,26 @@ export function createUiSurfaceRegistry(options: UiSurfaceRegistryOptions): UiSu
       },
 
       upsertDock(def: DockSpec): void {
-        const clamped = clampDock(def)
-        const scope = clamped.scope ?? 'global'
-        const key = itemKey(cleanPluginId, 'dock', clamped.id, scope)
-        const envelope: SurfaceItemEnvelope<DockSpec> = {
+        const { onAction, ...serializable } = clampDock(def)
+        const scope = serializable.scope ?? 'global'
+        const key = itemKey(cleanPluginId, 'dock', serializable.id, scope)
+        const envelope: SurfaceItemEnvelope<Omit<DockSpec, 'onAction'>> = {
           pluginId: cleanPluginId,
           kind: 'dock',
-          id: clamped.id,
+          id: serializable.id,
           scope,
-          data: clamped,
+          data: serializable,
         }
         if (scheduleUpsert(key, envelope)) {
           docks.set(key, envelope)
+          if (onAction) dockHandlers.set(key, onAction)
+          else dockHandlers.delete(key)
         }
       },
 
       removeDock(id: string, scope: SurfaceScope = 'global'): void {
         const key = itemKey(cleanPluginId, 'dock', id, scope)
+        dockHandlers.delete(key)
         docks.delete(key)
         emitRemove(key, cleanPluginId, 'dock', id, scope)
       },
@@ -435,6 +440,17 @@ export function createUiSurfaceRegistry(options: UiSurfaceRegistryOptions): UiSu
   async function handleAction(req: SurfaceActionRequest): Promise<SurfaceActionResult> {
     const key = itemKey(req.pluginId, req.kind, req.id)
     try {
+      if (req.kind === 'dock') {
+        const scopedKey = req.sessionId
+          ? itemKey(req.pluginId, 'dock', req.id, { sessionId: req.sessionId })
+          : undefined
+        const handler =
+          (scopedKey !== undefined ? dockHandlers.get(scopedKey) : undefined) ??
+          dockHandlers.get(itemKey(req.pluginId, 'dock', req.id, 'global'))
+        if (!handler) return { ok: false, error: `no dock action handler for ${req.pluginId}/${req.id}` }
+        const result = await handler(req.actionId, req.payload, req.sessionId)
+        return { ok: true, result }
+      }
       if (req.kind === 'panel') {
         const handler = panelHandlers.get(key)
         if (!handler) return { ok: false, error: `no panel action handler for ${req.pluginId}/${req.id}` }

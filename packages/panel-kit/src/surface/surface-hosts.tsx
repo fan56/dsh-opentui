@@ -24,7 +24,7 @@ export function SurfaceDockHost(props: SurfaceDockHostProps): JSX.Element {
 
   return (
     <Show when={docks().length > 0}>
-      <box flexDirection="column" maxHeight={SURFACE_MAX_DOCK_LINES} flexShrink={0}>
+      <box flexDirection="column" maxHeight={SURFACE_MAX_DOCK_LINES + 2} flexShrink={0}>
         <For each={docks()}>
           {(entry) => (
             <box
@@ -34,7 +34,7 @@ export function SurfaceDockHost(props: SurfaceDockHostProps): JSX.Element {
               borderColor={theme().border.base.color}
               backgroundColor={theme().background.content}
               paddingX={1}
-              maxHeight={Math.min(SURFACE_MAX_DOCK_LINES, entry.data.maxLines ?? 4)}
+              maxHeight={Math.min(SURFACE_MAX_DOCK_LINES, entry.data.maxLines ?? 4) + 2}
               flexShrink={0}
             >
               <Show when={entry.data.title}>

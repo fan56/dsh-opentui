@@ -226,6 +226,7 @@ export interface DockSpec {
   readonly scope?: SurfaceScope
   readonly blocks: readonly UiBlock[]
   readonly actions?: readonly ActionSpec[]
+  onAction?(actionId: string, payload?: unknown, sessionId?: string): unknown | Promise<unknown>
 }
 
 export interface PanelView {
@@ -303,6 +304,7 @@ export interface ReplayProjectionResult {
 export interface UiSurfaceService {
   readonly protocolVersion: number
   readonly capabilities: ReadonlySet<string>
+  forPlugin?(pluginId: string): UiSurfaceService
   registerStatus(def: StatusSpec): Disposable
   upsertDock(def: DockSpec): void
   removeDock(id: string, scope?: SurfaceScope): void

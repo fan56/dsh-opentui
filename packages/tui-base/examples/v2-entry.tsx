@@ -493,6 +493,21 @@ function V2SessionPageBody(props: {
 			seam.surfaceAction?.(req) ?? Promise.resolve({ ok: false, error: "surface unavailable" }),
 		onToast: (message) => showNotice(message),
 	})
+	const openOrchestratorSurfaceOrFallback = () => {
+		const hasExternalPanel = surfaceStore
+			.allPanels()
+			.some((p) => p.pluginId === "@aiwayds/dsh-orchestrator" && p.id === "inspector")
+		if (hasExternalPanel) {
+			surfaceStore.openPanel("@aiwayds/dsh-orchestrator", "inspector")
+			return
+		}
+		openOrchestratorInspector()
+	}
+	const hasExternalOrchestratorDock = () =>
+		externalOrchestratorLoaded() ||
+		surfaceStore
+			.docksForSession(seam.currentSessionId?.())
+			.some((d) => d.pluginId === "@aiwayds/dsh-orchestrator")
 	const [externalOrchestratorLoaded, setExternalOrchestratorLoaded] = createSignal(false)
 	const pluginHostCtx = {
 		apiVersion: 1 as const,
@@ -1183,7 +1198,7 @@ function V2SessionPageBody(props: {
 				return false
 			}
 		},
-		openOrchestratorView: () => openOrchestratorInspector(),
+		openOrchestratorView: () => openOrchestratorSurfaceOrFallback(),
 		// Footer-quickwins bug fix (/think parity with tui-pi): setting commands
 		// (/think, /model) re-run the page's footer refresh right
 		// after the seam mutation settles — the same entry the turn-end effect
@@ -1273,7 +1288,7 @@ function V2SessionPageBody(props: {
 				id: "orchestrator.inspector",
 				title: "Open orchestrator inspector",
 				group: "Session",
-				run: () => openOrchestratorInspector(),
+				run: () => openOrchestratorSurfaceOrFallback(),
 			},
 		],
 	}))
@@ -1580,7 +1595,7 @@ function V2SessionPageBody(props: {
 				createComponent(Transcript, {
 					seam,
 					projection,
-					onOrchestratorInspect: () => openOrchestratorInspector(),
+					onOrchestratorInspect: () => openOrchestratorSurfaceOrFallback(),
 					// Scrollbar (round7 AMEND): the v2 page opts in by default,
 					// but an explicit `session.scrollbar: false` turns it off.
 					// `configLoad()`'s whitelist omits nested `session`, so the
@@ -1636,11 +1651,11 @@ function V2SessionPageBody(props: {
 				}),
 				createComponent(OrchestratorDock, {
 					state: () =>
-						externalOrchestratorLoaded()
+						hasExternalOrchestratorDock()
 							? { ...projection.orchestratorState(), role: null }
 							: projection.orchestratorState(),
 					isRunning: () => busy(),
-					onInspect: () => openOrchestratorInspector(),
+					onInspect: () => openOrchestratorSurfaceOrFallback(),
 				}),
 				// Composer seat, lifted out of Transcript's bottom slot into the
 				// page-root column (spec §2): DockSeat is a sibling of Transcript,

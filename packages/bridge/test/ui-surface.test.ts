@@ -153,6 +153,67 @@ describe('createUiSurfaceRegistry (Tier A)', () => {
     expect(events.map((e) => e.type)).toEqual(['surface.upsert', 'surface.remove'])
     reg.dispose()
   })
+
+  test('exposes forPlugin on service instances and dispatches global and scoped dock actions', async () => {
+    const events: Array<{ type: string; payload: Record<string, unknown> }> = []
+    const reg = createUiSurfaceRegistry({
+      emitEvent: (type, payload) => events.push({ type, payload }),
+      logger: { warn: () => {} },
+      coalesceMs: 0,
+    })
+
+    const scoped = reg.service.forPlugin!('@aiwayds/dsh-orchestrator')
+    scoped.upsertDock({
+      id: 'status',
+      scope: { sessionId: 's-42' },
+      blocks: [{ type: 'text', text: 'Planner' }],
+      actions: [{ id: 'inspect', label: 'Inspect' }],
+      onAction: (actionId, payload, sessionId) => ({ actionId, payload, sessionId }),
+    })
+    scoped.upsertDock({
+      id: 'global-dock',
+      blocks: [{ type: 'text', text: 'Global' }],
+      actions: [{ id: 'ping', label: 'Ping' }],
+      onAction: (actionId) => ({ actionId }),
+    })
+
+    const snap = (await reg.handleRpc('surface.snapshot')) as Record<string, any>
+    expect(snap.docks.every((d: any) => d.pluginId === '@aiwayds/dsh-orchestrator')).toBe(true)
+    expect(snap.docks.every((d: any) => !('onAction' in d.data))).toBe(true)
+
+    expect(
+      await reg.handleRpc('surface.action', {
+        pluginId: '@aiwayds/dsh-orchestrator',
+        kind: 'dock',
+        id: 'status',
+        actionId: 'inspect',
+        payload: { tab: 'tasks' },
+        sessionId: 's-42',
+      }),
+    ).toEqual({ ok: true, result: { actionId: 'inspect', payload: { tab: 'tasks' }, sessionId: 's-42' } })
+
+    expect(
+      await reg.handleRpc('surface.action', {
+        pluginId: '@aiwayds/dsh-orchestrator',
+        kind: 'dock',
+        id: 'global-dock',
+        actionId: 'ping',
+      }),
+    ).toEqual({ ok: true, result: { actionId: 'ping' } })
+
+    scoped.removeDock('status', { sessionId: 's-42' })
+    expect(
+      await reg.handleRpc('surface.action', {
+        pluginId: '@aiwayds/dsh-orchestrator',
+        kind: 'dock',
+        id: 'status',
+        actionId: 'inspect',
+        sessionId: 's-42',
+      }),
+    ).toEqual({ ok: false, error: 'no dock action handler for @aiwayds/dsh-orchestrator/status' })
+
+    reg.dispose()
+  })
 })
 
 describe('discoverProfileUiPlugins (Tier B trust & path-traversal guard)', () => {
