@@ -125,7 +125,7 @@ function provision(fx: ReturnType<typeof fixture>, env: Record<string, string> =
       DSH_OPENTUI_TEST_BRIDGE_DIR: fx.bridge,
       // The stub dsh only implements `plugin add`; pin the host version so the
       // step-1 compatibility gate is exercised without a version-printing host.
-      DSH_OPENTUI_HOST_VERSION: '0.2.2-rc.5',
+      DSH_OPENTUI_HOST_VERSION: '0.3.0-rc.1',
       DSH_STUB_LOG: fx.log,
       PATH: `${fx.bin}:${process.env.PATH ?? ''}`,
       ...env,
@@ -315,7 +315,9 @@ describe('provision-inproc-profile.mjs companion step (spawned, offline)', () =>
 
   test('version mismatch produces ONE summary WARN naming every skipped companion in roster order', () => {
     const fx = fixture()
-    const run = provision(fx, { DSH_STUB_LATEST: '1.0.0' })
+    // 2.0.0 is cross-major for every range in the catalog (now including the
+    // 1.x orchestrator), so all 18 are skipped and named in roster order.
+    const run = provision(fx, { DSH_STUB_LATEST: '2.0.0' })
     expect(run.exitCode).toBe(0)
     const summaryLines = text(run.stderr).split('\n').filter((line) =>
       line.includes('companion(s) skipped (version query failed or outside declared range)'))

@@ -111,6 +111,30 @@ async function captureUntil(setup: Setup, text: string, tries = 30): Promise<str
 	return frame
 }
 
+/** Text inside the confirm panel's own frame, with box-drawing chrome and
+ *  whitespace stripped, so a wrapped message can be compared as one
+ *  contiguous string across line breaks (the parent panel shows through
+ *  outside the confirm box). */
+function visibleText(text: string): string {
+	return text.replace(/[│┃┏┓┗┛━─┌┐└┘]/g, " ").replace(/\s+/g, "")
+}
+
+function confirmBody(frame: string): string {
+	const lines = frame.split("\n")
+	const top = lines.findIndex((line) => /[┏┌][━─]{55,62}[┓┐]/.test(line))
+	if (top < 0) return visibleText(frame)
+	const left = lines[top].search(/[┏┌]/)
+	let bottom = -1
+	for (let index = lines.length - 1; index > top; index -= 1) {
+		if (/[┗└][━─]{55,62}[┛┘]/.test(lines[index]) && lines[index].search(/[┗└]/) === left) {
+			bottom = index
+			break
+		}
+	}
+	const rows = bottom > top ? lines.slice(top, bottom + 1) : lines.slice(top)
+	return rows.map((line) => line.slice(left)).join("").replace(/[│┃┏┓┗┛━─┌┐└┘]/g, "").replace(/\s+/g, "")
+}
+
 describe("plugins-panel pure scroll & detail helpers", () => {
 	test("clampPluginCursor and computePluginScrollWindow bound cleanly", () => {
 		expect(clampPluginCursor(-5, 20)).toBe(0)
@@ -257,6 +281,205 @@ describe("PluginsPanel redesigned panel-kit split modal (ft)", () => {
 			expect(frame).toContain("20/20")
 			expect(frame).toContain("› plugin-20@1.0.0")
 			expect(frame).toContain("README body for plugin-20.")
+		} finally {
+			await setup.dispose()
+		}
+	})
+})
+
+describe("PluginsPanel A-2 panel-internal confirms (parent stays visible)", () => {
+	function makeConfirmSeam(bundles: SeamPluginBundleRow[]) {
+		const calls: string[] = []
+		const seam = {
+			pluginBundles: () => bundles,
+			refreshPluginBundles: async () => {},
+			setPluginBundleEnabled: async (name: string, enabled: boolean) => {
+				calls.push(`toggle:${name}:${enabled}`)
+				const target = bundles.find((b) => b.name === name)
+				if (target) target.enabled = enabled
+				return { target: name, application: "applied" as const }
+			},
+			removePluginBundle: async (name: string) => {
+				calls.push(`remove:${name}`)
+				return { target: name, application: "applied" as const }
+			},
+			inspectPluginSpec: async () => ({
+				status: "accepted" as const,
+				name: "demo-pkg",
+				version: "1.2.3",
+				bundle: true,
+				description: "Demo advisory text",
+			}),
+			installPluginSpec: async (spec: string) => {
+				calls.push(`install:${spec}`)
+				return { target: "demo-pkg", application: "applied" as const }
+			},
+			pluginsManager: {
+				available: () => true,
+				readBundleDetail: async () => ({
+					status: "found" as const,
+					origin: "readme" as const,
+					path: "/README.md",
+					markdown: "# README\n\nbody",
+				}),
+			},
+		} as unknown as SessionSeam
+		return { seam, calls }
+	}
+
+	test("toggle confirm names enable/disable, keeps the plugin list visible, and Esc writes nothing", async () => {
+		const bundles = buildBundles(5)
+		const { seam, calls } = makeConfirmSeam(bundles)
+		const setup = await testRender(() => <Harness seam={seam} />, {
+			width: 110,
+			height: 28,
+			exitOnCtrlC: false,
+		})
+		try {
+			openPluginsPanel()
+			await settle(setup, 8)
+			expect(setup.captureCharFrame()).toContain("› plugin-01@1.0.0")
+
+			// plugin-01 is enabled -> the confirm copy says disable + names it
+			setup.mockInput.pressEnter()
+			await settle(setup, 6)
+			const disableFrame = await captureUntil(setup, "Disable plugin-01?")
+			expect(disableFrame).toContain("Disable plugin-01?")
+			expect(disableFrame).not.toContain("Enable plugin-01?")
+			// B-1: the full message (object, consequence) is visible, not clipped.
+			const disableBody = confirmBody(disableFrame)
+			expect(disableBody).toContain(visibleText("disable bundle: plugin-01"))
+			expect(disableBody).not.toContain(visibleText("enable/disable bundle: plugin-01"))
+			expect(disableBody).toContain(
+				visibleText("Persists the choice and tries a live apply; a restart may still be required."),
+			)
+			// parent panel stays in the render tree behind the confirm layer
+			expect(disableFrame).toContain("› plugin-01@1.0.0")
+			setup.mockInput.pressEscape()
+			await settle(setup, 6)
+			expect(calls).toHaveLength(0)
+
+			// plugin-02 is off -> the confirm copy says enable + names it
+			setup.mockInput.pressArrow("down")
+			await settle(setup, 6)
+			setup.mockInput.pressEnter()
+			await settle(setup, 6)
+			const enableFrame = await captureUntil(setup, "Enable plugin-02?")
+			expect(enableFrame).toContain("Enable plugin-02?")
+			expect(enableFrame).not.toContain("Disable plugin-02?")
+			const enableBody = confirmBody(enableFrame)
+			expect(enableBody).toContain(visibleText("enable bundle: plugin-02"))
+			expect(enableBody).not.toContain(visibleText("enable/disable bundle: plugin-02"))
+			expect(enableBody).toContain(
+				visibleText("Persists the choice and tries a live apply; a restart may still be required."),
+			)
+			expect(enableFrame).toContain("› plugin-02@1.0.0")
+			setup.mockInput.pressEscape()
+			await settle(setup, 6)
+			expect(calls).toHaveLength(0)
+		} finally {
+			await setup.dispose()
+		}
+	})
+
+	test("uninstall confirm stays on the panel stack with the list visible; Esc writes nothing", async () => {
+		const bundles = buildBundles(5)
+		const { seam, calls } = makeConfirmSeam(bundles)
+		const setup = await testRender(() => <Harness seam={seam} />, {
+			width: 110,
+			height: 28,
+			exitOnCtrlC: false,
+		})
+		try {
+			openPluginsPanel()
+			await settle(setup, 8)
+			setup.mockInput.pressArrow("down") // plugin-02 (removable)
+			await settle(setup, 6)
+			setup.mockInput.pressKey("d")
+			await settle(setup, 6)
+			const frame = await captureUntil(setup, "Uninstall plugin-02?")
+			expect(frame).toContain("Uninstall plugin-02?")
+			const body = confirmBody(frame)
+			expect(body).toContain(visibleText("uninstall bundle: plugin-02"))
+			expect(body).toContain(
+				visibleText("Removes the package from this profile. Its plugins stop at the change or the next host start."),
+			)
+			expect(body).toContain(visibleText("Preflight: remove plugin-02@1.0.0 from this profile"))
+			expect(frame).toContain("› plugin-02@1.0.0")
+			setup.mockInput.pressEscape()
+			await settle(setup, 6)
+			expect(calls).toHaveLength(0)
+		} finally {
+			await setup.dispose()
+		}
+	})
+
+	test("install confirm stays on the panel stack with the list visible; Esc writes nothing", async () => {
+		const bundles = buildBundles(5)
+		const { seam, calls } = makeConfirmSeam(bundles)
+		const setup = await testRender(() => <Harness seam={seam} />, {
+			width: 110,
+			height: 28,
+			exitOnCtrlC: false,
+		})
+		try {
+			openPluginsPanel()
+			await settle(setup, 8)
+			setup.mockInput.pressKey("i")
+			await settle(setup, 4)
+			await setup.mockInput.typeText("demo-pkg")
+			await settle(setup, 4)
+			setup.mockInput.pressEnter()
+			const frame = await captureUntil(setup, "Install plugin?")
+			expect(frame).toContain("Install plugin?")
+			expect(frame).toContain("demo-pkg@1.2.3")
+			const body = confirmBody(frame)
+			expect(body).toContain(visibleText("install plugin: demo-pkg@1.2.3"))
+			expect(body).toContain(
+				visibleText("Installs the package into this profile and enables its bundle."),
+			)
+			expect(body).toContain(visibleText("Preflight: install demo-pkg@1.2.3"))
+			expect(body).toContain(visibleText("Demo advisory text"))
+			expect(frame).toContain("› plugin-01@1.0.0")
+			setup.mockInput.pressEscape()
+			await settle(setup, 6)
+			expect(calls).toHaveLength(0)
+		} finally {
+			await setup.dispose()
+		}
+	})
+
+	test("80x24 keeps the plugin confirm buttons on screen and the install message complete", async () => {
+		const bundles = buildBundles(5)
+		const { seam, calls } = makeConfirmSeam(bundles)
+		const setup = await testRender(() => <Harness seam={seam} />, {
+			width: 80,
+			height: 24,
+			exitOnCtrlC: false,
+		})
+		try {
+			openPluginsPanel()
+			await settle(setup, 8)
+			setup.mockInput.pressKey("i")
+			await settle(setup, 4)
+			await setup.mockInput.typeText("demo-pkg")
+			await settle(setup, 4)
+			setup.mockInput.pressEnter()
+			const frame = await captureUntil(setup, "Install plugin?")
+			// message is complete (consequence, Preflight, description) at 80x24
+			const body = confirmBody(frame)
+			expect(body).toContain(
+				visibleText("Installs the package into this profile and enables its bundle."),
+			)
+			expect(body).toContain(visibleText("Preflight: install demo-pkg@1.2.3"))
+			expect(body).toContain(visibleText("Demo advisory text"))
+			// the button row and its frame stay inside the 80x24 screen
+			expect(frame).toContain("Cancel")
+			expect(frame).toContain("Install")
+			expect(frame.replace(/\n$/, "").split("\n").length).toBe(24)
+			setup.mockInput.pressEscape()
+			await settle(setup, 6)
+			expect(calls).toHaveLength(0)
 		} finally {
 			await setup.dispose()
 		}

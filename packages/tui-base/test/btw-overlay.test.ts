@@ -25,17 +25,19 @@ const tick = () => new Promise((r) => setTimeout(r, 0))
 
 function fakeDialog() {
 	const log: string[] = []
+	const options: unknown[] = []
 	let onClose: (() => void) | undefined
 	const dialog: BtwDialogHost = {
-		replace(_input, close) {
+		replace(_input, close, opts) {
 			log.push("replace")
+			options.push(opts)
 			onClose = close
 		},
 		clear() {
 			log.push("clear")
 		},
 	}
-	return { dialog, log, esc: () => onClose?.() }
+	return { dialog, log, options, esc: () => onClose?.() }
 }
 
 describe("BtwController", () => {
@@ -160,6 +162,19 @@ describe("createBtwOpener", () => {
 		d.log.length = 0
 		expect(open("q2")).toBe("full")
 		expect(d.log).toEqual([])
+	})
+
+	test("both /btw dialog forms replace with backdrop: none (panel and input prompt)", () => {
+		const fake = deferredAsk()
+		const panelBtw = new BtwController({ ask: fake.ask, snapshot: async () => [] })
+		const panel = fakeDialog()
+		createBtwOpener({ controller: panelBtw, dialog: panel.dialog })("why?")
+		expect(panel.options).toEqual([{ backdrop: "none" }])
+
+		const inputBtw = new BtwController({ ask: fake.ask, snapshot: async () => [] })
+		const input = fakeDialog()
+		createBtwOpener({ controller: inputBtw, dialog: input.dialog })("")
+		expect(input.options).toEqual([{ backdrop: "none" }])
 	})
 })
 

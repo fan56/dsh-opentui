@@ -47,9 +47,9 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  ACTIVE_PROFILE, bootIdle, childRowVisible, decideApprovalKey, frameHasAll,
+  ACTIVE_PROFILE, bootIdle, decideApprovalKey, frameHasAll,
   hasHardStopMarker, hasPaneContent, isApprovalCard, makeCleanup, stripAnsi,
-  transcriptLineVisible,
+  subagentsPanelRowVisible, transcriptLineVisible,
 } from './r6-harness-lib.mjs'
 import { run029ProtocolChecks } from './r6-029-lib.mjs'
 
@@ -249,12 +249,17 @@ function catalogSummary(): Record<string, unknown> {
   }
 }
 
-/** Persist every exit path's evidence: frames, real journal summary, catalog. */
-function persistDiagnostics(label: string) {
+/** Persist captured screen frames (both the success and failure paths). */
+function persistFrames(label: string) {
   try {
     writeFileSync(FRAMES_LOG,
       `diagnostic=${label}\n` + capturedFrames.map((f, i) => `--- frame#${i} ---\n${f}`).join('\n') + '\n')
   } catch { /* best effort */ }
+}
+
+/** Persist every exit path's evidence: frames, real journal summary, catalog. */
+function persistDiagnostics(label: string) {
+  persistFrames(label)
   let rows: JRow[] = []
   try { rows = readJournalRows() } catch { /* best effort */ }
   const errors = scanToolErrors(rows)
@@ -564,7 +569,7 @@ failOnApprovalRejections('Ctrl+G panel')
 
 // --- 4. Ctrl+G while child runs -> panel row -> transcript layer -----------
 sendKeys('C-g')
-const panel = await waitFor((o) => childRowVisible(o, CHILD_LABEL), 25_000, 300)
+const panel = await waitFor((o) => subagentsPanelRowVisible(o, CHILD_LABEL), 25_000, 300)
 check('029-UI Ctrl+G opens subagents panel with the running child row',
   panel.ok, `${CHILD_LABEL} row`, stripAnsi(panel.out).split('\n').filter((l) => l.toLowerCase().includes('r6-029')).slice(0, 2))
 if (!panel.ok) blocked('Ctrl+G panel did not paint the running child row; UI transcript coverage unreachable')
@@ -591,10 +596,16 @@ check('029-UI third tool-output line preserved on the real pane',
 // FAIL with diagnostics, not a cue to retry.
 const ESC_LAYER_WAIT_MS = 10_000
 // TOOL_L1 is painted only on the transcript layer (asserted above); the
-// child row is the list layer. Both predicates are locale-independent.
+// panel list row is the list layer. `subagentsPanelRowVisible` is list-row
+// specific (cursor/indent + status glyph + label + 轮次/rounds N), so it
+// stays false on the transcript header (`<label> · 状态 · 轮次 N`) and the
+// dock line (`└─ <label> · <Xs> · round N …`); a transcript layer whose
+// TOOL_L1 scrolled out of view still cannot satisfy listLayerReached.
 const transcriptClosed = (frame: string) => !transcriptLineVisible(frame, TOOL_L1)
-const listLayerReached = (frame: string) => transcriptClosed(frame) && childRowVisible(frame, CHILD_LABEL)
-const panelClosed = (frame: string) => transcriptClosed(frame) && !childRowVisible(frame, CHILD_LABEL)
+const listLayerReached = (frame: string) =>
+  transcriptClosed(frame) && subagentsPanelRowVisible(frame, CHILD_LABEL)
+const panelClosed = (frame: string) =>
+  transcriptClosed(frame) && !subagentsPanelRowVisible(frame, CHILD_LABEL)
 
 sendKeys('Escape')
 const backToList = await waitFor(listLayerReached, ESC_LAYER_WAIT_MS, 200)
@@ -646,10 +657,19 @@ check('029-UI child yielded to wrap-up and the parent received its final result'
   settled.ok, `${WRAP_DONE} / ${PARENT_DONE}`,
   stripAnsi(settled.out).split('\n').filter((l) => l.includes('E2E-029-')).slice(-4))
 
+// The WRAP_DONE prefix paints while the child's wrap-up reply is still
+// streaming, so `settled` can return before the parent has received the
+// child's result and issued its final request. Wait — bounded, same 60s
+// budget as the other post-wrap-up waits — for the mock to log that parent
+// request instead of reading the log once right after `settled` (which
+// raced: cleanup then killed the mock mid-stream and the parent saw an
+// aborted subagent).
+const FINALIZE_WAIT_MS = 60_000
+const finalReached = await waitMock(() => mockOutput.includes('phase=029-final'), FINALIZE_WAIT_MS, 200)
+
 // One composite assertion so a wrap-up can never be reported as covered while
 // approval blocked it: round===cap AND child settled AND parent finalized AND
 // no approval rejection anywhere in the real journal.
-const finalReached = mockOutput.includes('phase=029-final')
 const wrapApprovalHits = scanApprovalRejections(readJournalRows())
 check(`029-UI wrap-up verified unblocked: round===cap (${capLabel()}) + child settled + parent finalized`,
   wrapped && lastLoopRound === CAP && finalReached && settled.ok && wrapApprovalHits.length === 0,
@@ -677,6 +697,10 @@ const audit = [
   `scratch-home-only=true real-home-touched=false approval-gate=off(scratch) ${SHIPPED_MAX_ROUNDS}-round-ui-run=${lastLoopRound === SHIPPED_MAX_ROUNDS}`,
 ].join('\n') + '\n'
 writeFileSync(AUDIT_LOG, audit)
+
+// Persist the captured frames on the success path too (previously only
+// failure/blocked exits wrote 22-r6-029-frames.log).
+persistFrames(failures === 0 ? 'complete' : 'assertion-failure')
 
 cleanup()
 flush()

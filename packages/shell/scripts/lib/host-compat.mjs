@@ -11,7 +11,7 @@
  *
  * No `semver` import: the shipped provision script runs under plain Node in a
  * published package with no workspace node_modules. The comparison below
- * mirrors `semver.satisfies(v, '>=0.2.2-rc.3 <0.3.0', { includePrerelease: true })`
+ * mirrors `semver.satisfies(v, '>=0.3.0-rc.1 <0.4.0', { includePrerelease: true })`
  * for the canonical versions this project deals with (numeric core + dotted
  * prerelease identifiers).
  */
@@ -23,13 +23,15 @@ import { join } from 'node:path'
 export const HOST_PEER_NAME = '@deepseek-ai/dsh-base'
 
 /**
- * Supported host window. rc.3 is the floor the bridge was built against; the
- * rc.3 -> rc.4 surface the bridge consumes is byte-identical (dsh-base and the
- * service packages' `lib/types/index.d.ts` diffs are empty — see the commit
- * message). The <0.3.0 cap turns a future major bump into a loud provisioning
- * failure instead of a silent plugin skip.
+ * Supported host window. 0.3.0-rc.1 is the floor this bridge was adapted to;
+ * the <0.4.0 cap turns a future minor bump into a loud provisioning failure
+ * instead of a silent plugin skip. The 0.2.x line is deliberately NOT in the
+ * window any more: 0.3.0 moved `ctx.sessions` (SessionStore) out of
+ * `@deepseek-ai/dsh-session` into `@deepseek-ai/dsh-session-store` and
+ * replaced `store.create` / `Session.create` with the
+ * `prepare` -> `enter` -> `announce` seam, so the bridge cannot run on 0.2.x.
  */
-export const HOST_PEER_RANGE = '>=0.2.2-rc.3 <0.3.0'
+export const HOST_PEER_RANGE = '>=0.3.0-rc.1 <0.4.0'
 
 /** Host-owned file that carries exact version exemptions (profile-local). */
 export const COMPATIBILITY_FILENAME = 'compatibility.json'
@@ -100,13 +102,13 @@ export function compareVersions(left, right) {
 }
 
 /** The floor and cap of HOST_PEER_RANGE, kept literal here and pinned by tests. */
-export const SUPPORTED_FLOOR = '0.2.2-rc.3'
-export const SUPPORTED_CAP = '0.3.0'
+export const SUPPORTED_FLOOR = '0.3.0-rc.1'
+export const SUPPORTED_CAP = '0.4.0'
 
 /**
  * Whether `version` is inside the supported host window. Mirrors the host's
  * `semver.satisfies(version, HOST_PEER_RANGE, { includePrerelease: true })`,
- * so 0.3.0-rc.1 is still inside and 0.3.0 (and 0.2.2-rc.2) are outside.
+ * so 0.3.0-rc.2 is inside while 0.3.0-rc.0 and the whole 0.2.x line are outside.
  */
 export function isHostVersionSupported(version) {
   if (parseVersion(version) === null) return false

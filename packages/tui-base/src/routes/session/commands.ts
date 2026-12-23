@@ -34,6 +34,7 @@ import {
 import { formatSessionInfoPanel, sessionInfoRows } from "./session-info"
 import {
 	formatGoalStatus,
+	goalsConfirmObjectiveLine,
 	goalsConfirmOptions,
 	goalsConfirmTitle,
 	goalsUnknownOp,
@@ -68,6 +69,9 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { dirname } from "node:path"
 import { exportTargetPath, journalToJSONL } from "./export"
 import {
+	buildPruneConfirmPreview,
+	buildPurgeConfirmPreview,
+	buildRestoreConfirmPreview,
 	formatPrunePlanRows,
 	formatPurgePrepareRows,
 	formatRestoreListRows,
@@ -115,6 +119,12 @@ export {
 	formatPrunePlanRows,
 	formatPurgePrepareRows,
 	formatRestoreListRows,
+	buildPruneConfirmPreview,
+	buildPurgeConfirmPreview,
+	buildRestoreConfirmPreview,
+	confirmMaxItems,
+	confirmInnerWidth,
+	wrappedLineCount,
 } from "./command-families/prune"
 
 export { presetNextRow, findPresetRow, presetLabelFor } from "./command-families/preset"
@@ -242,6 +252,27 @@ export interface PickOneExtras {
 	focusCurrent?: boolean
 }
 
+/**
+ * Optional prompt-text dialog options. `size`/`tone` map to the Dialog frame;
+ * `details` is a pure data preview rendered above the input (confirmation
+ * dialogs carry their own candidate list under the opaque backdrop).
+ */
+export interface PromptTextOptions {
+	placeholder?: string
+	mask?: boolean
+	initial?: string
+	size?: "medium" | "large" | "xlarge"
+	tone?: "accent" | "warning"
+	details?: import("../../ui/dialog-prompt").DialogPromptDetails
+}
+
+/** Terminal rows/cols for dialog preview budgeting (non-TTY falls back). */
+function terminalMetrics(): { rows: number; cols: number } {
+	const rows = typeof process !== "undefined" && process.stdout?.rows ? process.stdout.rows : 40
+	const cols = typeof process !== "undefined" && process.stdout?.columns ? process.stdout.columns : 120
+	return { rows, cols }
+}
+
 /** Host-side effects a command may ask for; the page owns each hook. */
 export interface SlashCommandContext {
 	seam: SessionSeam
@@ -269,7 +300,7 @@ export interface SlashCommandContext {
 	 */
 	pickOne(
 		title: string,
-		options: { title: string; value: string; description?: string }[],
+		options: { title: string; value: string; description?: string; details?: string[] }[],
 		headerLine?: string,
 		/** α skin layer: marks the active row with the vendored `●` current
 		 * marker; the selection stays on row 0 unless `extras.focusCurrent`
@@ -285,10 +316,7 @@ export interface SlashCommandContext {
 	 * the transcript and every persisted surface (the title carries the
 	 * masked note; the textarea itself paints plaintext).
 	 */
-	promptText?(
-		title: string,
-		opts?: { placeholder?: string; mask?: boolean; initial?: string },
-	): Promise<string | undefined>
+	promptText?(title: string, opts?: PromptTextOptions): Promise<string | undefined>
 	/**
 	 * Open the /btw side-question overlay (feature batch F3). Optional: an
 	 * entry without the overlay host gets the "unavailable" notice.
@@ -707,14 +735,14 @@ export function coreCommands(): SlashCommand[] {
 						return
 					}
 					// 025-w2-4 — real provider directory first, static catalog fallback.
-					const { entries, degraded } = await resolveLoginCatalog(ctx.seam, ctx.say)
+					const { entries, degraded, warning } = await resolveLoginCatalog(ctx.seam, ctx.say)
 					if (degraded) ctx.say(t("command.login.directoryDegraded"))
 					const entry = entries.find((e) => e.id === arg)
 					if (!entry) {
 						ctx.say(t("command.login.unknownProvider", { provider: arg }))
 						return
 					}
-					await commitCatalogLogin(ctx, face, entry)
+					await commitCatalogLogin(ctx, face, entry, warning)
 					return
 				}
 				// D8 — bare /login opens the THREE-entrance picker first. The old flat
@@ -1039,8 +1067,30 @@ export function coreCommands(): SlashCommand[] {
 					ctx.say(t("command.goals.aborted"))
 					return
 				}
+				// A-3: carry the goal text into the confirm picker (the opaque
+				// backdrop hides the transcript). create/edit show the objective
+				// about to be saved; the other ops show the current goal's.
+				let confirmObjective: string | undefined = op.kind === "create" || op.kind === "edit" ? objective : undefined
+				// Bridge #goalsRequest calls #ensureSession() when no current session
+				// is bound, so a preview read on an unbound client would create/bind a
+				// session just to show the confirm. Only pre-read when the seam reports
+				// an already-bound session id (legacy/test seams without the method
+				// keep the old preview behavior).
+				const currentSessionId =
+					typeof ctx.seam.currentSessionId === "function" ? ctx.seam.currentSessionId() : undefined
+				const canPreReadGoal =
+					typeof ctx.seam.currentSessionId !== "function" ||
+					(typeof currentSessionId === "string" && currentSessionId !== "")
+				if (op.kind !== "create" && op.kind !== "edit" && canPreReadGoal) {
+					try {
+						confirmObjective = (await goals.status())?.objective
+					} catch {
+						confirmObjective = undefined
+					}
+				}
+				const confirmLine = goalsConfirmObjectiveLine(op, confirmObjective)
 				const confirmed = ctx.pickOne
-					? (await ctx.pickOne(goalsConfirmTitle(op), goalsConfirmOptions())) === "yes"
+					? (await ctx.pickOne(goalsConfirmTitle(op), goalsConfirmOptions(), confirmLine)) === "yes"
 					: false
 				if (!confirmed) {
 					ctx.say(t("command.goals.aborted"))
@@ -1526,11 +1576,11 @@ export function coreCommands(): SlashCommand[] {
 				let target: SeamPresetRow | undefined
 				if (arg === "") {
 					const picked = await ctx.pickOne(
-						"Select agent preset",
+						t("command.preset.pickTitle"),
 						rows.map((row) => ({
 							title: row.name,
 							value: row.id,
-							description: row.id === currentId ? "current" : row.description,
+							description: row.id === currentId ? t("command.preset.current") : row.description,
 						})),
 					)
 					if (!picked || picked === currentId) return
@@ -1554,10 +1604,13 @@ export function coreCommands(): SlashCommand[] {
 				}
 				if (!target) return
 				if (ctx.seam.status().sessionAttached) {
-					const verdict = await ctx.pickOne(`Switch preset to ${target.name}?`, [
-						{ title: `Switch to ${target.name}`, value: "switch" },
-						{ title: "Cancel", value: "cancel" },
-					])
+					const verdict = await ctx.pickOne(
+						t("command.preset.confirmTitle", { name: target.name }),
+						[
+							{ title: t("command.preset.confirmSwitch", { name: target.name }), value: "switch" },
+							{ title: t("command.preset.confirmCancel"), value: "cancel" },
+						],
+					)
 					if (verdict !== "switch") return
 				}
 				if (!(await face.select(target.id))) {
@@ -1760,13 +1813,17 @@ export function coreCommands(): SlashCommand[] {
 					// Sizes are a display-only read of the already-wired session
 					// list; an unavailable list leaves the byte count unknown.
 					const sizeById = new Map<string, number>()
+					const titleById = new Map<string, string>()
 					try {
 						for (const row of await ctx.seam.listSessions(10_000)) {
 							if (typeof row.sizeBytes === "number" && Number.isFinite(row.sizeBytes)) {
 								sizeById.set(row.id, row.sizeBytes)
 							}
+							if (typeof row.title === "string" && row.title.trim() !== "") {
+								titleById.set(row.id, row.title)
+							}
 						}
-					} catch { /* bytes unknown; counts/ages still print */ }
+					} catch { /* bytes/titles unknown; counts/ages still print */ }
 					for (const line of formatPrunePlanRows(plan, sizeById)) ctx.say(line)
 					if (plan.counts.prune === 0) {
 						ctx.say(t("command.prune.nothingToApply"))
@@ -1780,8 +1837,12 @@ export function coreCommands(): SlashCommand[] {
 						ctx.say(t("command.prune.stalePlan"))
 						return
 					}
+					const term = terminalMetrics()
 					const answer = await ctx.promptText(t("command.prune.confirmTitle"), {
 						placeholder: t("command.prune.confirmPlaceholder"),
+						size: "large",
+						tone: "warning",
+						details: buildPruneConfirmPreview(plan, sizeById, titleById, term.rows, term.cols),
 					})
 					if (answer?.trim() !== "prune") {
 						ctx.say(t("command.prune.cancelled"))
@@ -1830,8 +1891,12 @@ export function coreCommands(): SlashCommand[] {
 						ctx.say(t("command.prunePurge.promptUnavailable"))
 						return
 					}
+					const term = terminalMetrics()
 					const answer = await ctx.promptText(t("command.prunePurge.confirmTitle"), {
 						placeholder: t("command.prunePurge.confirmPlaceholder"),
+						size: "large",
+						tone: "warning",
+						details: buildPurgeConfirmPreview(prepared, term.rows, term.cols),
 					})
 					if (answer?.trim() !== "purge") {
 						ctx.say(t("command.prunePurge.cancelled"))
@@ -1878,14 +1943,11 @@ export function coreCommands(): SlashCommand[] {
 							ctx.say(t("command.pruneRestore.promptUnavailable"))
 							return
 						}
+						const preview = buildRestoreConfirmPreview(list)
 						const picked = await ctx.pickOne(
 							t("command.pruneRestore.pickTitle"),
-							list.entries.map((entry) => ({
-								title: entry.id,
-								value: entry.id,
-								description: new Date(entry.movedAt).toISOString(),
-							})),
-							t("command.pruneRestore.pickHeader"),
+							preview.options,
+							preview.headerLine,
 						)
 						if (picked === undefined) {
 							ctx.say(t("command.pruneRestore.cancelled"))

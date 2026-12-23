@@ -21,9 +21,10 @@
  *   remote-subagents.ts #foldChildEvent). Re-read per ~500ms tick while the
  *   layer is top, following the tail like tui-pi's follow:'end'; an explicit
  *   scroll-up detaches, reaching the bottom re-attaches. Enter opens the
- *   steer prompt (the picker's DialogPrompt shape; the text rides
- *   seam.steerChild — the registered steerChild face, NOT a re-implementation
- *   of the subagents/prompt wire). `x` twice within the double-press window
+ *   steer layer (a panel-kit layer above this transcript, so the transcript
+ *   stays visible while typing; the text rides seam.steerChild — the
+ *   registered steerChild face, NOT a re-implementation of the subagents/prompt
+ *   wire). `x` twice within the double-press window
  *   interrupts a RUNNING child (seam.interruptChild — the
  *   subagents/interruptByParent RPC); a settled child reports that there is
  *   nothing left to stop. esc pops back to the list layer.
@@ -36,10 +37,12 @@
  * Open state rides the module bridge signal (the /plugins panel law); the
  * sidebar priority-10 Esc layer yields on subagentsViewerOpen.
  */
-import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js"
+import type { InputRenderable } from "@opentui/core"
 import {
 	PanelActions,
 	PanelBody,
+	useControlKeys,
 	usePanelTheme,
 	usePanels,
 	type PanelHandle,
@@ -47,7 +50,6 @@ import {
 import { Keymap } from "../../context/keymap"
 import { t } from "../../i18n"
 import { useDialog } from "../../ui/dialog"
-import { DialogPrompt } from "../../ui/dialog-prompt"
 import { useThemeOptional } from "../../context/theme"
 import { Locale } from "../../util/locale"
 import { clipToWidth } from "./tool-summarize"
@@ -265,6 +267,8 @@ export function SubagentsViewer(props: {
 	const [tick, setTick] = createSignal(0)
 	const [scrollOffset, setScrollOffset] = createSignal(0)
 	const [status, setStatus] = createSignal<string | undefined>(undefined)
+	const [steerHandle, setSteerHandle] = createSignal<PanelHandle | undefined>(undefined)
+	const [steerText, setSteerText] = createSignal("")
 	let handle: PanelHandle | undefined
 	/**
 	 * The transcript layer's handle. Reactive: the transcript key layer is
@@ -421,11 +425,14 @@ export function SubagentsViewer(props: {
 		startTicking()
 	}
 
-	/** Enter on the transcript: the steer prompt (the picker's DialogPrompt). */
+	/** Enter on the transcript: the steer prompt, as a second panel-kit layer
+	 *  so the transcript underneath stays visible (dimmed, not covered by the
+	 *  opaque full-screen Dialog backdrop). */
 	function openSteer() {
 		const view = browsing()
 		const id = browsingId()
 		if (view === undefined || id === undefined) return
+		if (steerHandle() !== undefined) return
 		if (view.mode === "external" || view.noTranscript === true) {
 			flash(t("panel.subagents.status.steerExternal"))
 			return
@@ -439,20 +446,62 @@ export function SubagentsViewer(props: {
 			return
 		}
 		const agent = Locale.titlecase(view.label)
-		dialog.replace(() => (
-			<DialogPrompt
-				title={t("panel.subagents.dialog.steerTitle", { name: agent })}
-				placeholder={t("panel.subagents.dialog.steerPlaceholder")}
-				onConfirm={(value) => {
-					const text = value.trim()
-					dialog.clear()
-					if (!text) return
-					const sent = props.seam.steerChild!(id, text)
-					flash(steerEchoText(sent, view.label))
-				}}
-				onCancel={() => dialog.clear()}
-			/>
-		))
+		setSteerText("")
+		setSteerHandle(
+			panels.open(() => renderSteer(id, view), {
+				id: `subagents-steer-${++sequence}`,
+				title: t("panel.subagents.dialog.steerTitle", { name: agent }),
+				size: "medium",
+				onClose: () => setSteerHandle(undefined),
+			}),
+		)
+	}
+
+	/** Submit (or dismiss) the steer layer: trim, close it, then send if non-empty. */
+	function submitSteer(id: string, view: SeamSubagentView) {
+		const text = steerText().trim()
+		steerHandle()?.close()
+		if (!text) return
+		const sent = props.seam.steerChild!(id, text)
+		flash(steerEchoText(sent, view.label))
+	}
+
+	function renderSteer(id: string, view: SeamSubagentView) {
+		const muted = theme?.text.muted ?? kitTheme().text.muted
+		const accent = kitTheme().text.accent ?? muted
+		const registerKeys = useControlKeys()
+		onMount(() => {
+			const dispose = registerKeys({
+				enter: () => {
+					submitSteer(id, view)
+					return true
+				},
+			})
+			if (typeof dispose === "function") onCleanup(dispose)
+		})
+		return (
+			<box flexDirection="column" flexGrow={1}>
+				<PanelBody>
+					<box flexDirection="row" gap={1} height={1} flexShrink={0}>
+						<text fg={accent} wrapMode="none">
+							›
+						</text>
+						<input
+							flexGrow={1}
+							value={steerText()}
+							placeholder={t("panel.subagents.dialog.steerPlaceholder")}
+							onInput={(value: string) => setSteerText(value)}
+							ref={(renderable: InputRenderable) => {
+								setTimeout(() => {
+									if (!renderable.isDestroyed) renderable.focus()
+								}, 1)
+							}}
+						/>
+					</box>
+				</PanelBody>
+				<PanelActions hint={t("panel.subagents.hint.steerPrompt")} />
+			</box>
+		)
 	}
 
 	/** `x` on the transcript: a deliberate double press stops the child. */

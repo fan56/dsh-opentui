@@ -36,6 +36,7 @@ import { existsSync } from "node:fs"
 import { lstat, mkdir, readFile, readdir, realpath, symlink, unlink } from "node:fs/promises"
 import { join, sep } from "node:path"
 import { t } from "../../i18n"
+import { truncateWidth } from "../../util/locale"
 import { parseFrontmatter } from "./skills-source"
 
 /** One row of the /skills manager: a public skill and its installed flag. */
@@ -343,4 +344,81 @@ export async function ensureCuratedDir(curatedDir: string): Promise<void> {
 	} catch {
 		// Directory exists or could not be created — the apply reports it.
 	}
+}
+
+
+/** Maximum pending skill rows shown in the discard confirm (A-3). */
+export const SKILLS_DISCARD_MAX_ROWS = 6
+/** Confirm frame overhead outside the message (matches panel-kit confirm). */
+export const SKILLS_DISCARD_FRAME_OVERHEAD = 10
+export const SKILLS_DISCARD_MIN_HEIGHT = 12
+
+/** Display width available to the confirm message in a medium panel frame. */
+export function discardConfirmMessageWidth(termCols: number): number {
+	const cols = Number.isFinite(termCols) && termCols > 0 ? Math.floor(termCols) : 120
+	const frameWidth = Math.max(1, Math.min(60, cols - 2))
+	return Math.max(1, frameWidth - 4)
+}
+
+/** Message lines available inside the frame for a terminal height. */
+export function discardConfirmLineBudget(termRows: number): number {
+	const rows = Number.isFinite(termRows) && termRows > 0 ? Math.floor(termRows) : 40
+	const maxHeight = Math.max(3, rows - 4)
+	return Math.max(1, maxHeight - SKILLS_DISCARD_FRAME_OVERHEAD)
+}
+
+/** Skill rows that fit while reserving the base sentence and the "N more" row. */
+export function discardConfirmRowLimit(termRows: number): number {
+	return Math.max(1, discardConfirmLineBudget(termRows) - 2)
+}
+
+/** Frame height needed for `lineCount` message lines, capped by terminal height. */
+export function discardConfirmFrameHeight(lineCount: number, termRows: number): number {
+	const rows = Number.isFinite(termRows) && termRows > 0 ? Math.floor(termRows) : 40
+	const maxHeight = Math.max(3, rows - 4)
+	const lines = Math.max(1, Math.floor(lineCount))
+	const desired = SKILLS_DISCARD_FRAME_OVERHEAD + lines
+	return Math.max(Math.min(SKILLS_DISCARD_MIN_HEIGHT, maxHeight), Math.min(desired, maxHeight))
+}
+
+function fitConfirmLine(line: string, maxWidth: number | undefined): string {
+	const collapsed = line.replace(/\s+/g, " ").trim()
+	if (maxWidth === undefined || !Number.isFinite(maxWidth) || maxWidth <= 0) return collapsed
+	return truncateWidth(collapsed, Math.floor(maxWidth))
+}
+
+/**
+ * Discard-confirm body lines for the pending install/uninstall batch: one
+ * `action: name` line per pending skill, capped with an "N more" line. Long
+ * names and lines are truncated by DISPLAY width (truncateWidth, so CJK/emoji
+ * stay aligned) and the row cap is driven by the terminal height in callers.
+ */
+export function formatPendingSkillChanges(
+	pending: ReadonlyMap<string, boolean>,
+	opts: { maxRows?: number; maxWidth?: number } = {},
+): string[] {
+	const entries = [...pending.entries()]
+	const limit = Math.max(1, Math.floor(opts.maxRows ?? SKILLS_DISCARD_MAX_ROWS))
+	const lines = entries.slice(0, limit).map(([name, install]) => {
+		const action = install ? t("panel.skills.dialog.pendingInstall") : t("panel.skills.dialog.pendingUninstall")
+		return fitConfirmLine(
+			t("panel.skills.dialog.pendingLine", { action, name: name.replace(/\s+/g, " ").trim() }),
+			opts.maxWidth,
+		)
+	})
+	if (entries.length > limit) {
+		lines.push(
+			fitConfirmLine(t("panel.skills.dialog.pendingMore", { count: String(entries.length - limit) }), opts.maxWidth),
+		)
+	}
+	return lines
+}
+
+/** Full discard-confirm message: the base sentence plus the pending skill names. */
+export function buildSkillsDiscardMessage(
+	pending: ReadonlyMap<string, boolean>,
+	opts: { maxRows?: number; maxWidth?: number } = {},
+): string {
+	const base = fitConfirmLine(t("panel.skills.dialog.discardMessage"), opts.maxWidth)
+	return [base, ...formatPendingSkillChanges(pending, opts)].join("\n")
 }

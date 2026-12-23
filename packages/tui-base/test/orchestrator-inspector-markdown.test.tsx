@@ -255,23 +255,27 @@ describe("Orchestrator inspector markdown rendering", () => {
 		)
 		try {
 			openOrchestratorInspector()
-			const settle = async (rounds: number) => {
-				for (let i = 0; i < rounds; i += 1) {
-					await new Promise((resolve) => setTimeout(resolve, 10))
+			// Bounded poll (10 ms × 300 ≈ 3 s): commit a frame, then check the
+			// exact condition the following assertion requires. Replaces the
+			// fixed 8/6/2-round settles that lost the race on loaded CI hosts.
+			const pollUntil = async (condition: () => boolean, tries = 300) => {
+				for (let i = 0; i < tries; i += 1) {
+					await new Promise((resolveTick) => setTimeout(resolveTick, 10))
 					await setup.renderOnce()
+					if (condition()) return
 				}
 			}
-			await settle(8)
+			await pollUntil(() => fromStylesCalls >= 1)
 			const callsAfterOpen = fromStylesCalls
 			expect(callsAfterOpen).toBe(1)
 
 			setup.mockInput.pressKey("G", { shift: true })
-			await settle(6)
+			await pollUntil(() => setup.captureCharFrame().includes("FINAL_MARKER_999"))
 			expect(setup.captureCharFrame()).toContain("FINAL_MARKER_999")
 
 			for (let i = 1; i <= 4; i += 1) {
 				setTick(i)
-				await settle(2)
+				await pollUntil(() => setup.captureCharFrame().includes("FINAL_MARKER_999"))
 			}
 			expect(fromStylesCalls).toBe(callsAfterOpen)
 			expect(await frameUntil(setup, "FINAL_MARKER_999")).toContain("FINAL_MARKER_999")

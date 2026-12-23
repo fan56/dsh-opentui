@@ -168,3 +168,148 @@ describe("S1 /model — createCapHostInvoke model arms", () => {
     )
   })
 })
+
+describe("S1 /model — dsh 0.3.0-rc.1 modelController & in-process dsh-base fallback", () => {
+  function ctxWithServices(services: Record<string, unknown>): never {
+    return {
+      get: (key: string) => services[key],
+    } as never
+  }
+
+  test("modelController.catalog and initializeDefaultModel work when sessionController lacks them (0.3.0-rc.1)", async () => {
+    let initCalls = 0
+    const rc1SessionController = {
+      list: async () => ({ items: [] }),
+      selectModel: async (r: Record<string, unknown>) => ({ selected: { provider: r.provider, model: r.model } }),
+    }
+    const modelController = {
+      catalog: async () => CATALOG,
+      initializeDefaultModel: async () => { initCalls += 1 },
+    }
+
+    for (const services of [
+      { sessionController: rc1SessionController, modelController },
+      { modelController },
+    ]) {
+      initCalls = 0
+      const invoke = createCapHostInvoke(ctxWithServices(services))
+      expect(await invoke(ID.catalog as CapMethodId, "unary", {})).toEqual(CATALOG)
+      await expect(invoke(ID.init as CapMethodId, "unary", {})).resolves.toBeUndefined()
+      expect(initCalls).toBe(1)
+    }
+  })
+
+  test("falls back to dsh-base llm + agentDefaultModel when modelController is absent (opentui-monday inproc)", async () => {
+    const rc1SessionController = { list: async () => ({ items: [] }) }
+    const llm = {
+      listProviders: () => [
+        { id: "p1", name: "Provider One" },
+        { id: "empty", name: "Empty Provider" },
+        { id: "broken", name: "Broken Provider" },
+      ],
+      listModels: async (providerId: string) => {
+        if (providerId === "p1") return [{ id: "m1", name: "Model 1", description: "fast" }]
+        if (providerId === "empty") return []
+        throw new Error("upstream 503")
+      },
+      resolveModelInfo: async () => ({
+        reasoning: {
+          efforts: [{ id: "low", name: "Low" }, { id: "high", name: "High" }],
+          defaultEffort: "high",
+        },
+      }),
+    }
+    const agentDefaultModel = {
+      currentSelection: () => ({ provider: "p1", model: "m1", reasoningEffort: "high" }),
+    }
+
+    const invoke = createCapHostInvoke(ctxWithServices({
+      sessionController: rc1SessionController,
+      llm,
+      agentDefaultModel,
+    }))
+    const out = await invoke(ID.catalog as CapMethodId, "unary", {})
+    expect(out).toEqual({
+      default: { provider: "p1", model: "m1", reasoningEffort: "high" },
+      routableProviders: ["p1"],
+      groups: [{
+        id: "p1",
+        name: "Provider One",
+        models: [{
+          id: "m1",
+          name: "Model 1",
+          description: "fast",
+          reasoning: {
+            efforts: [{ id: "low", name: "Low" }, { id: "high", name: "High" }],
+            defaultEffort: "high",
+          },
+        }],
+      }],
+      failures: [{ id: "broken", name: "Broken Provider", message: "upstream 503" }],
+    })
+  })
+
+  test("in-process initializeDefaultModel skips when an API-key provider is configured, otherwise saves deepseek-account default", async () => {
+    const saved: Array<Record<string, unknown>> = []
+    const makeLlm = () => ({
+      listProviders: () => [{ id: "deepseek-account", name: "DeepSeek Account" }],
+      listModels: async () => [{ id: "deepseek-chat", name: "DeepSeek Chat" }],
+      resolveModelInfo: async () => ({
+        reasoning: {
+          efforts: [{ id: "medium", name: "Medium" }],
+          defaultEffort: "medium",
+        },
+      }),
+      listConfigurableProviders: () => [{
+        provider: "deepseek",
+        settingsNs: "llm-deepseek",
+        settingsPath: [],
+      }],
+    })
+    const makeDefaults = () => ({
+      currentSelection: () => ({ provider: "other", model: "x" }),
+      saveSelection: async (sel: Record<string, unknown>) => { saved.push(sel) },
+    })
+
+    // 1. Configured API key -> no-op
+    const invokeConfigured = createCapHostInvoke(ctxWithServices({
+      llm: makeLlm(),
+      agentDefaultModel: makeDefaults(),
+      settings: {
+        describe: () => [{ ns: "llm-deepseek", value: { apiKeyEnv: "DEEPSEEK_API_KEY" } }],
+      },
+      credentials: {
+        describe: () => ({ configured: true, writable: true }),
+      },
+    }))
+    await expect(invokeConfigured(ID.init as CapMethodId, "unary", {})).resolves.toBeUndefined()
+    expect(saved).toEqual([])
+
+    // 2. Unconfigured API key -> saves first deepseek-account model with defaultEffort
+    const invokeAccount = createCapHostInvoke(ctxWithServices({
+      llm: makeLlm(),
+      agentDefaultModel: makeDefaults(),
+      settings: {
+        describe: () => [{ ns: "llm-deepseek", value: { apiKeyEnv: "DEEPSEEK_API_KEY" } }],
+      },
+      credentials: {
+        describe: () => ({ configured: false, writable: true }),
+      },
+    }))
+    await expect(invokeAccount(ID.init as CapMethodId, "unary", {})).resolves.toBeUndefined()
+    expect(saved).toEqual([{
+      provider: "deepseek-account",
+      model: "deepseek-chat",
+      reasoningEffort: "medium",
+    }])
+  })
+
+  test("rc.1 sessionController without modelController or llm still fails cleanly with NOT_WIRED", async () => {
+    const invoke = createCapHostInvoke(ctxWithServices({
+      sessionController: { list: async () => ({ items: [] }) },
+    }))
+    for (const id of [ID.catalog, ID.init]) {
+      await expect(invoke(id as CapMethodId, "unary", {})).rejects.toThrow("NOT_WIRED:")
+    }
+  })
+})

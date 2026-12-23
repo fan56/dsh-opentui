@@ -44,7 +44,7 @@
 import { spawn, spawnSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { basename, dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { DEFAULT_PROFILE } from '../packages/shell/scripts/lib/profile-name.mjs'
 import { provisionScratchProfile } from './lib/scratch-profile.mjs'
@@ -55,8 +55,8 @@ const MOCK = join(REPO, 'e2e', 'lib', 'mock-llm.mjs')
 const PROFILE = DEFAULT_PROFILE
 const PLACEHOLDER = 'Type a message'
 const IDLE = '提问，回车发送'
-const OUT = join(REPO, 'verify', 'ui-matrix-out')
-const PORT = 18600 + (process.pid % 300)
+const OUT = process.env.UI_MATRIX_OUT || join(REPO, 'verify', 'ui-matrix-out')
+const PORT = Number(process.env.UI_MATRIX_PORT) || 18600 + (process.pid % 300)
 const FIXTURE_SKILL = 'zzzz-verify-fixture'
 const SESS = `ui-matrix-${process.pid}`
 
@@ -1217,7 +1217,7 @@ try {
     console.log('product issues (not caused by the harness):')
     for (const issue of knownIssues) console.log(`  - ${issue.geom} ${issue.scene}: ${issue.item}`)
   }
-  console.log(`summary: verify/ui-matrix-out/summary.json`)
+  console.log(`summary: ${relative(REPO, join(OUT, 'summary.json'))}`)
   if (!KEEP) {
     rmSync(HOME, { recursive: true, force: true })
     rmSync(WS, { recursive: true, force: true })

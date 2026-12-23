@@ -22,6 +22,8 @@ import { getScrollAcceleration } from "../util/scroll"
 import { useConfig, useCursorStyle, useNewDesigns } from "../config"
 import { moveSelection, reconcileSelection } from "./select-controller"
 import { currentRowColors } from "../skin/semantic"
+import { t } from "../i18n"
+import { dialogSelectListRoom } from "./dialog-select-metrics"
 
 export interface DialogSelectProps<T> {
   title: string
@@ -253,7 +255,22 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
   })
 
   const dimensions = useTerminalDimensions()
-  const limit = createMemo(() => Math.floor(dimensions().height / 2) - 6)
+  // Available list rows: deducts the dialog frame/gaps, header, wrapped
+  // description/headerLine rows and footer instead of the old floor(h/2)-6
+  // (which collapsed to 0 at height <= 12 and ignored wrapped descriptions).
+  const listRoom = createMemo(() =>
+    dialogSelectListRoom({
+      terminalHeight: dimensions().height,
+      terminalWidth: dimensions().width,
+      dialogWidth: dialogWidth(dialog.size),
+      description: props.description,
+      renderFilter: props.renderFilter !== false,
+      footerRows: props.footer !== undefined || visibleActions().length > 0 ? 1 : 0,
+      searchInTitle: newDesigns() && props.searchInTitle === true && props.renderFilter !== false,
+    }),
+  )
+  const limit = createMemo(() => Math.max(1, listRoom()))
+  const tooShort = createMemo(() => listRoom() < 1)
   // Under new designs an overflowing list gives its last row to a "…" indicator.
   const overflows = createMemo(() => newDesigns() && rows() > limit())
   // Computed once here so per-row details do not each call useTerminalDimensions(),
@@ -747,6 +764,16 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
     >
       <DialogBleed>
         <Show
+          when={!tooShort()}
+          fallback={
+            <box paddingLeft={DIALOG_LIST_INSET} paddingRight={DIALOG_LIST_INSET}>
+              <text fg={theme.text.muted} wrapMode="word">
+                {t("dialog.select.terminalTooShort")}
+              </text>
+            </box>
+          }
+        >
+        <Show
           when={grouped().length > 0}
           fallback={
             <Show
@@ -862,6 +889,7 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
               </Show>
             </box>
           </Show>
+        </Show>
         </Show>
       </DialogBleed>
     </DialogLayout>

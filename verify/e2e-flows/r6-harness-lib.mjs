@@ -21,6 +21,29 @@ export function resolveProfile(source = { DEFAULT_PROFILE }) {
 export const ACTIVE_PROFILE = resolveProfile()
 
 /**
+ * Extract plain text from a chat message's content (shared by fake-model.mjs
+ * and r6-029-mock.mjs, PR #103 parity). dsh 0.3.0-rc.1+ sends user content as
+ * content parts (`[{ type: 'text', text: '…' }]`), older hosts send a plain
+ * string. Join text parts with newlines so marker / wrap-up matching and the
+ * generic `E2E-ACK:` reply (last user text, whitespace collapsed to single
+ * spaces, trimmed, first 80 chars) keep their documented shape. Content without text
+ * parts falls back to JSON.stringify so logs still show the raw payload
+ * rather than an empty string.
+ */
+export function messageText(m) {
+  const content = m?.content
+  if (typeof content === 'string') return content
+  if (Array.isArray(content)) {
+    const text = content
+      .filter((p) => p?.type === 'text' && typeof p.text === 'string')
+      .map((p) => p.text)
+      .join('\n')
+    if (text) return text
+  }
+  return JSON.stringify(content ?? '')
+}
+
+/**
  * Build the `agent-default-model` row of the isolated e2e scratch patch.
  *
  * The fake-gw/demo-1 provider config has NO reasoning-effort catalog, so the
@@ -165,9 +188,10 @@ export function makeCleanup({ killMock, killSession, reapHost, endLog } = {}) {
 }
 
 /**
- * 0.29 Ctrl+G real-UI gates (R6-029 driver). The subagents panel paints one
- * child row as `<label> · <status> · <rounds>` and the transcript layer paints
- * the child's buffered log one line per node (multi-line tool output split).
+ * 0.29 Ctrl+G real-UI gates (R6-029 driver). The subagents LIST panel paints
+ * one child row as `› <status glyph> <label> · 轮次 N · <elapsed>`; the
+ * transcript layer paints a `<label> · <status> · 轮次 N` header plus the
+ * child's buffered log one line per node (multi-line tool output split).
  * These helpers are shared by the driver and any harness self-test so the
  * frame predicates cannot drift from the real viewer rendering.
  */
@@ -177,9 +201,34 @@ export function frameHasAll(frame, needles = []) {
   return needles.every((n) => String(text).includes(String(n)))
 }
 
-/** The Ctrl+G panel shows the child's (case-insensitive) label on a row. */
-export function childRowVisible(frame, label) {
-  return stripAnsi(frame).toLowerCase().includes(String(label).toLowerCase())
+/**
+ * The subagents LIST panel paints each child as
+ *   `› ⠋ <label> · 轮次 N · <elapsed>` (zh) / `› ⠋ <label> · rounds N · …` (en)
+ * — cursor prefix `› ` (or two spaces on non-selected rows) + status glyph +
+ * label + the pluralized rounds segment. See renderList / viewerRowText in
+ * subagents-viewer.tsx. This is deliberately narrower than "label + 轮次 N",
+ * because three other surfaces also paint `轮次 N` / `rounds N`:
+ *   - the transcript layer header paints `<label> · 运行中 · 轮次 N · 1.9s`
+ *     (headerText, same i18n key) with NO list cursor+glyph prefix;
+ *   - the session dock paints `└─ <label> · <Xs> · round N …` (singular) and
+ *     may carry a child-text tail that itself contains `rounds N`;
+ *   - the footer hint carries 子代理 and the panel hint `s 按轮次排序` /
+ *     `sort by rounds` has no number after the word.
+ * Only the list row has the glyph-led prefix, so transcript header and dock
+ * rows stay false and listLayerReached cannot be satisfied by a transcript
+ * layer whose TOOL_L1 scrolled out of the 14-row window.
+ * Known limit: external / no-transcript rows render `⠋ ext <label>` without a
+ * rounds segment and do not match (r6-029 uses a local child only).
+ */
+export const SUBAGENTS_LIST_ROW_RE = /^(?:›\s+)?[⠋✓✗⊘?—]\s+.*?·\s*(?:轮次|rounds)\s*\d+/i
+export function subagentsPanelRowVisible(frame, label) {
+  const needle = String(label).toLowerCase()
+  return stripAnsi(frame).split('\n').some((line) => {
+    // Drop the panel border/indent so the list prefix is at the start of the
+    // visible content (`› ⠋ …` selected, `⠋ …` non-selected).
+    const visible = line.replace(/^[\s│┃]+/, '').replace(/[\s│┃]+$/, '')
+    return visible.toLowerCase().includes(needle) && SUBAGENTS_LIST_ROW_RE.test(visible)
+  })
 }
 
 /** A specific buffered child-log marker is painted on the transcript layer. */

@@ -4,8 +4,17 @@
  * Question from the field: catalog trigger (a) works, but a parent
  * `approval/policy` switch does NOT mirror onto known children (trigger b),
  * with no warn. These probes pin down H1-H4 against the ACTUAL installed host
- * closure (`0.2.2-rc.5`), not a fake. Host packages are imported by absolute
+ * closure (`0.3.0-rc.1`), not a fake. Host packages are imported by absolute
  * path (they are the binary the TUI loads); the bridge src is imported normally.
+ *
+ * 0.3.0-rc.1 host seam (adapted 2026-12-13): `SessionStore` / `Session` moved
+ * out of `@deepseek-ai/dsh-session` into `@deepseek-ai/dsh-session-store`, and
+ * the one-call `store.create(id, meta)` / `Session.create(id)` constructors were
+ * replaced by data-first construction: `sessionData.create(id, meta)` ->
+ * `store.prepare(data, { mode: 'create' })` -> `store.enter(session)` ->
+ * `store.announce(session)`, and `Session.fromData(data, { mode: 'create' })`
+ * for a detached session. The H1-H4 assertions below are UNCHANGED — only the
+ * seam used to build the host moved.
  *
  * H1 — does a real store-attached `session.append('approval/policy')` publish
  *      `session/event`? (vs catalog / tool/call / approval/asked)
@@ -23,21 +32,25 @@ const HOST = "/opt/homebrew/lib/node_modules/@deepseek-ai/dsh/node_modules/@deep
 const { existsSync } = await import("node:fs")
 // On a machine without the installed host closure (or with an incompatible host
 // version lacking the expected exports) the probe is inapplicable — skip cleanly.
-let Context: any, SessionStore: any, Session: any, SessionProjectionRegistry: any, ApprovalService: any, setApprovalPolicy: any
+// `dsh-session-store` is the 0.3.0 owner of SessionStore/Session; its absence
+// means a pre-0.3.0 host, for which this probe has no applicable seam.
+let Context: any, SessionStore: any, Session: any, SessionProjectionRegistry: any, ApprovalService: any, setApprovalPolicy: any, SessionData: any
 let HOST_PRESENT = false
-if (existsSync(`${HOST}/dsh-session/lib/index.js`)) {
+if (existsSync(`${HOST}/dsh-session-store/lib/index.js`)) {
   try {
     ;({ Context } = await import(`${HOST}/cordis/lib/index.js`))
-    ;({ SessionStore, Session } = await import(`${HOST}/dsh-session/lib/index.js`))
+    ;({ SessionStore, Session } = await import(`${HOST}/dsh-session-store/lib/index.js`))
     ;({ SessionProjectionRegistry } = await import(`${HOST}/dsh-session-projection/lib/index.js`))
     ;({ ApprovalService, setApprovalPolicy } = await import(`${HOST}/dsh-user-approval/lib/index.js`))
+    ;({ PersistedSessionDataService: SessionData } = await import(`${HOST}/dsh-session-data-persisted/lib/index.js`))
     HOST_PRESENT =
       typeof Context === "function" &&
       typeof SessionStore === "function" &&
       typeof Session === "function" &&
       typeof SessionProjectionRegistry === "function" &&
       typeof ApprovalService === "function" &&
-      typeof setApprovalPolicy === "function"
+      typeof setApprovalPolicy === "function" &&
+      typeof SessionData === "function"
   } catch {
     HOST_PRESENT = false
   }
@@ -50,6 +63,7 @@ async function makeHost() {
   root.provide("logger", { info() {}, warn() {}, error() {}, debug() {}, trace() {} })
   const projections = new SessionProjectionRegistry(root)
   const store = new SessionStore(root)
+  const sessionData = new SessionData(root)
   const approval = new ApprovalService(root, { policy: "ask" })
   // register() is a thenable resolving to the projection handle (with stateOf),
   // exactly how ApprovalService.Service.init awaits it.
@@ -60,13 +74,22 @@ async function makeHost() {
       return event.type === "approval/policy" ? { ...state, policy: event.data.policy } : state
     },
   })
-  return { root, store, approval, projections }
+  return { root, store, sessionData, approval, projections }
 }
 
-probe("H1/H2 — real dsh-session publishes approval/policy with intact shape", () => {
+/** The 0.3.0 store-owned creation seam: create data, prepare, enter, announce. */
+async function createInStore(host: { store: any; sessionData: any }, id: string, meta: Record<string, unknown>) {
+  const session = host.store.prepare(await host.sessionData.create(id, meta), { mode: "create" })
+  host.store.enter(session)
+  host.store.announce(session)
+  return session
+}
+
+probe("H1/H2 — real session store publishes approval/policy with intact shape", () => {
   test("all four types publish; delivered event.data matches log, id matches", async () => {
-    const { root, store } = await makeHost()
-    const parent = store.create("P", { meta: { cwd: "/tmp" } })
+    const host = await makeHost()
+    const { root } = host
+    const parent = await createInStore(host, "P", { cwd: "/tmp" })
     const seen: Array<{ id: string; type: string; data: any }> = []
     root.on("session/event", (session: any, event: any) => {
       seen.push({ id: session.id, type: event.type, data: event.data })
@@ -87,8 +110,9 @@ probe("H1/H2 — real dsh-session publishes approval/policy with intact shape", 
 
 probe("H3 — real approval policy reads work on store.get() sessions", () => {
   test("overrideOf/effectivePolicy on sessions.get(childId) reflect a live append", async () => {
-    const { store, approval } = await makeHost()
-    const child = store.create("C", { meta: { parentSession: "P", origin: "subagent", cwd: "/tmp" } })
+    const host = await makeHost()
+    const { store, approval } = host
+    const child = await createInStore(host, "C", { parentSession: "P", origin: "subagent", cwd: "/tmp" })
     const fetched = store.get("C")
     expect(fetched).toBe(child) // same live instance as catalog path would use
     setApprovalPolicy(child, "never")
@@ -101,9 +125,11 @@ probe("H3 — real approval policy reads work on store.get() sessions", () => {
 
 probe("H4 — append on a DETACHED session lands in its log but publishes nothing", () => {
   test("detached setApprovalPolicy grows log with no session/event and no warn", async () => {
-    const { root, store } = await makeHost()
-    const attached = store.create("ATTACHED", { meta: { cwd: "/tmp" } })
-    const detached = Session.create("DETACHED") // never entered into the store
+    const host = await makeHost()
+    const { root } = host
+    const attached = await createInStore(host, "ATTACHED", { cwd: "/tmp" })
+    // Detached: constructed over its own data, never entered into the store.
+    const detached = Session.fromData(await host.sessionData.create("DETACHED", { cwd: "/tmp" }), { mode: "create" })
     const seen: string[] = []
     root.on("session/event", (session: any, event: any) => seen.push(`${session.id}:${event.type}`))
     setApprovalPolicy(attached, "ask")

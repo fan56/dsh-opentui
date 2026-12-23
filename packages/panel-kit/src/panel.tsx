@@ -38,7 +38,6 @@ import {
   fadeTheme,
   resolveFrameToken,
   resolvePanelChrome,
-  resolveScrimAlpha,
   resolveScrimColor,
   resolveTitleColor,
   usePanelKit,
@@ -306,12 +305,11 @@ export function Panel(props: PanelShellProps) {
     )
   }
 
-  // The scrim never fades: painted at its final alpha on mount (spec §4.2).
-  const scrimColor = () =>
-    resolveScrimColor(
-      baseTheme(),
-      props.scrimAlpha ?? resolveScrimAlpha(baseTheme().background.scrim.toInts()[3], props.depth ?? 0),
-    )
+  // The scrim never fades and is always opaque: resolveScrimColor clamps the
+  // alpha to 255 (opentui #837 blanks wide glyphs under alpha < 255 fills).
+  // No alpha is computed here: resolveScrimColor ignores its `_alpha` argument
+  // (kept only for call-site compatibility), so scrimAlpha/depth had no effect.
+  const scrimColor = () => resolveScrimColor(baseTheme())
 
   return (
     <Show when={phase() !== "closed"}>

@@ -75,6 +75,7 @@ export function openDeliveryChoice(
 				/>
 			),
 			() => done(undefined),
+			{ backdrop: "none" },
 		)
 	})
 }

@@ -95,10 +95,16 @@ import z from '@deepseek-ai/schemastery'
 // ADR-0011 T3 — ask channel wiring. The registry shape/validators are T1/T2;
 // this module only connects them to dispatch + turn/session lifecycle.
 import { ASK_FRAME_TYPES, validateAskResponse } from './ask-frames'
+import {
+  createAskJournalWriter,
+  createMissingAppendPluginRecordWarn,
+  resolveAppendPluginRecordFromRoots,
+  type AppendPluginRecordFn,
+} from './append-plugin-record'
 import type { AskOutcome, AskRequestPayload, AskResponseParams, AskSettledPayload } from './ask-frames'
 import { AskRegistry, DEFAULT_MAX_ASK_WAIT_MS } from './ask-registry'
 // ADR-0011 T7 — redacted decision journal + session-scoped permission summary.
-import { alwaysGrantToolsFromJournal, askPluginRecordType, type AskJournalEvent } from './ask-journal'
+import { alwaysGrantToolsFromJournal } from './ask-journal'
 // M3-02 — section registration skeleton lives in append-section.ts; index.ts
 // stays assembly-only so it does not grow the overlap surface with ask (ADR-0011).
 import { registerAppendSection } from './append-section'
@@ -168,11 +174,11 @@ import { adaptSettingsForms } from './settings-adapter'
 // Issue #29 — inproc host credentials adapter. Controller-absent fallback only:
 // resolveCredentialsSurface() prefers credentialsController, then adapts
 // ctx.credentials (dsh-credentials-local) via a pure projection module.
+import { adaptCredentialsProvider, projectCredentialInfoForWire, sanitizeCredentialErrorMessage } from './credentials-adapter'
 import {
-  adaptCredentialsProvider,
-  projectCredentialInfoForWire,
-  sanitizeCredentialErrorMessage,
-} from './credentials-adapter'
+  invokeModelCatalogFromSurface, invokeInitializeDefaultModelFromSurface,
+  type ModelSurfaceDeps,
+} from './model-surface'
 // 024 base task 4 — startup capability handshake. A lifecycle observer only:
 // it is started from apply() but adds NO `req.method ===` dispatch branch, so
 // the @manual wired surface (and its ledger registry) is unchanged.
@@ -310,6 +316,7 @@ interface AgentsLike {
 /** `ctx.agentDefaultModel` — host default provider/model route. */
 interface DefaultModelLike {
   currentSelection(): { provider: string; model: string; reasoningEffort?: string }
+  saveSelection?(selection: ModelSelectionLike): Promise<void>
 }
 
 /** One durable journal event, transcribed from `@deepseek-ai/dsh-session`'s
@@ -837,6 +844,17 @@ export function createCapHostInvoke(
 
     // --- S1 session/model family (unchanged arm bodies) ----------------------
     if (methodId.startsWith('@deepseek-ai/dsh-api-session-controller#')) {
+      // dsh 0.3.0-rc.1 moved catalog & initializeDefaultModel out of
+      // SessionController into ModelController (dsh-api-settings-controller).
+      // Route both via modelController -> sessionController -> dsh-base
+      // in-process fallback before requiring sessionController (so a 0.3.0
+      // host or stock opentui-monday profile still answers both calls).
+      if (methodId === '@deepseek-ai/dsh-api-session-controller#session/modelCatalog') {
+        return invokeModelCatalogFromSurface(ctx, methodId, modelSurfaceDeps(ctx))
+      }
+      if (methodId === '@deepseek-ai/dsh-api-session-controller#session/initializeDefaultModel') {
+        return invokeInitializeDefaultModelFromSurface(ctx, methodId, modelSurfaceDeps(ctx))
+      }
       const controller = resolveSessionController(ctx)
       if (controller === undefined) {
         throw new Error(`NOT_WIRED: sessionController unavailable for ${methodId}`)
@@ -848,12 +866,6 @@ export function createCapHostInvoke(
             throw new Error('BAD_PARAMS: session.list cursor must be a string')
           }
           return controller.list({ _request: cursor !== undefined ? { cursor } : {} })
-        }
-        case '@deepseek-ai/dsh-api-session-controller#session/modelCatalog': {
-          if (typeof controller.modelCatalog !== 'function') {
-            throw new Error(`NOT_WIRED: sessionController.modelCatalog unavailable for ${methodId}`)
-          }
-          return controller.modelCatalog()
         }
         case '@deepseek-ai/dsh-api-session-controller#session/selectModel': {
           if (typeof controller.selectModel !== 'function') {
@@ -876,12 +888,6 @@ export function createCapHostInvoke(
           }
           if (typeof p.reasoningEffort === 'string') request.reasoningEffort = p.reasoningEffort
           return controller.selectModel(request)
-        }
-        case '@deepseek-ai/dsh-api-session-controller#session/initializeDefaultModel': {
-          if (typeof controller.initializeDefaultModel !== 'function') {
-            throw new Error(`NOT_WIRED: sessionController.initializeDefaultModel unavailable for ${methodId}`)
-          }
-          return controller.initializeDefaultModel()
         }
         // ---- 025-w1b B/C: search / fork (unary, read-only except fork seeds a
         // new session). Both optional on the host; a missing method is NOT_WIRED.
@@ -1698,6 +1704,8 @@ async function withHostApplyLock<T>(
  *   would create an UNKNOWN REQUIRED event and make resume refuse to reconstruct.
  * - `src/index.ts:498-504,919-946` exports `appendPluginRecord(session, type,
  *   data)`, which commits exactly such an ignorable record with the next seq.
+ *   dsh 0.3.0-rc.1 moved that export to `@deepseek-ai/dsh-session-store`
+ *   (`src/index.ts:156`); both packages are probed, new owner first.
  * - The live Session is reached through the answerer's `req.agent.session`
  *   (dsh-user-approval/src/index.ts:243 uses the same object for its own
  *   `approval/asked` / `approval/decided` audit events).
@@ -1708,7 +1716,6 @@ async function withHostApplyLock<T>(
  * host-version probe's pattern (readHostVersion above); it is contained here so
  * a host without the package degrades to "no journal write", never a crash.
  */
-type AppendPluginRecordFn = (session: unknown, type: string, data: unknown) => unknown
 let cachedAppendPluginRecord: AppendPluginRecordFn | undefined
 let appendPluginRecordResolved = false
 function resolveAppendPluginRecord(): AppendPluginRecordFn | undefined {
@@ -1717,24 +1724,13 @@ function resolveAppendPluginRecord(): AppendPluginRecordFn | undefined {
   // Resolution roots, in order:
   // 1. this bundle (dev / hoisted workspace installs);
   // 2. the running `dsh` bin — the shipped bridge lives in a profile with NO
-  //    @deepseek-ai peer closure of its own, but the host always carries
-  //    dsh-session (verified rc.4: appendPluginRecord is exported there).
+  //    @deepseek-ai peer closure of its own, but the host always carries the
+  //    session packages (0.3.0-rc.1: appendPluginRecord lives in dsh-session-store).
   const roots: string[] = [import.meta.url]
   if (process.argv[1]) {
     try { roots.push(realpathSync(process.argv[1])) } catch { /* not a path */ }
   }
-  for (const root of roots) {
-    try {
-      const req = createRequire(root)
-      const mod = req('@deepseek-ai/dsh-session') as Record<string, unknown>
-      if (typeof mod.appendPluginRecord === 'function') {
-        cachedAppendPluginRecord = mod.appendPluginRecord as AppendPluginRecordFn
-        break
-      }
-    } catch {
-      /* try the next root */
-    }
-  }
+  cachedAppendPluginRecord = resolveAppendPluginRecordFromRoots(roots)
   return cachedAppendPluginRecord
 }
 
@@ -2903,26 +2899,13 @@ export function apply(ctx: BridgeContext, config: unknown): unknown {
    *  ignorable `plugin:` record. The registry hands us an allowlisted event, so
    *  no tool arguments / prompts / custom answer text can reach the log here.
    *  Containment: a journal failure is a warning, never a changed verdict. */
-  function writeAskJournal(event: AskJournalEvent): void {
-    const session = binding?.handle.agent.session
-    if (session === undefined) return
-    const append = resolveAppendPluginRecord()
-    if (append === undefined) {
-      logger.debug('[dsh-opentui-bridge] ask journal writer unavailable; event %s not persisted', event.eventId)
-      return
-    }
-    const type = askPluginRecordType(event.kind)
-    try {
-      append(session, type, event)
-      const bytes = Buffer.byteLength(JSON.stringify(event), 'utf8')
-      logger.info(
-        '[dsh-opentui-bridge] ask journal append type=%s eventId=%s bytes=%d session=%s',
-        type, event.eventId, bytes, event.sessionId,
-      )
-    } catch (err) {
-      logger.warn('[dsh-opentui-bridge] ask journal append failed (decision unchanged): %s', err)
-    }
-  }
+  const warnMissingAppendPluginRecord = createMissingAppendPluginRecordWarn(logger)
+  const writeAskJournal = createAskJournalWriter({
+    resolveWriter: resolveAppendPluginRecord,
+    warnMissing: warnMissingAppendPluginRecord,
+    logger,
+    currentSession: () => binding?.handle.agent.session,
+  })
 
   // F1-A2: per-ask wall clock, overridable from the profile patch config.
   // Default stays null (no per-ask deadline) so the maxAskWaitMs hard cap
@@ -6182,3 +6165,13 @@ export type {
   AskJournalSource,
   AskJournalAnswers,
 } from './ask-journal'
+
+/** Bind bridge-internal surface resolvers for modelCatalog / initializeDefaultModel. */
+function modelSurfaceDeps(ctx: BridgeContext): ModelSurfaceDeps {
+  return {
+    resolveSessionController: () => resolveSessionController(ctx),
+    resolveDefaultModel: () => resolveDefaultModel(ctx),
+    resolveSettingsSurface: () => resolveSettingsSurface(ctx),
+    resolveCredentialsSurface: () => resolveCredentialsSurface(ctx),
+  }
+}

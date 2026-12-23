@@ -11,24 +11,26 @@
    - 溢出 = 输入框区域内出现 widget 字形
    - 截断 = widget 行长度 ≈ 终端宽
    - 清空 = 轮后 N 秒 widget 消失
-4. **视觉审核**：tmux capture -e → PNG 渲染 → 亲眼 Read 验收（禁 grep-only 收尾）
+4. **视觉审核**：tmux capture -e → `.ans` 数值帧逐帧 Read 验收（**禁 PNG、禁
+   视觉模型**，唯一口径 = `e2e/families/FLAKY-LAWS.md` §5；禁 grep-only 收尾）
 5. **parity 对照**：与 dsh-tui-pi 同场景对拍（见 `verify/run-parity.mjs` —
    **unwired**：未接入 `scripts/test-tier.mjs` 的任何层，其默认 profile 名已过时，
    默认不跑）
 
 ## 当前状态
-- UT 层：`bun run test:unit` — 77 文件 / 1299 用例（2026-11-14 实测；分层明细见
+- UT 层：`bun run test:unit` — 206 文件 / 2914 用例（2026-12-11 实测；分层明细见
   [docs/testing.md §1.1](../docs/testing.md)）
-- FT 层：`bun run test:ft` — 32 文件 / 268 用例，含 shell 渲染测试试点
+- FT 层：`bun run test:ft` — 72 文件 / 590 用例（2026-12-11 实测），含 shell 渲染测试试点
   （`packages/shell/test/*-ft.test.tsx`：金丝雀 / 冒烟 / 渲染回归 / 按键路由 / 事故映射）
-- E2E：`bun run test:e2e` — 本地 flows（假模型，默认）+ 容器套件（mock 模型）+ live 腿（opt-in）
+- E2E：`bun run test:e2e` — 本地 flows（假模型，默认）+ steer-queue（mock LLM）+ live 腿
+  （`DSH_E2E_LIVE=1`，opt-in）；旧 podman 容器套件已于 025-w3-2 下线（容器槽记 NOT RUN，不计绿）
 - parity：`verify/run-parity.mjs` 存在但 **unwired**，默认 profile 名已过时，不在任何门禁内
 
 ## 运行
 ```
 bun run test:unit                          # UT（bun test 分层跑批）
 bun run test:ft                            # FT（真实渲染器帧测试）
-bun run test:e2e                           # E2E（假模型默认腿 + 容器套件）
+bun run test:e2e                           # E2E（假模型默认腿；容器套件已退役）
 # node verify/run-parity.mjs              # 与 tui-pi 对拍 — unwired, default profile name deprecated
 ```
 

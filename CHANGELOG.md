@@ -7,6 +7,91 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.3.1] - 2026-12-21
+
+### Changed
+
+- Render closed Planner phase card todo checklists expanded by default instead of collapsing to a 1-line summary; removed the now-unused `orchestrator.card.plannerTodoCollapsed` locale key (`en` / `zh-CN`).
+
+## [2.3.0] - 2026-12-21
+
+### Added
+
+- Render live Planner/Review Todo checklists on `OrchestratorPhaseCard` (collapsing to a 1-line summary when sealed) and embed `orchestrator_handoff` output inside sealed Planner cards (warning-tinted Notes + click-to-toggle full Plan; R0 expands Plan by default, R1+ expands Notes and collapses Plan) with `zh-CN` / `en` locale keys.
+
+### Fixed
+
+- Strictly isolate `sessionTodos` to Executor across `createPhaseCard`, `todo/write`, `tool/call(todo_write)`, and `mergeCardSnapshot` so Planner checklists and sealed `closedCard.todos` never overwrite the newly opened Executor card's plan todos on handoff.
+
+## [2.2.0] - 2026-12-19
+
+### Changed
+
+- The tool approval card, `/btw`, and the busy-turn Steer/Queue choice no longer paint the full-screen opaque backdrop: the Dialog gained an explicit `backdrop: "none"` mode (default stays `"opaque"`, so every other dialog and `opaque-backdrop.test.tsx` keep the #837-safe fill). While one of these context dialogs is open the transcript behind it stays visible, and the dialog's z-order, modal key isolation and click-outside dismissal are unchanged. Known trade-offs: the transparent full-screen box still captures wheel events (the transcript cannot be scrolled while the popup is open), and foreground/background contrast is weaker.
+
+### Fixed
+
+- The tool approval card now shows its trigger source (main session, or the subagent's label / a short session id on a child ask), prefers the human-readable `reason` over machine ids (`callId`/`eventId`), reverse-looks main-session tool arguments from the projection's live tool row when available, states plainly that subagent tool arguments are not carried by the approval request, and line-caps the body on small terminals with an overflow hint so the button row stays on screen.
+
+## [2.1.0] - 2026-12-17
+
+### Changed
+
+- `/plugins` enable/disable, uninstall and install confirmations and the `/subagents` subagent steer prompt now present inside PanelKit instead of via the full-screen opaque Dialog: the three plugin confirmations use the panel-kit confirm layer (`panels.confirm`), so the parent plugin panel stays visible (dimmed) while confirming, and the enable/disable confirmation names the actual action and plugin in both its title and message; the steer prompt opens as a second panel-kit layer with an inline input, so the transcript underneath stays visible (dimmed) instead of being fully covered. Behavior change: `panels.confirm` now sizes its frame to the wrapped message (still 12 rows for short messages, growing with content and capped by terminal height; overflowing messages are truncated with an ellipsis so the button row stays on screen).
+- `/skills` discard confirmation (Esc with pending install/uninstall marks) now shows each pending change (`install: <name>` / `uninstall: <name>`, skill names truncated by display width; the list is capped by the terminal height with an `N more` / `另有 N 个` line), keeps the skills panel visible behind the confirm, and grows its frame to fit the message. Behavior change: the default focus is the safe "Keep editing" action (`destructive: true`, so Enter cancels by default; arrows/Tab still move to "Discard"), and clicking outside the confirm no longer dismisses it (Esc/Enter/Space/arrows only, same as the panel-kit confirm control).
+- `/preset` picker and live-session switch confirmation copy now goes through i18n: the English strings are unchanged, and zh-CN users see Chinese labels instead of the previously hardcoded English (`Select agent preset`, `current`, `Switch preset to …?`, `Switch to …`, `Cancel`).
+- Two full-screen backdrops now paint fully opaque (`alpha 255`), working around opentui #837 (a background fill with alpha < 255 blanks double-width CJK/emoji glyphs underneath; `@opentui/*` stays pinned at 0.8.1 and upstream fix PR #2297 is merged but unreleased): the full-screen Dialog backdrop uses `RGBA(0,0,0,255)`, and the PanelKit page scrim clamps the painted alpha to 255 at `resolveScrimColor` (keeping the theme's RGB) for any theme/host scrim color, explicit `scrimAlpha` and stack depth 1–4. Covered PanelKit layer dim coefficients are unchanged for the in-repo default theme and the host theme (both had scrim alpha 150): `resolveScrimAlpha` still derives them from the pre-#837 scrim-alpha basis 150 (per-layer alphas 150/174/198/210) through `dimFor`, independent of the painted scrim's opacity; other custom themes' scrim alpha no longer affects the dim coefficients, which now also use the 150 basis. Consequence: content behind an open dialog or panel (e.g. the transcript) is no longer visible.
+
+### Fixed
+
+- `/prune` and `/prune-purge` confirmation prompts now list the candidate sessions (oldest first: session id, age days, size and a width-truncated title for `/prune`, with a permanent-deletion warning and rejected-entry note for `/prune-purge`) inside the dialog itself, capped by terminal height with an "N more" line. The transcript rows and the typed-confirm wording (`prune` / `purge`) are unchanged; because the opaque dialog backdrop hides the transcript (#101), the dialog is now the readable confirmation surface.
+- Admit three companions whose npm `latest` moved past their guard range (`@aiwayds/dsh-vault` -> `^0.9.0`, `@aiwayds/dsh-topics-memory` -> `^0.29.0`, `@aiwayds/dsh-feishu` -> `^0.27.0`): a fresh HOME previously skipped them (15/18 installed), breaking the Pack / cold-start gate and the scheduled companion drift check.
+- e2e fixtures only (no product change; PR #103 and PR #104, both merged): `fake-model.mjs` joins content-part message arrays when matching the E2E-ACK marker and logs the last user message's `contentShape`; the r6-029 mock reuses the shared `messageText` text-parts helper and its driver gates panel closure on panel-specific subagent rows instead of a global label substring.
+- Persist ask/approval journal lines on dsh `0.3.0-rc.1` again, after the host moved `appendPluginRecord` to `@deepseek-ai/dsh-session-store` (the bridge probes that package first, keeping `@deepseek-ai/dsh-session` as a fallback for hosts in the supported window that still export it there): tool grants recorded after this fix are restored as "always allowed" on resume/reopen instead of asking again. Sessions whose journal rows were already lost before the fix still need to re-authorize once; a missing writer now logs a warning instead of failing silently.
+
+- `/goal` confirmation pickers now carry the goal text under the title: create/edit show the objective that will be saved, while pause/resume/complete/clear show the current objective; text is width-truncated to one line (CJK/emoji-safe) so the 60-col picker does not wrap.
+- `/login` provider-directory warnings are now visible inside the dialog that hid them: both the degraded (static catalog fallback) and partial directory warnings are inlined into the third-party provider picker description, and `/login <id>` shows them in the API-key prompt preview.
+- `/prune-restore` without an argument now carries the rejected-entry warning into the picker description and shows each trashed session's short date/time and size on a separate detail row beneath the complete UUID (previously the size was clipped beside the 36-column UUID in the 60-column picker).
+- `DialogSelect` list sizing now budgets from the actual terminal height, deducting the dialog chrome, footer and wrapped description/header rows instead of `floor(height/2)-6`: short terminals keep at least one row (previously height <= 12 collapsed the list to 0 rows), and when even one row cannot fit it paints a "terminal too short" hint instead of a blank body.
+
+## [2.0.1] - 2026-12-14
+
+### Fixed
+
+- Bridge `modelCatalog` / `initializeDefaultModel` on `dsh 0.3.0-rc.1`: `0.3.0` moved both methods out of `sessionController` into `modelController` (`@deepseek-ai/dsh-api-settings-controller`), and stock `opentui-monday` in-process profiles do not mount `dsh-api-settings-controller`. `createCapHostInvoke` now resolves `ctx.modelController` first, keeps legacy `sessionController` methods as fallback, and falls back to building the catalog / initializing the account default directly from `dsh-base`'s `ctx.llm` + `ctx.agentDefaultModel` (with redacted `settings` + `credentials` checks).
+
+## [2.0.0] - 2026-12-13
+
+### Changed
+
+- **BREAKING — host requirement moves to dsh `>=0.3.0-rc.1 <0.4.0`** (was `>=0.2.2-rc.3 <0.3.0`). 0.3.0 moved `ctx.sessions` (`SessionStore`) out of `@deepseek-ai/dsh-session` into `@deepseek-ai/dsh-session-store` and replaced the one-call `store.create(id, meta)` / `Session.create(id)` constructors with the data-first `prepare` -> `enter` -> `announce` seam, so the bridge has no applicable seam on the 0.2.x line. Provisioning fails loud with the repair command on any host outside the new window instead of skipping the bundle silently.
+- Host devDependencies follow the rc.1 line: `@deepseek-ai/cordis` 4.2.0, `@deepseek-ai/schemastery` 3.20.0, and `dsh-llm` / `dsh-scope` / `dsh-system-prompt` / `dsh-tool-web` / `dsh-web` at `0.3.0-rc.1`.
+- Real-package tests re-seated on the rc.1 seams, every assertion unchanged: the live-trigger probe builds its host through `dsh-session-store` plus the persisted session-data service; the system-prompt contract resolves its config through the host schema (volatile fields are now read with `.get()`); the issue #62 registration/admission legs collect the `AgentToolRegistry` the plugin `include()`s into `ctx.tools` and read the per-Agent scoped view.
+
+### Fixed
+
+- Admit four companions whose npm `latest` moved past their guard range (`@aiwayds/dsh-ask-router` -> `^0.9.0`, `@aiwayds/dsh-model-sync` -> `^0.17.0`, `@aiwayds/dsh-topics-memory` -> `^0.28.0`, `@aiwayds/dsh-feishu` -> `^0.26.0`): a fresh HOME previously skipped them and installed only 14/18 default companions.
+
+## [1.0.3] - 2026-12-10
+
+### Added
+
+- Scheduled `companion-drift` CI job (`scripts/check-companion-drift.mjs`, daily 06:23 UTC + manual dispatch): compares every default-on companion's npm `latest` against its declared guard range and fails with a suggested range on drift. Deliberately not a push/PR gate so an upstream first-party publish cannot redden unrelated PRs. A flaky npm query exits 3 (incomplete, retry) rather than looking like real drift (exit 1).
+
+### Fixed
+
+- Admit three companions whose npm `latest` moved past their guard range (`@aiwayds/dsh-orchestrator` → `^1.2.0`, `@aiwayds/dsh-feishu` → `^0.21.0`, `@aiwayds/dsh-llm-proxy` → `^0.10.0`): a fresh HOME previously skipped them and installed only 15/18 companions, breaking the Pack/cold-start gate. Already-installed pins are unchanged (skip only affected fresh installs).
+- Bridge/TUI parity for `plugin:dsh-orchestrator/ask` (orchestrator ≥1.2.0): field-whitelisted forwarding plus a fold branch that opens a waiting row for asks without a `tool/call` (decision-style first ask, goal confirmation panel) and settles pending→answered/cancelled. The stale ask row alone does not activate tracking, and ask records never leak into transcript text. Follow-up hardening (post-review): a lazy card opens only when the pending record actually carries valid questions, so a questions-less ask no longer leaves fold state and the row view split; `error` settles resolve waiting rows; a late answer whose phase card has already sealed now settles the earlier card by `callId` instead of dropping the reply; an `answered` record whose answers omit a question id leaves it pending rather than guessing.
+- `#goalsRequest` now opens/binds a session once via `#ensureSession()` when no session is attached, matching the 0.32.8 permission/host-command self-heal, instead of immediately rejecting `UNSUPPORTED`. A failed self-heal (transport dead / session locked) now degrades to the face-contract `UNSUPPORTED` with an honest reason instead of leaking a raw bridge code.
+
+### Changed
+
+- `/goal status` and other goals read faces, documented as read-only, now open/bind a host session once on a client that has none attached (via the same `#ensureSession()` self-heal), rather than immediately returning `UNSUPPORTED`. The operation stays idempotent — an attached session is reused, concurrent calls coalesce, and a failed open does not poison goals availability — but callers should be aware a "read" can establish a session.
+
+### CI
+
+- Bridge package `tsc --noEmit` (`bun run typecheck`) is now a CI step; the bridge's `src/` projection code was previously outside every typecheck leg.
+
 ## [1.0.2] - 2026-12-09
 
 ### Fixed

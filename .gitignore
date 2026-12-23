@@ -27,3 +27,4 @@ verify/ui-matrix-out/
 
 # local verification/proof artifacts — never commit, never upload
 .proof/
+aiwayds-dsh-opentui-*.tgz

@@ -195,7 +195,7 @@ export async function offerCorruptedLogRepair(
 export async function resolveLoginCatalog(
 	seam: SessionSeam,
 	say: (text: string) => void,
-): Promise<{ entries: CatalogEntry[]; degraded: boolean }> {
+): Promise<{ entries: CatalogEntry[]; degraded: boolean; warning?: string }> {
 	const dir = seam.providerDirectory
 	if (!dir) return { entries: [...PROVIDER_CATALOG], degraded: false }
 	let registered: { id: string; name: string }[] = []
@@ -212,8 +212,14 @@ export async function resolveLoginCatalog(
 		failed = true
 	}
 	const real = catalogEntriesFromDirectory(registered, configurable)
-	if (real.length === 0) return { entries: [...PROVIDER_CATALOG], degraded: true }
-	if (failed) say(t("command.login.directoryPartial"))
+	if (real.length === 0) {
+		return { entries: [...PROVIDER_CATALOG], degraded: true, warning: t("command.login.directoryDegraded") }
+	}
+	if (failed) {
+		const warning = t("command.login.directoryPartial")
+		say(warning)
+		return { entries: real, degraded: false, warning }
+	}
 	return { entries: real, degraded: false }
 }
 
@@ -221,9 +227,13 @@ export async function commitCatalogLogin(
 	ctx: Pick<SlashCommandContext, "promptText" | "say" | "seam">,
 	face: LoginFace,
 	entry: CatalogEntry,
+	warning?: string,
 ): Promise<void> {
 	const keyRef = await resolveEntryKeyRef(entry, ctx.seam)
-	const key = await ctx.promptText?.(`API key for ${entry.name} (${keyRef})`, { mask: true })
+	const key = await ctx.promptText?.(
+		`API key for ${entry.name} (${keyRef})`,
+		warning === undefined ? { mask: true } : { mask: true, details: { warning, items: [] } },
+	)
 	if (key === undefined) return
 	await commitLoginRoute(
 		ctx.say,
@@ -288,16 +298,17 @@ export async function runThirdPartyLogin(
 	ctx: Pick<SlashCommandContext, "promptText" | "say" | "seam" | "pickOne">,
 	face: LoginFace,
 ): Promise<void> {
-	const { entries, degraded } = await resolveLoginCatalog(ctx.seam, ctx.say)
+	const { entries, degraded, warning } = await resolveLoginCatalog(ctx.seam, ctx.say)
 	if (degraded) ctx.say(t("command.login.directoryDegraded"))
 	const picked = await ctx.pickOne(
 		LOGIN_PICKER_TITLE,
 		entries.map((e) => ({ title: e.name, value: e.id, description: e.hint })),
+		warning,
 	)
 	if (!picked) return
 	const entry = entries.find((e) => e.id === picked)
 	if (!entry) return
-	await commitCatalogLogin(ctx, face, entry)
+	await commitCatalogLogin(ctx, face, entry, warning)
 }
 
 export async function runAccountFlow(

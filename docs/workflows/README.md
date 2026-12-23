@@ -57,12 +57,20 @@
 
 | 层 | 测什么 | 何时必跑 | 命令 | 判绿口径 |
 |---|---|---|---|---|
-| 单测（`bun test packages/*`） | bridge/seam 逻辑、投影、seq 判序、负例 | 每片实现后、每次 push 前 | `for p in packages/*/; (cd $p && bun test)` | 0 fail；既有断言零删除，计数/降级断言「更新非删除」（`024-s2-credentials-slice.md:109-115`） |
+| 单测（默认 `node scripts/test-parallel.mjs --tier unit`） | bridge/seam 逻辑、投影、seq 判序、负例 | 每片实现后、每次 push 前 | `node scripts/test-parallel.mjs --tier unit`（`test:unit`）；逃生口 `test:tier:unit` = `node scripts/test-tier.mjs unit`（只 unit 分类）；逐包全量 `for p in packages/*/; do (cd "$p" && bun test); done`（跑包内全部测试，与 `test:tier:unit` 不等价） | 0 fail；既有断言零删除，计数/降级断言「更新非删除」（`024-s2-credentials-slice.md:109-115`） |
 | 契约门禁（14 项，原 13+8 拆分） | CapIR 复现/自洽、引用完整、@deepseek-ai 扫描零、声明行覆盖、无裸 ctx、wired_protocol 名集、wired_manual==0、host-face provenance(#9)、dispatch 可执行(#10) | 每片、tag 前、CI 首步 | `node scripts/check-capcontract.mjs` | `PASS=14 NOT_RUN=0 FAIL=0`；#9/#10 由臆造 Face 红事件立（`024-base-task5-review-oldfox.md:10,22,49`；#9 谓词与 `--negative-self-test` 见 `check-capcontract.mjs:62-90,337`，#10 见 `:406`） |
 | 真机配方（verify70，实为 **64** 项） | 真 TUI 起机、composer、pane-focus、palette、settings/agents、80x24、auto-resume | 每片（尤其接线/渲染）、tag 前 | `bash scripts/real-client-gate.sh --out .proof/<slice>/real-client-gate` | exit 0 + `REAL_CLIENT_GATE_PASS`；「70」是 `real-client-gate.sh:4,254` 陈旧文案，真实 64（`024-s6-review-oldfox.md:63-73`） |
 | E2E families | pack 门禁 + CapIR 能力域 + 握手/降级 + sessionId 隔离 + exit code + keymap/modality + verify-gate | 阶段末、tag 前连续 3 绿 | `bash e2e/families/run-all.sh --skip-container` | `E2E UNIFIED: PASS`（FAILED_FAMILIES=0），连续 3 次同 head（`024-e2e-rework.md:64-74`） |
 | pack / 冷启动 | tarball 契约、无 @deepseek-ai 副本、fresh-prefix 安装、握手 | 每片、发版、CI 三 job | `npm pack --dry-run` + ci.yml `Pack / cold start / bridge handshake` job | T8 PASS；tarball 只含 dist/bridge（`024-s1-model-slice.md:88,91`） |
 | 干净 worktree + frozen-lockfile | 无手工软链依赖、lockfile 最新 | tag 前、0.9.6 教训后必跑 | `git clone --no-local` + `pnpm install --frozen-lockfile` | install up to date + check-capcontract/build/单测全绿（`024-s6-legacy-slice.md:334-338`） |
 | 脱敏扫描（证据 sink backstop） | 凭据/auth URL/密钥值零出帧零落盘 | 每片证据采集**最后一步** | `node scripts/scan-stdio-secrets.mjs --self-test` + `... .proof/<slice>` | self-test 10/10 pattern detected；证据 0 hits（`024-s4-pkce-slice.md:77-97`） |
+
+默认入口口径（2026-12-11 起）：`test:unit` / `test:ft` / `test:ui` / `test:e2e` / `test:families`
+/ `test:all` 均指向并行 runner `scripts/test-parallel.mjs`（本表单测行即其 `--tier unit` 映射；
+`test:all` = `--tier unit,ft,ui,e2e` 四层 11 域；`test:parallel` 仍不带 `--tier`，默认 18 域含
+families + verifygate，机器上有其他 dsh 会话时 verifygate 会 NOT RUN / 退出码 2）；
+ci.yml `test` job 与 release.yml `publish` job 用 `--tier unit,ft`。新 `test:e2e` 不响应
+`DSH_E2E_LIVE=1` / `DSH_AGENTS_E2E=1`，opt-in 腿用 `test:tier:e2e`。`scripts/test-tier.mjs`
+保留为逃生口、未删除（别名 `test:tier:*`），仍是分类唯一事实源；详见 `docs/testing.md` §1.4。
 
 判绿通则：机器可判项才进门禁；环境不可达项走「显式豁免」（裁决人+日期+理由），不静默删除、不自判放行（`024-e2e-requirements.md:5,9,53-80`）。

@@ -30,7 +30,7 @@ import { APPEND_SYSTEM_PRESET_ID, APPEND_SYSTEM_ROW_ID } from "../src/client/app
 const HELLO = {
 	protocolVersion: BRIDGE_PROTOCOL_VERSION,
 	bridgeVersion: "0.1.0",
-	hostVersion: "0.2.2-rc.3",
+	hostVersion: "0.3.0-rc.1",
 }
 const logger = { info() {}, warn() {}, error() {} }
 

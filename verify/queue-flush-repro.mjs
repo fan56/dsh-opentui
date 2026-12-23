@@ -29,7 +29,7 @@
 import { spawnSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { DEFAULT_PROFILE } from '../packages/shell/scripts/lib/profile-name.mjs'
 import { provisionScratchProfile } from './lib/scratch-profile.mjs'
@@ -42,7 +42,7 @@ const PROFILE = DEFAULT_PROFILE
 const IDLE = '提问，回车发送'
 const PLACEHOLDER = 'Type a message'
 const SESS = `queue-flush-${process.pid}`
-const OUT = join(REPO, 'verify', 'queue-flush-out')
+const OUT = process.env.QUEUE_FLUSH_OUT || join(REPO, 'verify', 'queue-flush-out')
 
 const arg = (name, def) => {
 	const i = process.argv.indexOf(`--${name}`)
@@ -193,7 +193,7 @@ const waitPane = async (session, pred, timeoutMs, everyMs = 300) => {
 const snap = (name, session = SESS) => {
 	const esc = capture(session, true)
 	writeFileSync(join(OUT, `${name}.ans`), scrub(esc))
-	console.log(`  snapshot: verify/queue-flush-out/${name}.ans`)
+	console.log(`  snapshot: ${relative(REPO, join(OUT, `${name}.ans`))}`)
 	return capture(session)
 }
 const launch = (session, cols, rows) => {

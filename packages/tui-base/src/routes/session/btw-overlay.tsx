@@ -240,7 +240,11 @@ export function BtwPanel(props: { controller: BtwController }) {
 
 /** The dialog-stack face the opener needs (structural useDialog slice). */
 export interface BtwDialogHost {
-	replace(input: () => JSX.Element, onClose?: () => void): unknown
+	replace(
+		input: () => JSX.Element,
+		onClose?: () => void,
+		options?: { backdrop?: "opaque" | "none" },
+	): unknown
 	clear(): void
 }
 
@@ -265,6 +269,7 @@ export function createBtwOpener(deps: {
 			() => {
 				deps.controller.close()
 			},
+			{ backdrop: "none" },
 		)
 	}
 	return (argText: string): BtwOpenOutcome => {
@@ -302,6 +307,7 @@ export function createBtwOpener(deps: {
 			() => {
 				deps.controller.close()
 			},
+			{ backdrop: "none" },
 		)
 		return "input"
 	}

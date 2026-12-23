@@ -1702,13 +1702,14 @@ export function WidgetsDock(props: {
 	 * turn end (NOT per visible line, so a 0↔1 line flip never flickers the
 	 * frame, H2). Omitted → derived from the rows (dockTurnActive). */
 	turnActive?: () => boolean
-	/** Suppress native TodosPanel while `@aiwayds/dsh-orchestrator` drives its
-	 * own active progress dock above the composer. */
+	/** Suppress Todos content (tree/tab/brief) while `@aiwayds/dsh-orchestrator`
+	 * owns its own plan todo list; `todo_write` still renders as a normal tool call. */
 	orchestratorActive?: () => boolean
 }): JSX.Element {
-	const rows = (): readonly SeamRow[] =>
+	const rows = (): readonly SeamRow[] => props.rows
+	const todoRows = (): readonly SeamRow[] =>
 		props.orchestratorActive?.() === true
-			? props.rows.filter((row) => !(row.kind === "tool" && (row.name === "todo_write" || row.name === "todowrite")))
+			? props.rows.filter((row) => !(row.kind === "tool" && TODO_TOOL_NAMES.has(row.name)))
 			: props.rows
 	const dimensions = useTerminalSize()
 	const theme = useThemeOptional()
@@ -1759,7 +1760,7 @@ export function WidgetsDock(props: {
 	createEffect(() =>
 		activityFrameLatch.push(
 			turnActive() ||
-				mergedLowerHasContent(rows()) ||
+				mergedLowerHasContent(todoRows()) ||
 				mergedThinkRows(rows(), Date.now(), motionDecorationsEnabled()).length > 0 ||
 				mergedToolRows(rows(), Date.now(), motionDecorationsEnabled()).length > 0,
 		),
@@ -1794,7 +1795,7 @@ export function WidgetsDock(props: {
 		return {
 			think: mergedThinkRows(currentRows, now, motionDecorationsEnabled()),
 			tools: mergedToolRows(currentRows, now, motionDecorationsEnabled()),
-			todos: latestTodos(currentRows),
+			todos: latestTodos(todoRows()),
 			agents: mergedRunningAgents(currentRows),
 			// 指令4: no explicit todo anchor — `todoBriefLine` uses the unified
 			// text-signature first-seen map (task set establishment time).
@@ -1838,7 +1839,7 @@ export function WidgetsDock(props: {
 	// share the one height tween and the one width law (fitLine/takeWidth).
 	const tabContentLines = (): MergedDockLine[] => {
 		void dockSpin()
-		return activityDockTab() === "main" ? frameLines() : todoTabLines(rows(), width(), mergedDockCursor())
+		return activityDockTab() === "main" ? frameLines() : todoTabLines(todoRows(), width(), mergedDockCursor())
 	}
 	// motion-full regression (2026-11-23): the height-tween FEED must use the
 	// RAW target line count, never `tabContentLines().length`. For the main tab
@@ -1851,7 +1852,7 @@ export function WidgetsDock(props: {
 	// untouched target — same data, no tween clip — so the tween advances to the
 	// exact terminal count. FlatDock already feeds from its raw `allLines()`.
 	const tabTargetLineCount = (): number =>
-		activityDockTab() === "main" ? mergedFrame().lines.length : todoTabLines(rows(), width(), mergedDockCursor()).length
+		activityDockTab() === "main" ? mergedFrame().lines.length : todoTabLines(todoRows(), width(), mergedDockCursor()).length
 	createEffect(() => {
 		if (!activityFrameLatch.shown()) return
 		setDockHeightTarget(tabTargetLineCount())
@@ -2030,19 +2031,19 @@ export function WidgetsDock(props: {
 			innerWidth: dimensions().width - 3,
 		})
 	}
-	const compactLower = () => mergedCompactLowerLines(rows())
+	const compactLower = () => mergedCompactLowerLines(todoRows())
 	// R8: the brief row heads the main tab's lower zone (above the todo tree),
 	// replacing the framed scene-A pinned brief on compact terminals. Only
 	// present while a subagent runs; `compactHeight()` counts it via
 	// `compactContent().length`, so the added row is always budgeted.
-	const compactBrief = () => mergedCompactBriefLines(rows(), Date.now(), width())
+	const compactBrief = () => mergedCompactBriefLines(todoRows(), Date.now(), width())
 	// main keeps the 2 rule lines + the brief + the lower zone; todo shows the
 	// pure todo tree via the SAME builder the framed todo tab uses. When the tree
 	// is empty both return no content rows — the empty state is the tab bar alone.
 	const compactContent = () =>
 		activityDockTab() === "main"
 			? [...compactBrief(), ...compactLower()]
-			: todoTabLines(rows(), width(), mergedDockCursor())
+			: todoTabLines(todoRows(), width(), mergedDockCursor())
 	const compactRuleCount = () => (activityDockTab() === "main" ? 2 : 0)
 	// +1 for the new tab-bar row.
 	const compactHeight = () => 1 + compactRuleCount() + compactContent().length

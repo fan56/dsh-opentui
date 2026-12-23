@@ -18,9 +18,20 @@ export const ORCHESTRATOR_PLUGIN_RECORD_TYPES: ReadonlySet<string> = new Set([
   'plugin:dsh-orchestrator/phase',
 ])
 
+/**
+ * The ask lifecycle record from orchestrator >=1.2.0. Deliberately in TRACKED
+ * but NOT in PLUGIN_RECORD_TYPES: an ask row is forwarded once a session is
+ * already tracked by a role/model row, but must not activate tracking on its
+ * own (a stale ask in an otherwise non-orchestrator session must not open the
+ * event firehose). Its payload is field-projected by the switch below instead
+ * of the whole-record passthrough used for role/phase.
+ */
+export const ORCHESTRATOR_ASK_RECORD = 'plugin:dsh-orchestrator/ask'
+
 export const ORCHESTRATOR_TRACKED_EVENT_TYPES: ReadonlySet<string> = new Set([
   'plugin:dsh-orchestrator/role',
   'plugin:dsh-orchestrator/phase',
+  ORCHESTRATOR_ASK_RECORD,
   'step/start',
   'todo/write',
   'turn/start',
@@ -97,6 +108,35 @@ export function projectOrchestratorEventData(
   }
 
   switch (type) {
+    case ORCHESTRATOR_ASK_RECORD: {
+      // Field-level whitelist: callId + status are always present; `questions`
+      // only on `pending`, `answers` only on `answered`. Never forward extra keys.
+      const callId = typeof data.callId === 'string' ? data.callId : ''
+      const status = data.status === 'pending' || data.status === 'answered'
+        || data.status === 'cancelled' || data.status === 'error'
+        ? data.status
+        : undefined
+      if (callId === '' || status === undefined) return undefined
+      const out: Record<string, unknown> = { callId, status }
+      if (status === 'pending' && Array.isArray(data.questions)) {
+        out.questions = data.questions
+          .filter(isRecord)
+          .map((q) => ({
+            ...(typeof q.id === 'string' ? { id: q.id } : {}),
+            ...(typeof q.question === 'string' ? { question: q.question } : {}),
+          }))
+          .filter((q) => typeof q.id === 'string' && typeof q.question === 'string')
+      }
+      if (status === 'answered' && isRecord(data.answers)) {
+        const answers: Record<string, string> = {}
+        for (const [key, value] of Object.entries(data.answers)) {
+          if (typeof value === 'string') answers[key] = value
+        }
+        out.answers = answers
+      }
+      return out
+    }
+
     case 'turn/start':
     case 'step/start':
       return {}

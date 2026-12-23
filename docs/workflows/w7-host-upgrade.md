@@ -21,3 +21,11 @@
    - **预防（已落地清偿）**：绝对 symlink → **构建期 copy 真实目录**（`provision-inproc-profile.mjs` [3/7]，幂等 sha 匹配跳过）；`--repair` 保留 CLI 兼容但 no-op，冲突 report-only 与 symlink 创建/修复删除；`real-client-gate.sh` readlink 断言退役 → 真实目录 + index.js sha256 匹配断言（`024-s6-legacy-slice.md:311-320`）；交叉污染验证：A/B 两 worktree 不同 commit provision 同一 scratch → 旧代码遇真实目录报 conflict + 指纹失配 FAIL loud，删 worktree 后重建无悬链（`:316-320`）；T5 指纹守卫拒陈旧/漂移（`024-e2e-requirements.md:16`）。
    - 升级纪律：host closure symlink 自动跟随升级但须验断链（`024-host-rc5-upgrade-precheck.md:44`）；新 worktree 无软链 + `pnpm install --frozen-lockfile` 全链是 tag 门禁（`024-s6-legacy-slice.md:334-338`）。
 2. **CapIR/被测二进制版本错配**：握手期望面按 profile 期望面，不按全集；版本口径失配会被误判为宿主漂移（首日 D 条勘误：`web-profile-capability-architecture.md:171` 静态解析说「缺 account」被运行时实测 12 条在场推翻，`024-day1-review-oldfox.md:70-82`）。预防：升级后先跑运行时实测对账（diff 非空先修映射数据重推导，不判漂移），根因未查登记勘误、实测优先（`024-day1-review-oldfox.md:40,77`）。
+
+## 四、无类型/手写宿主切片核对清单（0.3.0-rc.1 教训）
+
+`dsh 0.3.0-rc.1` 将 `modelCatalog` / `initializeDefaultModel` 从 `sessionController` 迁至 `modelController`（`dsh-api-settings-controller`），但 `v2.0.0` 升级时因 bridge tests 使用 `stubController()` 且未重提 CapIR，直到发版后才暴露。后续每次调整 `HOST_PEER_RANGE` 必须按以下清单逐项核对：
+
+1. **运行真实宿主控制器契约脚本**：在目标 `dsh` 二进制环境下执行 `node scripts/check-host-contract.mjs`（CI `Pack / cold start` job 也会对标定版本执行），禁止仅依赖手写 `stubController()` 单测作为宿主接口兼容证据。
+2. **审计 bridge 手写结构切片与 `dsh-base` 进程内回退**：逐一核对 `packages/bridge/src/index.ts`、`model-surface.ts`、`settings-adapter.ts`、`credentials-adapter.ts` 中的 `*Like` 结构接口；同时确认 stock `opentui-monday` 进程内 profile（不挂载 `dsh-api-settings-controller`）上的 `dsh-base` 回退路径仍然成立。
+3. **发版前实机冒烟 `/model` 与 Orchestrator 配置页**：在目标 `dsh` 版本上拉起真实 TUI，确认 `/model` 列表、默认模型加载、以及内置 Orchestrator 配置面板均能正常取回目录，再打正式 release tag。

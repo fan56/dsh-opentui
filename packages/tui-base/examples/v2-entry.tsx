@@ -41,6 +41,7 @@ import { WelcomeHero } from "../src/routes/welcome-hero"
 import { useTerminalSize } from "../src/routes/session/terminal-size"
 import { pickDailyQuote } from "../src/routes/quotes"
 import { registerSubagentSteerFeedback } from "../src/routes/session/subagent-markers"
+import { subagentNamePrefix } from "../src/routes/session/subagent-name"
 import { createSeamRows } from "../src/routes/session/seam-rows"
 import {
 	initialFooterProbeState,
@@ -877,7 +878,7 @@ function V2SessionPageBody(props: {
 	// their header painted without per-caller title hacks.
 	const pickOne = (
 		title: string,
-		options: { title: string; value: string; description?: string }[],
+		options: { title: string; value: string; description?: string; details?: string[] }[],
 		headerLine?: string,
 		currentValue?: string,
 		extras?: PickOneExtras,
@@ -934,6 +935,7 @@ function V2SessionPageBody(props: {
 									title: option.title,
 									value: option.value,
 									description: option.description,
+									details: option.details,
 								}))
 							}
 							extrasTick()
@@ -973,7 +975,14 @@ function V2SessionPageBody(props: {
 	// commits, esc resolves undefined (the chain aborts).
 	const promptText = (
 		title: string,
-		opts?: { placeholder?: string; mask?: boolean; initial?: string },
+		opts?: {
+			placeholder?: string
+			mask?: boolean
+			initial?: string
+			size?: "medium" | "large" | "xlarge"
+			tone?: "accent" | "warning"
+			details?: import("../src/ui/dialog-prompt").DialogPromptDetails
+		},
 	) =>
 		new Promise<string | undefined>((resolvePrompt) => {
 			let settled = false
@@ -983,6 +992,13 @@ function V2SessionPageBody(props: {
 				dialog.clear()
 				resolvePrompt(value)
 			}
+			const frameOpts =
+				opts?.size !== undefined || opts?.tone !== undefined
+					? {
+							...(opts.size !== undefined ? { size: opts.size } : {}),
+							...(opts.tone !== undefined ? { tone: opts.tone } : {}),
+						}
+					: undefined
 			dialog.replace(
 				() =>
 					createComponent(DialogPrompt, {
@@ -990,10 +1006,13 @@ function V2SessionPageBody(props: {
 						placeholder: opts?.placeholder,
 						mask: opts?.mask,
 						value: opts?.initial,
+						size: opts?.size,
+						details: opts?.details,
 						onConfirm: (value: string) => done(value),
 						onCancel: () => done(undefined),
 					}),
 				() => done(undefined),
+				frameOpts,
 			)
 		})
 	// /btw side-question overlay (feature batch F3) — host-entry-v2 parity.
@@ -1316,6 +1335,19 @@ function V2SessionPageBody(props: {
 		reclaimFocus: () => {
 			if (composerRef && !composerRef.focused()) composerRef.focus()
 		},
+		// F1-A3 source line: name the subagent from the reactive projection
+		// roster (same name-prefix rule as the /subagents rows); absent → short
+		// id fallback. Reading projection.rows inside the card render tracks
+		// roster updates, so a label arriving after the card mounts paints.
+		subagentLabel: (childSessionId: string) => {
+			for (const row of projection.rows) {
+				if (row.kind !== "subagents") continue
+				const child = row.children.find((item) => item.id === childSessionId)
+				if (child !== undefined) return `${subagentNamePrefix(child.name, child.label)}${child.label}`
+			}
+			return undefined
+		},
+		rows: () => projection.rows,
 	})
 
 	// R1b/oldfox-R1: the shipped client mounts SessionComposer (v2), not the

@@ -93,6 +93,33 @@ async function waitForClosed(read: () => number, want: number, timeoutMs = 1500)
   return read()
 }
 
+/**
+ * Sample the painted title densely within a bounded window after a trigger.
+ * The exit fade is a FADE_MS (160ms, src/contracts.ts) transient on the
+ * wall-clock animation tick: once it lands the panel unmounts and the tinted
+ * title is gone for good, and on a loaded CI runner one paced poll iteration
+ * (flush + capture + 16ms sleep) can stride clean over that whole window and
+ * report a false regression. The 1ms yield is the minimum that lets the
+ * renderer's animation clock advance — flush() alone returns via microtasks
+ * when the scheduler looks idle and would freeze the fade — while keeping
+ * the sampling interval far below the 160ms fade.
+ */
+async function sampleTitleWithin(
+  setup: Awaited<ReturnType<typeof testRender>>,
+  predicate: (fg: { toInts(): readonly number[] }) => boolean,
+  windowMs: number,
+): Promise<boolean> {
+  const deadline = Date.now() + windowMs
+  for (;;) {
+    await Bun.sleep(1)
+    await setup.flush()
+    const spans = setup.captureSpans().lines.flatMap((line) => line.spans)
+    const title = spans.find((span) => span.text.includes("Exiting"))
+    if (title !== undefined && predicate(title.fg)) return true
+    if (Date.now() >= deadline) return false
+  }
+}
+
 describe("theme projection", () => {
   test("tone selects the frame token; an override changes style only", () => {
     expect(resolveFrameToken(theme, "accent")).toEqual(theme.border.focused)
@@ -126,11 +153,11 @@ describe("theme projection", () => {
     expect(resolveScrimAlpha(12.6)).toBe(13)
   })
 
-  test("scrim color clones and only alpha changes", () => {
+  test("scrim color clones and always resolves opaque (opentui #837)", () => {
     const color = resolveScrimColor(theme, 174)
-    expect(color.toInts()).toEqual([0, 0, 0, 174])
-    expect(theme.background.scrim.toInts()[3]).toBe(150)
-    expect(resolveScrimColor(theme).toInts()).toEqual([0, 0, 0, 150])
+    expect(color.toInts()).toEqual([0, 0, 0, 255])
+    expect(theme.background.scrim.toInts()[3]).toBe(255)
+    expect(resolveScrimColor(theme).toInts()).toEqual([0, 0, 0, 255])
   })
 
   test("identity gradient is full-tier only and never on wide titles", () => {
@@ -150,7 +177,7 @@ describe("theme projection", () => {
   })
 
   test("the fallback theme is the only palette and keeps dialog scrim parity", () => {
-    expect(theme.background.scrim.toInts()).toEqual([0, 0, 0, 150])
+    expect(theme.background.scrim.toInts()).toEqual([0, 0, 0, 255])
     expect(Object.isFrozen(theme)).toBe(true)
   })
 })
@@ -587,7 +614,10 @@ describe("Panel render", () => {
       expect(settled, "enter fade settles back to the base title colour").toBe(true)
       expect(closed).toBe(0)
       setup.mockInput.pressEscape()
-      const tinted = await waitForTitle(setup, (fg) => fg.toInts().some((v, i) => v !== theme.text.base.toInts()[i]))
+      // The tinted phase is a FADE_MS transient (see sampleTitleWithin): poll
+      // it densely in the first 200ms after Esc instead of the paced poll,
+      // which a loaded runner can stride over in a single iteration.
+      const tinted = await sampleTitleWithin(setup, (fg) => fg.toInts().some((v, i) => v !== theme.text.base.toInts()[i]), 200)
       expect(tinted, "title is tinted away from the base colour while exiting").toBe(true)
       expect(closed).toBe(0) // still fading out
       expect(await waitForClosed(() => closed, 1)).toBe(1)

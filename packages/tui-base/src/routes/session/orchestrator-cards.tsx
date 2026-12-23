@@ -157,6 +157,7 @@ export interface PhaseCardDisplayModel {
 	toolStatus: "running" | "done" | "error"
 	askLines: Array<{ icon: string; question: string; answer: string }>
 	askBatches: Array<{ header: string; items: Array<{ icon: string; question: string; answer: string }> }>
+	todoTitle: string
 	todoLine?: string
 	todoDone: number
 	todoTotal: number
@@ -166,6 +167,9 @@ export interface PhaseCardDisplayModel {
 	replyPreview?: string
 	extraReplies: number
 	streamingPreview?: string
+	handoffNotes?: string
+	handoffPlan?: string
+	handoffPlanTitle?: string
 }
 
 export function buildPhaseCardDisplay(entry: PhaseCardEntry, nowMs = Date.now()): PhaseCardDisplayModel {
@@ -245,6 +249,15 @@ export function buildPhaseCardDisplay(entry: PhaseCardEntry, nowMs = Date.now())
 	let todoDone = 0
 	const todoTotal = entry.todos.length
 	const todoItems: PhaseCardDisplayModel["todoItems"] = []
+	const isReviewPhase =
+		entry.role === "planner"
+		&& (entry.openReason === "review" || entry.openReason === "progress" || entry.openReason === "tool-failures")
+	const todoTitle =
+		entry.role === "executor"
+			? t("orchestrator.card.todoTitle")
+			: isReviewPhase
+				? t("orchestrator.card.reviewTodoTitle")
+				: t("orchestrator.card.plannerTodoTitle")
 	if (entry.todos.length > 0) {
 		todoDone = entry.todos.filter((item) => item.status === "completed").length
 		const active = entry.todos.find((item) => item.status === "in_progress") ?? entry.todos.find((item) => item.status === "pending")
@@ -252,11 +265,23 @@ export function buildPhaseCardDisplay(entry: PhaseCardEntry, nowMs = Date.now())
 			active !== undefined
 				? t("orchestrator.card.todoActive", { done: todoDone, total: todoTotal, task: active.text })
 				: t("orchestrator.card.todoDone", { done: todoDone, total: todoTotal })
-		if (entry.role === "executor") {
-			for (const item of entry.todos) {
-				const mark = item.status === "completed" ? "✓" : item.status === "in_progress" ? "◐" : "○"
-				todoItems.push({ mark, no: item.no, text: item.text, status: item.status })
-			}
+		for (const item of entry.todos) {
+			const mark = item.status === "completed" ? "✓" : item.status === "in_progress" ? "◐" : "○"
+			todoItems.push({ mark, no: item.no, text: item.text, status: item.status })
+		}
+	}
+
+	let handoffNotes: string | undefined
+	let handoffPlan: string | undefined
+	let handoffPlanTitle: string | undefined
+	if (!running && entry.role === "planner" && entry.closeReason === "handoff") {
+		const notes = typeof entry.notes === "string" ? entry.notes.trim() : ""
+		const plan = typeof entry.plan === "string" ? entry.plan.trim() : ""
+		if (notes !== "") handoffNotes = notes
+		if (plan !== "") {
+			handoffPlan = plan
+			const heading = plan.split("\n").find((line) => /^#\s+\S/.test(line)) ?? plan.split("\n")[0] ?? ""
+			handoffPlanTitle = heading.trim()
 		}
 	}
 
@@ -297,6 +322,7 @@ export function buildPhaseCardDisplay(entry: PhaseCardEntry, nowMs = Date.now())
 		toolStatus,
 		askLines,
 		askBatches,
+		todoTitle,
 		...(todoLine !== undefined ? { todoLine } : {}),
 		todoDone,
 		todoTotal,
@@ -306,6 +332,9 @@ export function buildPhaseCardDisplay(entry: PhaseCardEntry, nowMs = Date.now())
 		...(replyPreview !== undefined ? { replyPreview } : {}),
 		extraReplies,
 		...(streamingPreview !== undefined ? { streamingPreview } : {}),
+		...(handoffNotes !== undefined ? { handoffNotes } : {}),
+		...(handoffPlan !== undefined ? { handoffPlan } : {}),
+		...(handoffPlanTitle !== undefined && handoffPlanTitle !== "" ? { handoffPlanTitle } : {}),
 	}
 }
 
@@ -320,6 +349,8 @@ export function OrchestratorPhaseCard(props: {
 	const renderer = tryUseRenderer()
 	const [tick, setTick] = createSignal(0)
 	const [collapsed, setCollapsed] = createSignal(props.initialCollapsed ?? false)
+	const [showHandoffPlan, setShowHandoffPlan] = createSignal<boolean | null>(null)
+	const planExpanded = () => showHandoffPlan() ?? (model().handoffNotes === undefined)
 	const running = () => props.entry.closedSeq === null
 	onAnimationTick(
 		() => (running() && motionDecorationsEnabled() && motionAnimationRunning() ? motionFrameRate() : undefined),
@@ -391,6 +422,8 @@ export function OrchestratorPhaseCard(props: {
 			|| m.previewReplies.length > 0
 			|| m.expandedReply !== undefined
 			|| m.streamingPreview !== undefined
+			|| m.handoffNotes !== undefined
+			|| m.handoffPlan !== undefined
 		)
 	}
 
@@ -461,8 +494,8 @@ export function OrchestratorPhaseCard(props: {
 							flexDirection="column"
 						>
 							<box flexDirection="row" justifyContent="space-between" alignItems="center">
-								<text fg={muted()} wrapMode="none">
-									<b>{t("orchestrator.card.todoTitle")}</b>
+								<text fg={props.entry.role === "planner" ? accentColor() : muted()} wrapMode="none">
+									<b>{model().todoTitle}</b>
 								</text>
 								<text wrapMode="none">
 									<span style={{ fg: success() }}>
@@ -605,6 +638,99 @@ export function OrchestratorPhaseCard(props: {
 										syntaxStyle={props.syntaxStyle!}
 										fg={base()}
 									/>
+								</Show>
+							</box>
+						)}
+					</Show>
+
+					<Show when={model().handoffNotes}>
+						{(notes) => (
+							<box
+								backgroundColor={palette().insetBg}
+								border={["left"]}
+								borderStyle="single"
+								borderColor={warning()}
+								paddingLeft={1}
+								paddingRight={1}
+								flexDirection="column"
+							>
+								<text fg={warning()} wrapMode="word">
+									<b>{`▸ ${t("orchestrator.card.handoffNotesLabel")}`}</b>
+								</text>
+								<Show
+									when={props.syntaxStyle !== undefined}
+									fallback={
+										<text fg={base()} wrapMode="word">
+											{notes()}
+										</text>
+									}
+								>
+									<markdown
+										renderNode={props.renderNode}
+										content={notes()}
+										streaming={false}
+										internalBlockMode="top-level"
+										tableOptions={{ style: "grid", cellPaddingX: 1 }}
+										syntaxStyle={props.syntaxStyle!}
+										fg={base()}
+									/>
+								</Show>
+							</box>
+						)}
+					</Show>
+
+					<Show when={model().handoffPlan}>
+						{(plan) => (
+							<box
+								backgroundColor={palette().insetBg}
+								border={["left"]}
+								borderStyle="single"
+								borderColor={accentColor()}
+								paddingLeft={1}
+								paddingRight={1}
+								flexDirection="column"
+							>
+								<box
+									flexDirection="row"
+									justifyContent="space-between"
+									alignItems="center"
+									onMouseUp={() => {
+										if (renderer?.getSelection()?.getSelectedText()) return
+										setShowHandoffPlan(!planExpanded())
+									}}
+								>
+									<text fg={accentColor()} wrapMode="word">
+										<b>
+											{`${planExpanded() ? "▾" : "▸"} ${t(
+												model().handoffNotes !== undefined
+													? "orchestrator.card.handoffFullPlanLabel"
+													: "orchestrator.card.handoffPlanLabel",
+											)}`}
+										</b>
+										<Show when={model().handoffPlanTitle}>
+											{(title) => <span style={{ fg: muted() }}>{` · ${title()}`}</span>}
+										</Show>
+									</text>
+								</box>
+								<Show when={planExpanded()}>
+									<Show
+										when={props.syntaxStyle !== undefined}
+										fallback={
+											<text fg={base()} wrapMode="word">
+												{plan()}
+											</text>
+										}
+									>
+										<markdown
+											renderNode={props.renderNode}
+											content={plan()}
+											streaming={false}
+											internalBlockMode="top-level"
+											tableOptions={{ style: "grid", cellPaddingX: 1 }}
+											syntaxStyle={props.syntaxStyle!}
+											fg={base()}
+										/>
+									</Show>
 								</Show>
 							</box>
 						)}

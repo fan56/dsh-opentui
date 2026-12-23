@@ -28,7 +28,7 @@ import {
 const HELLO = {
 	protocolVersion: BRIDGE_PROTOCOL_VERSION,
 	bridgeVersion: "0.1.0",
-	hostVersion: "0.2.2-rc.3",
+	hostVersion: "0.3.0-rc.1",
 }
 
 function fakeTransport(replies: Record<string, unknown> = { "bridge.hello": HELLO, "bridge.ping": HELLO }) {
@@ -75,10 +75,10 @@ describe("fail-fast three elements", () => {
 	test("BridgeBootstrapError message contains all three, self-contained", () => {
 		const err = new BridgeBootstrapError({
 			code: "VERSION_INCOMPATIBLE",
-			diagnosis: "protocolVersion mismatch: client=1, bridge=2, host=0.2.2-rc.3",
+			diagnosis: "protocolVersion mismatch: client=1, bridge=2, host=0.3.0-rc.1",
 		})
 		// 1. diagnosis
-		expect(err.message).toContain("protocolVersion mismatch: client=1, bridge=2, host=0.2.2-rc.3")
+		expect(err.message).toContain("protocolVersion mismatch: client=1, bridge=2, host=0.3.0-rc.1")
 		expect(err.diagnosis).toContain("protocolVersion mismatch")
 		// 2. repair command
 		expect(err.message).toContain(`Fix: ${BRIDGE_REPAIR_COMMAND}`)

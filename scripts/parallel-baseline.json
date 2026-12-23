@@ -1,0 +1,20 @@
+{
+  "comment": "Per-layer/per-domain serial case-count baseline for scripts/test-parallel.mjs (issue #74). The runner reconciles every non-serial run against it and exits 1 on case-count drift; resolution priority is --baseline <path> > this file > the newest run-dir baseline. Update flow: run 'node scripts/test-parallel.mjs --serial-baseline --tier unit,ft', verify the numbers, then update this file via PR with the serial-run evidence cited in the commit message (docs/testing.md §1.4). Numbers are 'Ran N tests' totals; bun counts skipped tests in N, so skipIf flips on another machine do not shift totals.",
+  "generatedAt": "2026-12-21T06:56:29.000Z",
+  "source": "ubuntu CI parallel run 50746888268 (.proof/testpar-01/run-20261221T065546Z) on PR #111 (feat/planner-todo-and-handoff-view), 8/8 domains OK, 4039 cases (pass 4033 / fail 0 / skip 6); unit 3391 (212 files) / ft 648 (79 files). Drift vs previous baseline: unit-tui-base 1513->1514 (+1: orchestrator-state planner todos isolation), ft-tui-base-2 94->95 (+1: orchestrator-ui planner todos + handoff card).",
+  "selection": { "tiers": ["unit","ft"], "only": [] },
+  "domains": {
+    "unit-bridge": { "files": 49, "cases": 598 },
+    "unit-shell": { "files": 73, "cases": 1183 },
+    "unit-tui-base": { "files": 82, "cases": 1514 },
+    "unit-misc": { "files": 8, "cases": 96 },
+    "ft-tui-base-1": { "files": 20, "cases": 221 },
+    "ft-tui-base-2": { "files": 20, "cases": 95 },
+    "ft-tui-base-3": { "files": 20, "cases": 162 },
+    "ft-shell-panelkit": { "files": 19, "cases": 170 }
+  },
+  "totals": {
+    "unit": { "files": 212, "cases": 3391 },
+    "ft": { "files": 79, "cases": 648 }
+  }
+}

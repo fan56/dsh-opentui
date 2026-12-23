@@ -12,15 +12,38 @@ then fix this document.
 
 ## 1. Overview
 
-Four test tiers, one runner (`scripts/test-tier.mjs`), one command to see the
-file → tier matrix: `bun run test:list`.
+Four test tiers. Since 2026-12-11 the default entry is the parallel runner
+(`scripts/test-parallel.mjs`); `scripts/test-tier.mjs` is kept as the escape
+hatch (`test:tier:*` aliases), not deleted, and remains the source of truth
+for the classification rules below. One command to see the file → tier matrix:
+`bun run test:list`.
 
 | Tier | What it tests | Command | Needs |
 |---|---|---|---|
 | **unit** | Pure logic / state machines / hand-built ctx | `bun run test:unit` | bun + installed deps only |
 | **ft** | **Real renderer** (`testRender` / `@opentui/core/testing`) or real assembly (`verify:` entry→host contracts); no network, no tmux | `bun run test:ft` | bun only |
 | **ui** | Visual/geometry numbers: tmux capture + ANSI/geometry assertions | `bun run test:ui` | tmux, bun, `dsh`, provisioned profile |
-| **e2e** | Real client + real host + full user flows (local fake/mock model by default; real model opt-in) | `bun run test:e2e` | tmux, dsh, profile; live legs opt-in via `DSH_E2E_LIVE=1`, `/agents` gate via `DSH_AGENTS_E2E=1` (no podman — retired) |
+| **e2e** | Real client + real host + full user flows; `test:e2e` runs the two OFFLINE legs (`e2e-flows`, `e2e-steer-queue`) only | `bun run test:e2e` | tmux, dsh, profile. It does NOT react to `DSH_E2E_LIVE=1` (`remote-live-smoke`, `queue-flush-repro`) or `DSH_AGENTS_E2E=1` (`/agents` gate) — use `test:tier:e2e` for those opt-in legs (no podman — retired) |
+
+Runner tier semantics (same names as `scripts/test-tier.mjs`, explicit domain
+sets — not name prefixes) and entry mapping:
+
+| `--tier` | Domains | npm entry |
+|---|---|---|
+| `unit` / `ft` | 4 unit domains / 2 ft domains | `test:unit` / `test:ft` |
+| `ui` | ui-matrix, ui-text-leak, ui-agents-mount | `test:ui` |
+| `e2e` | e2e-flows, e2e-steer-queue (no live/opt-in legs) | `test:e2e` |
+| `families` | six host family gates (no verifygate) | `test:families` |
+| `realhost` | all 12 real-host domains | — |
+| `comp` | 6 comp domains | — |
+| (none) | default `unit,ft,realhost` = 18 domains, includes families + verifygate | `test:parallel` |
+| `unit,ft,ui,e2e` | four-layer scope = 11 domains (no families/verifygate) | `test:all` |
+
+The default selection (including `test:parallel`) contains verifygate; with
+other dsh sessions on the machine that domain ends NOT RUN (exit 2), so the
+batch is not all-green. verifygate has no dedicated named entry: the default
+selection (including `test:parallel`) includes it; to run it alone use
+`scripts/real-client-gate.sh` or `--only e2e-family-verifygate`.
 
 **ft** means "fixture/renderer test": the test drives the real OpenTUI
 renderer in-process through `@opentui/core/testing` and asserts on captured
@@ -291,7 +314,7 @@ defense, not something adjacent.
    - `bun run test:ft` (and `bun run test:unit` if you touched unit files)
    - `bun run typecheck:entry`
    - `bun run verify:assembly`
-   - full suite: `for p in packages/*/; do (cd "$p" && bun test); done`
+   - four-layer default: `bun run test:all` (= `node scripts/test-parallel.mjs --tier unit,ft,ui,e2e`). Escape hatches are NOT equivalent: `test:tier:unit` (= `node scripts/test-tier.mjs unit`) runs only the unit classification; `for p in packages/*/; do (cd "$p" && bun test); done` runs every test in each package.
 6. **Commit.** Watch out for the parallel-agent pitfalls in §9
    (`index.lock`).
 
@@ -306,8 +329,8 @@ each package's `bunfig.toml` for the `[test].preload`.
 
 | Gate | Command | What it owns |
 |---|---|---|
-| Full suite | `for p in packages/*/; do (cd "$p" && bun test); done` | everything (unit + ft + assembly contracts) |
-| ft tier | `bun run test:ft` | names the ft contract explicitly so a green run cannot hide an empty ft layer |
+| Four-layer scope (named entry) | `bun run test:all` (= `node scripts/test-parallel.mjs --tier unit,ft,ui,e2e`, 11 domains) | 四层口径（unit+ft+ui+e2e 默认离线腿）；families/comp/verifygate 不在其中。Escape hatches are NOT equivalent to it: `test:tier:all` (= `node scripts/test-tier.mjs all`) runs the four old tiers serially; `test:tier:unit` runs only the unit classification; `for p in packages/*/; do (cd "$p" && bun test); done` runs all tests in every package. |
+| ft tier | `bun run test:ft` (= `node scripts/test-parallel.mjs --tier ft`) | names the ft contract explicitly so a green run cannot hide an empty ft layer |
 | Entry typecheck | `bun run typecheck:entry` | the entry assembly chain only (tui-base carries historical package-wide errors; this leg owns zero) |
 | Assembly | `bun run verify:assembly` (= `cd packages/tui-base && bun test -t '^verify:'`) | entry→host wiring contracts |
 
@@ -320,9 +343,10 @@ requirement was retired with the container suite in 025-w3-2).
 1. `pnpm install --frozen-lockfile`
 2. stub `@deepseek-ai/dsh-client-connection` (resolution-only package written
    into `packages/shell/node_modules/`; it throws if actually invoked)
-3. per-package `bun test` (full suite)
-4. `bun run test:ft`
-5. `bun run typecheck:entry`
+3. `node scripts/test-parallel.mjs --tier unit,ft` (default entry; replaces the
+   old per-package `bun test` sweep + `bun run test:ft`)
+4. `bun run typecheck:entry`
+5. bridge `bun run typecheck`
 6. `bun test -t '^verify:'` in tui-base (assembly)
 
 So hosted CI covers unit + ft + the two gates. `test:ui` / `test:e2e` are NOT

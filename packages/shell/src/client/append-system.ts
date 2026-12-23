@@ -220,6 +220,7 @@ ${APPEND_SYSTEM_MARKER} persona suffix = $DSH_HOME/APPEND_SYSTEM.md, evaluated b
             name: '@deepseek-ai/dsh-tool-web'
             config:
               fetch: true
+              search: true
               searchTimeoutMs: 60000
           - id: present
             name: '@deepseek-ai/dsh-tool-present'
