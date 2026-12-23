@@ -134,14 +134,14 @@ export const COMPANIONS = Object.freeze([
   Object.freeze({
     name: '@aiwayds/dsh-dcp',
     short: 'dcp',
-    declaredRange: '^0.15.0',
+    declaredRange: '^0.17.0',
     defaultOn: true,
     reason: 'added as default companion for context compression (/dcp) with pressure, round and model-switch triggers.',
   }),
   Object.freeze({
     name: '@aiwayds/dsh-feishu',
     short: 'feishu',
-    declaredRange: '^0.28.0',
+    declaredRange: '^0.29.0',
     defaultOn: true,
     reason: 'added as default companion for Feishu/Lark bot onboarding, card interactions and background push.',
   }),
