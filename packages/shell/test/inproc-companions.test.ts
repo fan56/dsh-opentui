@@ -61,7 +61,8 @@ describe('inproc companion catalog', () => {
     // catalog ranges must admit them or a fresh HOME silently installs 14/18.
     const admitted = [
       ['orchestrator', '1.2.0'],
-      ['feishu', '0.28.1'],
+      ['dcp', '0.17.0'],
+      ['feishu', '0.29.1'],
       ['llm-proxy', '0.10.1'],
       ['topics-memory', '0.31.0'],
       ['vault', '0.9.1'],

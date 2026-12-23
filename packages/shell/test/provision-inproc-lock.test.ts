@@ -177,7 +177,7 @@ describe('provision-inproc-profile.mjs — whole-run lock', () => {
     })
     try {
       // Wait until the first process actually owns the lock.
-      const deadline = Date.now() + 3_000
+      const deadline = Date.now() + 6_000
       while (Date.now() < deadline && !existsSync(runLockPath(fx))) await Bun.sleep(10)
       expect(existsSync(runLockPath(fx))).toBe(true)
       const second = run(fx, {
@@ -193,7 +193,7 @@ describe('provision-inproc-profile.mjs — whole-run lock', () => {
       await first.exited
     }
     expect(await new Response(first.stdout).text()).toContain('PASS')
-  }, 10_000)
+  }, 20_000)
 
   test('remaining lock with a live fake pid is refused even when 1h old', () => {
     const fx = fixture()

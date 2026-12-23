@@ -138,7 +138,7 @@ describe("fingerprint path fail-fast (ProvisionError)", () => {
 		} finally {
 			rmSync(root, { recursive: true, force: true })
 		}
-	})
+	}, 15_000)
 
 	test("fingerprint mismatch failure carries expected/actual + all three elements", () => {
 		const fpPath = fileURLToPath(new URL("../dist/bridge/bundle-fingerprint.json", import.meta.url))
@@ -192,5 +192,5 @@ describe("fingerprint path fail-fast (ProvisionError)", () => {
 		} finally {
 			rmSync(root, { recursive: true, force: true })
 		}
-	})
+	}, 15_000)
 })

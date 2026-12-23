@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.4.1] - 2026-12-23
+
+### Fixed
+
+- Admit `@aiwayds/dsh-dcp` (`^0.17.0`) and `@aiwayds/dsh-feishu` (`^0.29.0`) in `inproc-companions.mjs` so fresh-HOME installs and the Pack cold-start gate install all 18 default companions.
+- Give `bridge-failfast.test.ts` and `provision-inproc-lock.test.ts` headroom under 8-worker parallel test load (`15s` / `20s` timeouts).
+
 ## [2.4.0] - 2026-12-23
 
 ### Added
