@@ -186,7 +186,7 @@ jobs:
       # The host the bridge is built against; must stay inside the bridge's
       # support window (packages/shell/scripts/lib/host-compat.mjs) or the
       # cold-start gate fails on the provisioning version gate.
-      DSH_OPENTUI_HOST_VERSION: 0.3.0-rc.1
+      DSH_OPENTUI_HOST_VERSION: 0.3.0-rc.4
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
