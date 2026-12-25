@@ -37,7 +37,7 @@
 
 - [Bun](https://bun.sh) >= 1.3.14（`npm i -g bun`）——客户端 bundle 的运行时
 - dsh CLI（`npm i -g @deepseek-ai/dsh`）——会话载体；支持的宿主版本窗口为 `>=0.3.0-rc.1 <0.4.0`
-- Node >= 26.13.1（24.22 LTS 线也可）——运行 `dsh-opentui` 启动器
+- Node >= 26.13.1——运行 `dsh-opentui` 启动器
 
 ```bash
 npm i -g @aiwayds/dsh-opentui

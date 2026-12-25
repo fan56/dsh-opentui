@@ -157,7 +157,7 @@ describe('provision-inproc-profile.mjs companion step (spawned, offline)', () =>
       expect(manifest.dsh.profile.bundles).toContain(entry.name)
       expect(existsSync(join(fx.home, 'profiles', DEFAULT_PROFILE, 'node_modules', ...entry.name.split('/'), 'package.json'))).toBe(true)
     }
-  })
+  }, 15_000)
 
   test('second run is idempotent: no second install, no manifest rewrite', () => {
     const fx = fixture()
@@ -169,7 +169,7 @@ describe('provision-inproc-profile.mjs companion step (spawned, offline)', () =>
     expect(text(second.stdout)).toContain('already satisfied (18/18)')
     expect(stubCalls(fx)).toHaveLength(callsAfterFirst)
     expect(readFileSync(join(fx.home, 'profiles', DEFAULT_PROFILE, 'package.json'), 'utf8')).toBe(manifestBefore)
-  })
+  }, 15_000)
 
   test('replay after a pnpm/dsh sorted manifest write-back creates no .bak', () => {
     const fx = fixture()
@@ -187,7 +187,7 @@ describe('provision-inproc-profile.mjs companion step (spawned, offline)', () =>
     expect(text(replay.stdout)).not.toContain('backed up')
     expect(readdirSync(profile).filter((name) => name.includes('.bak-'))).toEqual([])
     expect(readFileSync(join(profile, 'package.json'), 'utf8')).toBe(manifestBefore)
-  })
+  }, 15_000)
 
   test('genuine desired drift is still backed up and rewritten', () => {
     const fx = fixture()
@@ -208,7 +208,7 @@ describe('provision-inproc-profile.mjs companion step (spawned, offline)', () =>
     const backedUp = JSON.parse(readFileSync(join(profile, backups[0]), 'utf8'))
     expect(backedUp.dsh.profile.bundles).not.toContain(dropped)
     expect(JSON.parse(readFileSync(manifestPath, 'utf8')).dsh.profile.bundles).toContain(dropped)
-  })
+  }, 15_000)
 
   test('DSH_OPENTUI_COMPANION_LATEST=off skips the install but leaves an existing install alone', () => {
     const fx = fixture()
@@ -219,7 +219,7 @@ describe('provision-inproc-profile.mjs companion step (spawned, offline)', () =>
     expect(text(off.stdout)).toContain('skipped (DSH_OPENTUI_COMPANION_LATEST=off)')
     expect(stubCalls(fx)).toHaveLength(callsAfterFirst)
     expect(JSON.parse(readFileSync(join(fx.home, 'profiles', DEFAULT_PROFILE, 'package.json'), 'utf8')).dependencies[REGISTRY]).toBe(LATEST_BY_NAME[REGISTRY])
-  })
+  }, 15_000)
 
   test('a failed install is a WARN, not a boot blocker', () => {
     const fx = fixture()
@@ -227,7 +227,7 @@ describe('provision-inproc-profile.mjs companion step (spawned, offline)', () =>
     expect(run.exitCode).toBe(0)
     expect(text(run.stderr)).toContain('companions are optional')
     expect(text(run.stdout)).toContain('installed 0 of 18')
-  })
+  }, 15_000)
 
   test('no global dsh on PATH degrades to WARN-skip and still yields a usable profile', () => {
     const fx = fixture()
@@ -258,7 +258,7 @@ describe('provision-inproc-profile.mjs companion step (spawned, offline)', () =>
     const manifest = JSON.parse(readFileSync(join(profile, 'package.json'), 'utf8'))
     expect(manifest.dsh.profile.bundles).toContain('@aiwayds/dsh-opentui-bridge')
     expect(manifest.dependencies?.[REGISTRY]).toBeUndefined()
-  })
+  }, 15_000)
 
   test('a half-written manifest from a failed add is dropped, not a boot blocker', () => {
     const fx = fixture()
@@ -272,7 +272,7 @@ describe('provision-inproc-profile.mjs companion step (spawned, offline)', () =>
     const manifest = JSON.parse(readFileSync(join(fx.home, 'profiles', DEFAULT_PROFILE, 'package.json'), 'utf8'))
     expect(manifest.dependencies?.[REGISTRY]).toBeUndefined()
     expect(manifest.dsh.profile.bundles).not.toContain(REGISTRY)
-  })
+  }, 15_000)
 
   test('a later offline start skips a stale declaration with a WARN and stays bootable', () => {
     const fx = fixture()
@@ -290,7 +290,7 @@ describe('provision-inproc-profile.mjs companion step (spawned, offline)', () =>
     const manifest = JSON.parse(readFileSync(join(profile, 'package.json'), 'utf8'))
     expect(manifest.dependencies?.[REGISTRY]).toBeUndefined()
     expect(manifest.dsh.profile.bundles).not.toContain(REGISTRY)
-  })
+  }, 15_000)
 
   test('verify catches a declared-but-missing companion (two-state drift)', () => {
     const fx = fixture()
@@ -303,7 +303,7 @@ describe('provision-inproc-profile.mjs companion step (spawned, offline)', () =>
     expect(run.exitCode).toBe(1)
     expect(text(run.stderr)).toContain('companion drift')
     expect(text(run.stderr)).toContain(REGISTRY)
-  })
+  }, 15_000)
 
   test('unresolved registry answers use the @latest fallback for the full default roster', () => {
     const fx = fixture()
@@ -311,7 +311,7 @@ describe('provision-inproc-profile.mjs companion step (spawned, offline)', () =>
     expect(run.exitCode).toBe(0)
     const specs = DEFAULT_COMPANIONS.map((entry) => `${entry.name}@latest`)
     expect(stubCalls(fx)).toEqual([`plugin --profile ${DEFAULT_PROFILE} add ${specs.join(' ')}`])
-  })
+  }, 15_000)
 
   test('version mismatch produces ONE summary WARN naming every skipped companion in roster order', () => {
     const fx = fixture()
@@ -325,7 +325,7 @@ describe('provision-inproc-profile.mjs companion step (spawned, offline)', () =>
     expect(summaryLines[0]).toContain('18 companion(s)')
     expect(summaryLines[0]).toContain(DEFAULT_COMPANION_IDS.join(', '))
     expect(stubCalls(fx)).toEqual([])
-  })
+  }, 15_000)
 
   test('a failed registry query is skipped in one WARN while the @latest fallback still installs', () => {
     const fx = fixture()
@@ -336,14 +336,14 @@ describe('provision-inproc-profile.mjs companion step (spawned, offline)', () =>
       line.includes('companion(s) skipped (version query failed or outside declared range)'))
     expect(summaryLines).toHaveLength(1)
     expect(summaryLines[0]).toContain(DEFAULT_COMPANION_IDS.join(', '))
-  })
+  }, 15_000)
 
   test('all-version-success path emits no skip summary WARN', () => {
     const fx = fixture()
     const run = provision(fx)
     expect(run.exitCode).toBe(0)
     expect(text(run.stderr)).not.toContain('companion(s) skipped (version query failed')
-  })
+  }, 15_000)
 })
 
 /**

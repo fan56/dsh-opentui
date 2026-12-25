@@ -2007,6 +2007,10 @@ interface TurnStreamState {
   toolNames: Map<string, string>
   deltaCount: number
   tokenFrameCount: number
+  /** Origin of this turn: client `session.send` or adopted host-initiated turn. */
+  source?: 'client' | 'host'
+  /** Whether the current step already emitted at least one streamed text delta. */
+  stepStreamedText?: boolean
   /** Set by turn.abort so a repeated abort is idempotent before the terminal
    *  frame arrives. The terminal shape itself is owned by the host reason. */
   abortRequested?: boolean
@@ -2980,7 +2984,11 @@ export function apply(ctx: BridgeContext, config: unknown): unknown {
   function ensureStarted(state: TurnStreamState): void {
     if (state.started) return
     state.started = true
-    emitEvent('turn.start', { turnId: state.turnId, sessionId: state.sessionId })
+    emitEvent('turn.start', {
+      turnId: state.turnId,
+      sessionId: state.sessionId,
+      ...(state.source === 'host' ? { source: 'host' } : {}),
+    })
   }
 
   /** Send the pending text/reasoning deltas as (at most) two token frames. */
@@ -3052,6 +3060,7 @@ export function apply(ctx: BridgeContext, config: unknown): unknown {
     if (terminal.kind === 'end') {
       emitEvent('turn.end', {
         turnId: state.turnId,
+        ...(state.source === 'host' ? { source: 'host' } : {}),
         // Built from the SAME accumulator that produced every token frame:
         // concatenation of turn.token[kind=text] === this string, by construction.
         text: state.textAcc,
@@ -3059,7 +3068,12 @@ export function apply(ctx: BridgeContext, config: unknown): unknown {
         ...(state.usage !== undefined ? { usage: state.usage } : {}),
       })
     } else {
-      emitEvent('turn.error', { turnId: state.turnId, code: terminal.code, message: terminal.message })
+      emitEvent('turn.error', {
+        turnId: state.turnId,
+        ...(state.source === 'host' ? { source: 'host' } : {}),
+        code: terminal.code,
+        message: terminal.message,
+      })
     }
     if (activeTurn === state) activeTurn = undefined
     if (inFlightTurnId === state.turnId) inFlightTurnId = undefined
@@ -3712,6 +3726,67 @@ export function apply(ctx: BridgeContext, config: unknown): unknown {
       }
     }
 
+    if (
+      type === 'turn/start' &&
+      binding !== undefined &&
+      sessionId === binding.sessionId &&
+      (state === undefined || state.ended)
+    ) {
+      const turnId = randomUUID()
+      const adopted: TurnStreamState = {
+        turnId,
+        sessionId,
+        ...(typeof data.turn === 'number' ? { numericTurn: data.turn } : {}),
+        started: false,
+        ended: false,
+        source: 'host',
+        stepStreamedText: false,
+        textAcc: '',
+        reasoningAcc: '',
+        pendingText: '',
+        pendingReasoning: '',
+        toolNames: new Map(),
+        deltaCount: 0,
+        tokenFrameCount: 0,
+      }
+      activeTurn = adopted
+      inFlightTurnId = turnId
+      ensureStarted(adopted)
+      const clearInFlight = () => {
+        if (inFlightTurnId === turnId) inFlightTurnId = undefined
+      }
+      const agent = binding.handle.agent
+      if (typeof agent.whenIdle === 'function') {
+        void agent.whenIdle().then(
+          () => {
+            const safety = setTimeout(() => {
+              if (inFlightTurnId === turnId && activeTurn === adopted && !adopted.ended) {
+                logger.warn('[dsh-opentui-bridge] host turn %s idle with no terminal frame; finalizing', turnId)
+                finalizeTurn(adopted, {
+                  kind: 'error',
+                  code: 'INTERNAL',
+                  message: 'no terminal frame received before the idle safety net fired',
+                })
+                clearInFlight()
+              }
+            }, 2000)
+            safety.unref?.()
+          },
+          (err: unknown) => {
+            if (activeTurn === adopted && !adopted.ended) {
+              finalizeTurn(adopted, {
+                kind: 'error',
+                code: 'INTERNAL',
+                message: err instanceof Error ? err.message : String(err),
+              })
+            }
+            clearInFlight()
+          },
+        )
+      }
+      return
+    }
+
     if (state === undefined || state.ended) return
     if (sessionId !== state.sessionId) return
     if (DEBUG_EVENTS) {
@@ -3723,10 +3798,22 @@ export function apply(ctx: BridgeContext, config: unknown): unknown {
       return
     }
     if (state.numericTurn !== undefined && typeof data.turn === 'number' && data.turn !== state.numericTurn) return
+    if (type === 'step/start') {
+      state.stepStreamedText = false
+      return
+    }
     if (type === 'assistant/message') {
+      if (!state.stepStreamedText) {
+        const fallbackText = assistantMessageText(data)
+        if (fallbackText !== '') {
+          ensureStarted(state)
+          appendDelta(state, 'text', fallbackText)
+        }
+      }
       // A settlement closes a model attempt: flush that attempt's deltas now
       // (a frame boundary) and keep the billed usage for `turn.end`.
       flushPending(state)
+      state.stepStreamedText = false
       if (data.usage !== undefined) state.usage = data.usage
       return
     }
@@ -3822,6 +3909,7 @@ export function apply(ctx: BridgeContext, config: unknown): unknown {
     if (DEBUG_EVENTS) {
       logger.info('[bridge:ev] stream session=%s chunk=%s chars=%d', state.sessionId, ctype, text.length)
     }
+    if (ctype === 'text-delta') state.stepStreamedText = true
     ensureStarted(state)
     appendDelta(state, ctype === 'text-delta' ? 'text' : 'reasoning', text)
   }

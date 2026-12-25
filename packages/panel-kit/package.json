@@ -1,8 +1,8 @@
 {
   "$schema": "https://json.schemastore.org/package.json",
   "name": "@aiwayds/dsh-opentui-kit",
-  "version": "0.1.0",
-  "description": "Shared OpenTUI 0.8.1 modal panel kit, native components, and Tier-A surface renderer for dsh-opentui and Tier-B plugins (ADR-0015)",
+  "version": "0.2.0",
+  "description": "Shared OpenTUI 0.9.19 modal panel kit, native components, and Tier-A surface renderer for dsh-opentui and Tier-B plugins (ADR-0015)",
   "type": "module",
   "license": "Apache-2.0",
   "repository": {
@@ -35,8 +35,8 @@
     "string-width": "7.2.0"
   },
   "peerDependencies": {
-    "@opentui/core": "0.8.1",
-    "@opentui/solid": "0.8.1",
+    "@opentui/core": "0.9.19",
+    "@opentui/solid": "0.9.19",
     "solid-js": "^1.9.17"
   },
   "devDependencies": {

@@ -1,12 +1,12 @@
 {
   "comment": "Per-layer/per-domain serial case-count baseline for scripts/test-parallel.mjs (issue #74). The runner reconciles every non-serial run against it and exits 1 on case-count drift; resolution priority is --baseline <path> > this file > the newest run-dir baseline. Update flow: run 'node scripts/test-parallel.mjs --serial-baseline --tier unit,ft', verify the numbers, then update this file via PR with the serial-run evidence cited in the commit message (docs/testing.md §1.4). Numbers are 'Ran N tests' totals; bun counts skipped tests in N, so skipIf flips on another machine do not shift totals.",
-  "generatedAt": "2026-12-23T06:03:00.000Z",
-  "source": "2.5.0 release run adding packages/tui-base/test/tierb-orchestrator-plugin.test.tsx (+1 unit test in unit-tui-base); 8/8 domains, 4063 cases (unit 3401 / ft 662).",
+  "generatedAt": "2026-12-25T09:26:54.000Z",
+  "source": "2.6.0 release run adding host-initiated-turn tests (+5 unit-bridge, +2 unit-shell, +4 unit-tui-base); 8/8 domains, 4074 cases (unit 3412 / ft 662).",
   "selection": { "tiers": ["unit","ft"], "only": [] },
   "domains": {
-    "unit-bridge": { "files": 50, "cases": 603 },
-    "unit-shell": { "files": 75, "cases": 1191 },
-    "unit-tui-base": { "files": 82, "cases": 1511 },
+    "unit-bridge": { "files": 51, "cases": 608 },
+    "unit-shell": { "files": 76, "cases": 1193 },
+    "unit-tui-base": { "files": 83, "cases": 1515 },
     "unit-misc": { "files": 8, "cases": 96 },
     "ft-tui-base-1": { "files": 21, "cases": 211 },
     "ft-tui-base-2": { "files": 20, "cases": 165 },
@@ -14,7 +14,7 @@
     "ft-shell-panelkit": { "files": 23, "cases": 181 }
   },
   "totals": {
-    "unit": { "files": 215, "cases": 3401 },
+    "unit": { "files": 218, "cases": 3412 },
     "ft": { "files": 84, "cases": 662 }
   }
 }

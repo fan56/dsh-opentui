@@ -67,6 +67,13 @@ export function isAbortTurnCode(code: string | undefined): boolean {
 	)
 }
 
+/** Classify a `bridge.hostTurn.end` details record for `setExternalBusy`. */
+export function classifyHostTurnOutcome(details: Record<string, unknown>): "completed" | "failed" | "aborted" {
+	if (details.errored !== true) return "completed"
+	const code = typeof details.code === "string" ? details.code : undefined
+	return isAbortTurnCode(code) ? "aborted" : "failed"
+}
+
 /**
  * Turn outcome tracker — the page's renderer-free classification of the seam
  * turn that just settled (oldfox 终审收口).
@@ -105,6 +112,7 @@ export class TurnOutcomeTracker {
 	onEvent(event: SeamSessionEvent): void {
 		const details = (event?.details ?? {}) as Record<string, unknown>
 		if (event?.type === "session.updated" && details.turn === "starting") {
+			if (details.source === "host") return
 			const id = details.turnId
 			if (typeof id === "string" && id !== "") this.activeTurnId = id
 			return
@@ -324,6 +332,7 @@ export class ComposerController {
 	private readonly isTurnFailed: ComposerControllerOptions["isTurnFailed"]
 	private readonly disabled: ComposerControllerOptions["disabled"]
 	private busyState = false
+	private externalBusyState = false
 	private pendingTurn: Promise<void> | undefined
 	/** Queue items awaiting their turn, submission order (head = next). */
 	private queueItems: { id: number; text: string }[] = []
@@ -356,7 +365,7 @@ export class ComposerController {
 	}
 
 	get busy(): boolean {
-		return this.busyState
+		return this.busyState || this.externalBusyState
 	}
 
 	/** Delivery lines for the transcript's pending slot (stable snapshot). */
@@ -389,7 +398,7 @@ export class ComposerController {
 		// Vendored submitInner appends history for every committed prompt,
 		// whatever its delivery — steered lines are recallable too.
 		this.history.append(prompt)
-		if (this.busyState) {
+		if (this.busy) {
 			// Sync entry: the result is optimistic ("steered" names the chosen
 			// delivery, not an accepted receipt). injectSteer paints nothing
 			// until the seam accepts; a rejection restores the draft via the
@@ -421,7 +430,7 @@ export class ComposerController {
 		// queue belongs to the old session and must not leak into the new one.
 		if (epoch !== this.deliveryEpoch) return "cancelled"
 		if (delivery === undefined) return "cancelled"
-		if (!this.busyState) {
+		if (!this.busy) {
 			// The turn settled while the popup was open: the answer is a
 			// deferred delivery, not a fresh user submit — no scroll-to-bottom.
 			this.history.append(prompt)
@@ -469,7 +478,7 @@ export class ComposerController {
 	 */
 	flushQueue(): ComposerFlushResult {
 		if (this.queueItems.length === 0) return { kind: "empty", started: 0, remaining: 0 }
-		if (this.busyState) return { kind: "busy", started: 0, remaining: this.queueItems.length }
+		if (this.busy) return { kind: "busy", started: 0, remaining: this.queueItems.length }
 		const next = this.queueItems.shift()!
 		// The head's wait row goes away (the projection paints the real user
 		// message); the rows behind it are live again, not paused.
@@ -484,10 +493,55 @@ export class ComposerController {
 		return this.pendingTurn
 	}
 
+	setExternalBusy(busy: boolean, outcome?: "completed" | "failed" | "aborted"): void {
+		if (busy) {
+			if (this.externalBusyState) return
+			this.externalBusyState = true
+			this.turnGeneration += 1
+			this.onBusyChange?.(this.busy)
+			return
+		}
+		if (!this.externalBusyState) return
+		this.externalBusyState = false
+		if (!this.busyState) {
+			const settledOutcome = outcome ?? "completed"
+			this.settleTurn(this.turnGeneration, settledOutcome)
+		}
+		this.onBusyChange?.(this.busy)
+	}
+
 	private setBusy(busy: boolean) {
 		if (this.busyState === busy) return
 		this.busyState = busy
-		this.onBusyChange?.(busy)
+		this.onBusyChange?.(this.busy)
+	}
+
+	private settleTurn(generation: number, outcome: "completed" | "failed" | "aborted"): void {
+		const failed = outcome === "failed"
+		const aborted = outcome === "aborted"
+		// Only a cleanly settled turn proves ITS steers were consumed.
+		// A failed/aborted turn leaves its injected rows "injected" — never a
+		// false ✓ receipt on this or any later generation for text the host
+		// may not have consumed.
+		if (!failed && !aborted) this.markSteerDelivered(generation)
+		if (failed || aborted) {
+			this.setBusy(false)
+			if (this.queueItems.length > 0) {
+				this.setQueuedState("paused")
+				this.onQueuePaused?.({ remaining: this.queueItems.length, reason: failed ? "failed" : "aborted" })
+			}
+			return
+		}
+		const next = this.queueItems.shift()
+		if (next === undefined) {
+			this.setBusy(false)
+			return
+		}
+		this.dropQueueRow(next.id)
+		// Busy stays true through the hand-off: the footer/status never
+		// flashes idle between queued turns. A pumped line is NOT a user
+		// submit: carry `queue` so the page leaves scrollback untouched.
+		this.startTurn(next.text, "queue")
 	}
 
 	private emitPending(): void {
@@ -515,29 +569,7 @@ export class ComposerController {
 			// page records `session.error` (with a turn id) and exposes it here.
 			const failed = sendRejected || (this.isTurnFailed?.() ?? false)
 			const aborted = !failed && (this.isTurnAborted?.() ?? false)
-			// Only a cleanly settled turn proves ITS steers were consumed.
-			// A failed/aborted turn leaves its injected rows "injected" — never a
-			// false ✓ receipt on this or any later generation for text the host
-			// may not have consumed.
-			if (!failed && !aborted) this.markSteerDelivered(generation)
-			if (failed || aborted) {
-				this.setBusy(false)
-				if (this.queueItems.length > 0) {
-					this.setQueuedState("paused")
-					this.onQueuePaused?.({ remaining: this.queueItems.length, reason: failed ? "failed" : "aborted" })
-				}
-				return
-			}
-			const next = this.queueItems.shift()
-			if (next === undefined) {
-				this.setBusy(false)
-				return
-			}
-			this.dropQueueRow(next.id)
-			// Busy stays true through the hand-off: the footer/status never
-			// flashes idle between queued turns. A pumped line is NOT a user
-			// submit: carry `queue` so the page leaves scrollback untouched.
-			this.startTurn(next.text, "queue")
+			this.settleTurn(generation, failed ? "failed" : aborted ? "aborted" : "completed")
 		})
 	}
 

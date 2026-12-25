@@ -1120,7 +1120,6 @@ function PluginsPanelBody(props: {
 					<markdown
 						content={md()}
 						streaming={false}
-						internalBlockMode="top-level"
 						tableOptions={{ style: "grid", cellPaddingX: 1 }}
 						syntaxStyle={detailSyntaxStyle()}
 						// base, not muted: every other <markdown> face (transcript,

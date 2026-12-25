@@ -1,6 +1,6 @@
 {
   "name": "@aiwayds/dsh-opentui",
-  "version": "2.5.0",
+  "version": "2.6.0",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
@@ -29,9 +29,9 @@
     "prepack": "bun ../../scripts/build-bridge.mjs && bun ../../scripts/build-client.mjs && bun ../../scripts/verify-pack-locales.mjs && node scripts/pack-meta.mjs"
   },
   "dependencies": {
-    "@opentui/core": "0.8.1",
-    "@opentui/keymap": "0.8.1",
-    "@opentui/solid": "0.8.1",
+    "@opentui/core": "0.9.19",
+    "@opentui/keymap": "0.9.19",
+    "@opentui/solid": "0.9.19",
     "solid-js": "1.9.17",
     "yaml": "2.9.1"
   },
@@ -45,7 +45,7 @@
     "typescript": "^5.7.0"
   },
   "engines": {
-    "node": "^24.22.3 || >=26.13.1",
+    "node": ">=26.13.1",
     "bun": ">=1.3.14"
   }
 }

@@ -340,6 +340,8 @@ export function createSeamRows(
 	/** A send()'s turn is awaiting the seam (journal events during this
 	 * window are the suppression contract's other half — the adapters). */
 	let turnOpen = false
+	/** An unsolicited host-initiated turn currently painting live rows. */
+	let hostTurn: { turnId: string; painter: ReturnType<typeof createLiveTurnPainter> } | undefined
 	/** Streamed turns awaiting their journal settle, oldest first. */
 	const pendingTurns: LiveTurnGroup[] = []
 
@@ -353,6 +355,7 @@ export function createSeamRows(
 	 * the timers plus the empty/hydrated row set is the whole cleanup. */
 	function hydrate(stored: SeamTranscriptRow[], loadedSessionId?: string) {
 		clearDockFadeTimers()
+		hostTurn = undefined
 		const currentId = loadedSessionId ?? sessionID()
 		if (orchestratorSessionId !== "" && currentId !== orchestratorSessionId) {
 			orchestratorFold.reset()
@@ -854,6 +857,58 @@ export function createSeamRows(
 			})
 			return
 		}
+		if (event.type === "bridge.hostTurn.start") {
+			const turnId = typeof details.turnId === "string" ? details.turnId : `host-${++liveOrdinal}`
+			if (hostTurn !== undefined) {
+				const prev = hostTurn
+				hostTurn = undefined
+				void prev.painter.finish()
+			}
+			const assistantKey = `assistant:live-${++liveOrdinal}`
+			const reasoningKey = `reasoning:live-${liveOrdinal}`
+			hostTurn = { turnId, painter: createLiveTurnPainter(assistantKey, reasoningKey) }
+			return
+		}
+		if (event.type === "bridge.hostTurn.token") {
+			const active = ensureHostTurn(typeof details.turnId === "string" ? details.turnId : undefined)
+			const text = typeof details.text === "string" ? details.text : ""
+			if (text !== "") {
+				if (details.kind === "reasoning") active.painter.onThinkingDelta(text)
+				else active.painter.onContentDelta(text)
+			}
+			return
+		}
+		if (event.type === "bridge.hostTurn.tool") {
+			const active = ensureHostTurn(typeof details.turnId === "string" ? details.turnId : undefined)
+			const name = typeof details.name === "string" ? details.name : "tool"
+			const callId = typeof details.callId === "string" ? details.callId : undefined
+			if (details.input !== undefined) {
+				active.painter.onToolStart({
+					...(callId !== undefined ? { callId } : {}),
+					name,
+					args: typeof details.input === "string" ? details.input : JSON.stringify(details.input),
+				})
+			} else if (details.output !== undefined) {
+				active.painter.onToolRun({
+					...(callId !== undefined ? { callId } : {}),
+					name,
+					argsPretty: "",
+					output: typeof details.output === "string" ? details.output : "",
+					ok: details.isError !== true,
+				})
+			}
+			return
+		}
+		if (event.type === "bridge.hostTurn.end") {
+			if (hostTurn === undefined) return
+			const active = hostTurn
+			hostTurn = undefined
+			void active.painter.finish({
+				errored: details.errored === true,
+				fallbackText: typeof details.text === "string" ? details.text : undefined,
+			})
+			return
+		}
 		if (event.type === "session.error") {
 			const message = typeof details.message === "string" ? details.message : "unknown error"
 			upsert({ key: `error:local-${++liveOrdinal}`, kind: "assistant", text: `error: ${message}`, final: true })
@@ -864,34 +919,30 @@ export function createSeamRows(
 	const unsubscribe = seam.onSessionEvent(apply)
 	onCleanup(unsubscribe)
 
-	/** Send a user prompt: optimistic user row, then stream via seam.turn. */
-	async function send(text: string): Promise<void> {
-		const prompt = text.trim()
-		if (!prompt) return
-		const userKey = `user:local-${++liveOrdinal}`
-		// A7 scenario 3: paint the optimistic submit as UNCONFIRMED until the
-		// bridge ACKs session.send (bridge.input.acked) or replay reveals the
-		// journal prompt (content dedup in the message.updated handler).
-		upsert({ key: userKey, kind: "user", text: prompt, final: true, unconfirmed: true, seq: null })
+	function ensureHostTurn(turnId?: string): { turnId: string; painter: ReturnType<typeof createLiveTurnPainter> } {
+		if (hostTurn !== undefined) return hostTurn
 		const assistantKey = `assistant:live-${++liveOrdinal}`
 		const reasoningKey = `reasoning:live-${liveOrdinal}`
-		const group: LiveTurnGroup = { userKey, reasoningKey, assistantKey, userSuperseded: false }
-		pendingTurns.push(group)
+		hostTurn = {
+			turnId: turnId && turnId !== "" ? turnId : `host-${++liveOrdinal}`,
+			painter: createLiveTurnPainter(assistantKey, reasoningKey),
+		}
+		return hostTurn
+	}
+
+	function createLiveTurnPainter(
+		assistantKey: string,
+		reasoningKey: string,
+		onErrorRow?: (message: string) => void,
+	) {
 		let assistantText = ""
 		let reasoningText = ""
 		/** Batch V2a think panel: the first reasoning delta's timestamp —
 		 * undefined until the panel opens (no delta, no panel, no empty box). */
 		let reasoningStartedAt: number | undefined
 		let turnErrored = false
-		turnOpen = true
-		/** ADR-0010 I4: one error sink for both the seam's live `onError` callback
-		 * and a REJECTED seam.turn (e.g. SESSION_LOCKED from session.open — that
-		 * failure throws before any callback fires, so without this catch it
-		 * would never reach the transcript row or the ⚠ notice). */
-		const reportError = (message: string): void => {
+		const markErrored = (): void => {
 			turnErrored = true
-			upsert({ key: assistantKey, kind: "assistant", text: `error: ${message}`, final: true })
-			options?.onError?.(message)
 		}
 		/** Collapse the live think row to the one-line summary (text first
 		 * char / a tool call starting — the segment is done; elapsed freezes).
@@ -910,93 +961,216 @@ export function createSeamRows(
 			// not leave a stale `💭 thought` line parked in the dock).
 			scheduleThinkFade(reasoningKey)
 		}
-		return seam.turn(prompt, {
-			onThinkingDelta: (delta) => {
-				reasoningText += delta
-				if (!reasoningText.trim()) return
-				// First delta of this turn: open the panel AND clear any previous
-				// turn's summaries still inside the fade window (clear old, show
-				// new — the old-stack anti-flicker replacement).
-				if (reasoningStartedAt === undefined) {
-					reasoningStartedAt = Date.now()
-					cancelPendingThinkFades()
+		const onThinkingDelta = (delta: string) => {
+			reasoningText += delta
+			if (!reasoningText.trim()) return
+			// First delta of this turn: open the panel AND clear any previous
+			// turn's summaries still inside the fade window (clear old, show
+			// new — the old-stack anti-flicker replacement).
+			if (reasoningStartedAt === undefined) {
+				reasoningStartedAt = Date.now()
+				cancelPendingThinkFades()
+			}
+			// Same-turn think resuming inside the fade window: keep the row
+			// (replace in place, no blink) — cancel its pending drop.
+			cancelThinkFade(reasoningKey)
+			upsert({
+				key: reasoningKey,
+				kind: "reasoning",
+				text: reasoningText,
+				final: false,
+				streaming: true,
+				startedAt: reasoningStartedAt,
+				// M2 (store side): a resumed burst must not keep the previous
+				// segment's frozen elapsedSec — `upsert` patches in place
+				// (Object.assign), so an omitted field would survive and the
+				// view would derive a stale stop anchor → instant fade. Clear
+				// it explicitly; the next collapse stamps a fresh value.
+				elapsedSec: undefined,
+			})
+		}
+		const onContentDelta = (delta: string) => {
+			// The answer is streaming: the thought is done — collapse to the
+			// one-line summary (text first char即收).
+			collapseThinking()
+			if (orchestratorFold.isMutedStreamActive()) {
+				const updatedCard = orchestratorFold.applyStreamDelta({ type: "text-delta", text: delta })
+				if (updatedCard !== null) {
+					upsertOrchestratorCard(updatedCard)
+					publishOrchestratorState()
 				}
-				// Same-turn think resuming inside the fade window: keep the row
-				// (replace in place, no blink) — cancel its pending drop.
-				cancelThinkFade(reasoningKey)
-				upsert({
-					key: reasoningKey,
-					kind: "reasoning",
-					text: reasoningText,
-					final: false,
-					streaming: true,
-					startedAt: reasoningStartedAt,
-					// M2 (store side): a resumed burst must not keep the previous
-					// segment's frozen elapsedSec — `upsert` patches in place
-					// (Object.assign), so an omitted field would survive and the
-					// view would derive a stale stop anchor → instant fade. Clear
-					// it explicitly; the next collapse stamps a fresh value.
-					elapsedSec: undefined,
-				})
-			},
-			onContentDelta: (delta) => {
-				// The answer is streaming: the thought is done — collapse to the
-				// one-line summary (text first char即收).
-				collapseThinking()
-				if (orchestratorFold.isMutedStreamActive()) {
-					const updatedCard = orchestratorFold.applyStreamDelta({ type: "text-delta", text: delta })
-					if (updatedCard !== null) {
-						upsertOrchestratorCard(updatedCard)
-						publishOrchestratorState()
+				return
+			}
+			assistantText += delta
+			upsert({ key: assistantKey, kind: "assistant", text: assistantText, final: false })
+		}
+		const onToolStart = (start: { callId?: string; name: string; args: string }) => {
+			collapseThinking()
+			// Clear old, show new: the previous settled tool lines' linger
+			// ends here (they were still inside their 2s window).
+			clearSettledToolRows()
+			upsert({
+				key: `tool:live:${start.callId ?? start.name}`,
+				kind: "tool",
+				name: start.name,
+				args: start.args,
+				status: "running",
+				startedAt: Date.now(),
+				faded: false,
+			})
+		}
+		const onToolRun = (run: Parameters<NonNullable<SeamTurnCallbacks["onToolRun"]>>[0]) => {
+			const existing = rows.find((row) => row.key === `tool:live:${run.callId ?? run.name}`)
+			const startedAt = existing?.kind === "tool" ? existing.startedAt : undefined
+			// Preserve the call's args JSON when the settle carries no pretty
+			// args. The inproc bridge's tool/result frame has no `input` (its
+			// onToolRun passes argsPretty:""); without this the settled row
+			// loses the `todos` array and latestTodos() finds no todo list.
+			// The remote path already fills argsPretty from its call map, so
+			// this is a no-op there.
+			const args = run.argsPretty || (existing?.kind === "tool" ? existing.args : undefined) || ""
+			upsert({
+				key: `tool:live:${run.callId ?? run.name}`,
+				kind: "tool",
+				name: run.name,
+				args,
+				status: run.ok ? "done" : "failed",
+				output: run.output,
+				...(startedAt !== undefined ? { elapsedSec: Number(((Date.now() - startedAt) / 1000).toFixed(1)) } : {}),
+			})
+			scheduleToolFade(`tool:live:${run.callId ?? run.name}`)
+			options?.onToolRun?.(run)
+		}
+		const finish = async (opts?: { errored?: boolean; fallbackText?: string }) => {
+			const errored = turnErrored || opts?.errored === true
+			if (errored) turnErrored = true
+			// Finalize: the vendored `<markdown streaming>` flips off when the
+			// message completes, keeping the final tokens (M4 law: streaming
+			// lightweight, markdown at finalize is unnecessary — 0.8.1 streams).
+			const finalize = (key: string, kind: "assistant" | "reasoning", text: string) => {
+				if (kind === "assistant" && errored) return // the error row IS the final body
+				const existing = rows.find((row) => row.key === key)
+				if (existing && existing.kind === kind) upsert({ ...existing, text, final: true })
+			}
+			// Batch V2a turn-end settle: a thinking-only turn (no text/tool
+			// delta ever collapsed it) collapses here; then the summary
+			// fades on the anti-flicker delay instead of the old immediate
+			// converge splice (轮末渐隐清空 — linger, then clear).
+			collapseThinking()
+			finalize(reasoningKey, "reasoning", reasoningText)
+			if (!errored && assistantText === "" && opts?.fallbackText?.trim() && !orchestratorFold.isMutedStreamActive()) {
+				assistantText = opts.fallbackText
+				upsert({ key: assistantKey, kind: "assistant", text: assistantText, final: true })
+			} else {
+				finalize(assistantKey, "assistant", assistantText)
+			}
+			if (reasoningStartedAt !== undefined) scheduleThinkFade(reasoningKey)
+			const swept: string[] = []
+			setRows(
+				produce((draft) => {
+					for (const row of draft) {
+						if (row.kind === "tool" && row.status === "running" && row.key.startsWith("tool:live:")) {
+							row.status = "done"
+							swept.push(row.key)
+							// Gap 2: stragglers swept at turn end freeze their elapsed too.
+							if (row.startedAt !== undefined) {
+								row.elapsedSec = Number(((Date.now() - row.startedAt) / 1000).toFixed(1))
+							}
+						}
 					}
-					return
-				}
-				assistantText += delta
-				upsert({ key: assistantKey, kind: "assistant", text: assistantText, final: false })
-			},
-			onToolStart: (start) => {
-				collapseThinking()
-				// Clear old, show new: the previous settled tool lines' linger
-				// ends here (they were still inside their 2s window).
-				clearSettledToolRows()
-				upsert({
-					key: `tool:live:${start.callId ?? start.name}`,
-					kind: "tool",
-					name: start.name,
-					args: start.args,
-					status: "running",
-					startedAt: Date.now(),
-					faded: false,
+				}),
+			)
+			// 轮末全清: swept stragglers fade on the same 2s widget clock.
+			for (const key of swept) scheduleToolFade(key)
+			// SETTLE CONVERGE (batch V4, mechanism 1): the streamed text can
+			// differ from the durable body (mid-stream revisions, leaked
+			// self-talk — the fv-07 defect), and the streamed reasoning
+			// block holds the model's DRAFTS with their own numbered
+			// rewrites — the fv-07 "second body" (scrolled gray rows said
+			// `44. … smog can briefly accumulate…` while the settled body
+			// said `44. … haze can briefly accumulate…`). The stored
+			// transcript carries neither (journalToTranscriptRows keeps
+			// user/assistant/tool only), so post-settle the turn converges
+			// to the durable shape: body text patched to the durable copy
+			// IN PLACE (same key, no remount) and the streamed reasoning
+			// row dropped — settled view == reload view. A failed turn
+			// persists no assistant body — its `error: …` row stands.
+			if (errored) return
+			// The session id exists only AFTER the turn arms (the facade
+			// attaches during seam.turn — at send() start it is still
+			// undefined), so capture here, not at send() entry. The id
+			// stays attached across a COMPLETED turn; abort detaches it.
+			const id = sessionID()
+			await seam
+				.storedTranscript(id)
+				.then((stored) => {
+					// A session switch to ANOTHER session voids the patch; an
+					// empty read (abort-detached facade) fails open below.
+					const nowId = sessionID()
+					if (turnOpen || hostTurn !== undefined || (nowId !== id && nowId !== "")) return
+					const durable = [...stored].reverse().find((row) => row.kind === "assistant" && row.text.trim())
+					// No durable body (empty/erroring store) — leave the rows as
+					// streamed; the reasoning drop rides a successful converge
+					// only, never a half-converge.
+					if (!durable) return
+					const live = rows.find((row) => row.key === assistantKey)
+					setRows(
+						produce((draft) => {
+							// The streamed reasoning row is NOT spliced here anymore
+							// (batch V2a): the fade timer scheduled at finalize owns
+							// its removal — the summary lingers past the settle.
+							if (durable && live && live.kind === "assistant" && live.text !== durable.text) {
+								const index = draft.findIndex((row) => row.key === assistantKey)
+								if (index !== -1) Object.assign(draft[index], { text: durable.text, final: true })
+							}
+						}),
+					)
 				})
+				.catch(() => undefined)
+		}
+		return {
+			onThinkingDelta,
+			onContentDelta,
+			onToolStart,
+			onToolRun,
+			markErrored,
+			reportError: (message: string) => {
+				markErrored()
+				onErrorRow?.(message)
 			},
-			// Batch V1: the follow stream's tool/result settles the row live —
-			// status flips here (not only at turn finalize) and the result brief
-			// rides the row for the `⎿` track. Unknown callId (result racing a
-			// fresh begin) still lands keyed by callId so it is findable.
-			// Gap 2: the elapsed freezes at settle (startedAt may be absent on a
-			// result racing a row the store has not seen — elapsed stays off).
-			onToolRun: (run) => {
-				const existing = rows.find((row) => row.key === `tool:live:${run.callId ?? run.name}`)
-				const startedAt = existing?.kind === "tool" ? existing.startedAt : undefined
-				// Preserve the call's args JSON when the settle carries no pretty
-				// args. The inproc bridge's tool/result frame has no `input` (its
-				// onToolRun passes argsPretty:""); without this the settled row
-				// loses the `todos` array and latestTodos() finds no todo list.
-				// The remote path already fills argsPretty from its call map, so
-				// this is a no-op there.
-				const args = run.argsPretty || (existing?.kind === "tool" ? existing.args : undefined) || ""
-				upsert({
-					key: `tool:live:${run.callId ?? run.name}`,
-					kind: "tool",
-					name: run.name,
-					args,
-					status: run.ok ? "done" : "failed",
-					output: run.output,
-					...(startedAt !== undefined ? { elapsedSec: Number(((Date.now() - startedAt) / 1000).toFixed(1)) } : {}),
-				})
-				scheduleToolFade(`tool:live:${run.callId ?? run.name}`)
-				options?.onToolRun?.(run)
-			},
+			finish,
+		}
+	}
+
+	/** Send a user prompt: optimistic user row, then stream via seam.turn. */
+	async function send(text: string): Promise<void> {
+		const prompt = text.trim()
+		if (!prompt) return
+		const userKey = `user:local-${++liveOrdinal}`
+		// A7 scenario 3: paint the optimistic submit as UNCONFIRMED until the
+		// bridge ACKs session.send (bridge.input.acked) or replay reveals the
+		// journal prompt (content dedup in the message.updated handler).
+		upsert({ key: userKey, kind: "user", text: prompt, final: true, unconfirmed: true, seq: null })
+		const assistantKey = `assistant:live-${++liveOrdinal}`
+		const reasoningKey = `reasoning:live-${liveOrdinal}`
+		const group: LiveTurnGroup = { userKey, reasoningKey, assistantKey, userSuperseded: false }
+		pendingTurns.push(group)
+		turnOpen = true
+		/** ADR-0010 I4: one error sink for both the seam's live `onError` callback
+		 * and a REJECTED seam.turn (e.g. SESSION_LOCKED from session.open — that
+		 * failure throws before any callback fires, so without this catch it
+		 * would never reach the transcript row or the ⚠ notice). */
+		const reportError = (message: string): void => {
+			painter.markErrored()
+			upsert({ key: assistantKey, kind: "assistant", text: `error: ${message}`, final: true })
+			options?.onError?.(message)
+		}
+		const painter = createLiveTurnPainter(assistantKey, reasoningKey, reportError)
+		return seam.turn(prompt, {
+			onThinkingDelta: painter.onThinkingDelta,
+			onContentDelta: painter.onContentDelta,
+			onToolStart: painter.onToolStart,
+			onToolRun: painter.onToolRun,
 			onApprove: options?.onApprove ?? approveThrough,
 			onError: reportError,
 		})
@@ -1016,86 +1190,7 @@ export function createSeamRows(
 				// seam.turn implementation must still sweep the running tool rows
 				// and finalize the streamed text (the old .then() success arm
 				// let them spin forever on rejection).
-				void (async () => {
-				// Finalize: the vendored `<markdown streaming>` flips off when the
-				// message completes, keeping the final tokens (M4 law: streaming
-				// lightweight, markdown at finalize is unnecessary — 0.8.1 streams).
-				const finalize = (key: string, kind: "assistant" | "reasoning", text: string) => {
-					if (kind === "assistant" && turnErrored) return // the error row IS the final body
-					const existing = rows.find((row) => row.key === key)
-					if (existing && existing.kind === kind) upsert({ ...existing, text, final: true })
-				}
-				// Batch V2a turn-end settle: a thinking-only turn (no text/tool
-				// delta ever collapsed it) collapses here; then the summary
-				// fades on the anti-flicker delay instead of the old immediate
-				// converge splice (轮末渐隐清空 — linger, then clear).
-				collapseThinking()
-				finalize(reasoningKey, "reasoning", reasoningText)
-				finalize(assistantKey, "assistant", assistantText)
-				if (reasoningStartedAt !== undefined) scheduleThinkFade(reasoningKey)
-				const swept: string[] = []
-				setRows(
-					produce((draft) => {
-						for (const row of draft) {
-							if (row.kind === "tool" && row.status === "running" && row.key.startsWith("tool:live:")) {
-								row.status = "done"
-								swept.push(row.key)
-								// Gap 2: stragglers swept at turn end freeze their elapsed too.
-								if (row.startedAt !== undefined) {
-									row.elapsedSec = Number(((Date.now() - row.startedAt) / 1000).toFixed(1))
-								}
-							}
-						}
-					}),
-				)
-				// 轮末全清: swept stragglers fade on the same 2s widget clock.
-				for (const key of swept) scheduleToolFade(key)
-				// SETTLE CONVERGE (batch V4, mechanism 1): the streamed text can
-				// differ from the durable body (mid-stream revisions, leaked
-				// self-talk — the fv-07 defect), and the streamed reasoning
-				// block holds the model's DRAFTS with their own numbered
-				// rewrites — the fv-07 "second body" (scrolled gray rows said
-				// `44. … smog can briefly accumulate…` while the settled body
-				// said `44. … haze can briefly accumulate…`). The stored
-				// transcript carries neither (journalToTranscriptRows keeps
-				// user/assistant/tool only), so post-settle the turn converges
-				// to the durable shape: body text patched to the durable copy
-				// IN PLACE (same key, no remount) and the streamed reasoning
-				// row dropped — settled view == reload view. A failed turn
-				// persists no assistant body — its `error: …` row stands.
-				if (turnErrored) return
-				// The session id exists only AFTER the turn arms (the facade
-				// attaches during seam.turn — at send() start it is still
-				// undefined), so capture here, not at send() entry. The id
-				// stays attached across a COMPLETED turn; abort detaches it.
-				const id = sessionID()
-				await seam
-					.storedTranscript(id)
-					.then((stored) => {
-						// A session switch to ANOTHER session voids the patch; an
-						// empty read (abort-detached facade) fails open below.
-						const nowId = sessionID()
-						if (turnOpen || (nowId !== id && nowId !== "")) return
-						const durable = [...stored].reverse().find((row) => row.kind === "assistant" && row.text.trim())
-						// No durable body (empty/erroring store) — leave the rows as
-						// streamed; the reasoning drop rides a successful converge
-						// only, never a half-converge.
-						if (!durable) return
-						const live = rows.find((row) => row.key === assistantKey)
-						setRows(
-							produce((draft) => {
-								// The streamed reasoning row is NOT spliced here anymore
-								// (batch V2a): the fade timer scheduled at finalize owns
-								// its removal — the summary lingers past the settle.
-								if (durable && live && live.kind === "assistant" && live.text !== durable.text) {
-									const index = draft.findIndex((row) => row.key === assistantKey)
-									if (index !== -1) Object.assign(draft[index], { text: durable.text, final: true })
-								}
-							}),
-						)
-					})
-					.catch(() => undefined)
-				})()
+				void painter.finish()
 			})
 	}
 

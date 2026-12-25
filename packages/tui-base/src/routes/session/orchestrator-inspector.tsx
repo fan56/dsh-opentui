@@ -416,7 +416,6 @@ function OrchestratorInspectorBody(props: {
 										// the same markdown face the orchestrator cards use.
 										content={seg().text}
 										streaming={false}
-										internalBlockMode="top-level"
 										tableOptions={{ style: "grid", cellPaddingX: 1 }}
 										syntaxStyle={syntaxStyle()}
 										fg={base()}

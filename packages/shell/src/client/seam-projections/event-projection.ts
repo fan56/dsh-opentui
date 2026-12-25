@@ -83,11 +83,12 @@ export function projectBridgeEvent(
 ): SeamSessionEvent[] {
 	const payload = asRecord(frame.payload)
 	const turnId = typeof payload.turnId === "string" ? payload.turnId : ""
+	const hostSource = payload.source === "host" ? { source: "host" as const } : {}
 	if (frame.type === "turn.start") {
-		return [{ type: "session.updated", details: { sessionID: sessionId, turnId, turn: "starting" } }]
+		return [{ type: "session.updated", details: { sessionID: sessionId, turnId, turn: "starting", ...hostSource } }]
 	}
 	if (frame.type === "turn.end") {
-		return [{ type: "session.updated", details: { sessionID: sessionId, turnId, turn: "idle" } }]
+		return [{ type: "session.updated", details: { sessionID: sessionId, turnId, turn: "idle", ...hostSource } }]
 	}
 	if (frame.type === "turn.error") {
 		return [
@@ -98,6 +99,7 @@ export function projectBridgeEvent(
 					turnId,
 					code: typeof payload.code === "string" ? payload.code : "INTERNAL",
 					message: typeof payload.message === "string" ? payload.message : "turn failed",
+					...hostSource,
 				},
 			},
 		]

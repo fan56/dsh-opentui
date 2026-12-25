@@ -209,7 +209,6 @@ export function BtwPanel(props: { controller: BtwController }) {
 										// the transcript; streams while the answer grows.
 										content={run().answer}
 										streaming={run().status === "streaming"}
-										internalBlockMode="top-level"
 										tableOptions={{ style: "grid", cellPaddingX: 1 }}
 										syntaxStyle={syntaxStyle()}
 										fg={theme?.text.base ?? "#e6e6e6"}

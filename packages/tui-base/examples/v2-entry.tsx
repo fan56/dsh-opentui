@@ -34,7 +34,7 @@ import { createComponent, createElement, render, spread, useRenderer } from "@op
 import type { ScrollBoxRenderable } from "@opentui/core"
 import { SessionComposer } from "../src/routes/session/session-composer"
 import { ComposerContext } from "../src/routes/session/composer-context"
-import { TurnOutcomeTracker, type ComposerPendingRow, type ComposerSendSource } from "../src/routes/session/composer-state"
+import { TurnOutcomeTracker, classifyHostTurnOutcome, type ComposerPendingRow, type ComposerSendSource } from "../src/routes/session/composer-state"
 import { openDeliveryChoice } from "../src/routes/session/delivery-choice"
 import { parseLaunchArgs, runAutoResume } from "../src/routes/session/auto-resume"
 import { WelcomeHero } from "../src/routes/welcome-hero"
@@ -287,7 +287,8 @@ function V2SessionPageBody(props: {
 	}
 	const [composerBusy, setComposerBusy] = createSignal(false)
 	const [turnBusy, setTurnBusy] = createSignal(false)
-	const busy = () => composerBusy() || turnBusy()
+	const [hostTurnBusy, setHostTurnBusy] = createSignal(false)
+	const busy = () => composerBusy() || turnBusy() || hostTurnBusy()
 	const [model, setModel] = createSignal<{ providerID: string; modelID: string } | undefined>()
 	// Footer-quickwins (tui-pi footer parity): local tool-run count (🛠, reset
 	// on session clear), the model segment's effort level, and the remote
@@ -357,6 +358,18 @@ function V2SessionPageBody(props: {
 	onCleanup(
 		seam.onSessionEvent?.((event: { type: string; details: unknown }) => {
 			turnTracker.onEvent(event)
+			if (event?.type === "bridge.hostTurn.start") {
+				setHostTurnBusy(true)
+				composerRef?.setExternalBusy(true)
+			} else if (event?.type === "bridge.hostTurn.end") {
+				const details = (event.details ?? {}) as Record<string, unknown>
+				const outcome = classifyHostTurnOutcome(details)
+				setHostTurnBusy(false)
+				composerRef?.setExternalBusy(false, outcome)
+			} else if (event?.type === "bridge.dead") {
+				setHostTurnBusy(false)
+				composerRef?.setExternalBusy(false, "aborted")
+			}
 			if (event?.type === "model.selection") {
 				refreshFooterData()
 			}
@@ -450,6 +463,7 @@ function V2SessionPageBody(props: {
 		node(): import("@opentui/core").TextareaRenderable | undefined
 		resetDeliveries(): void
 		flushQueue(): import("../src/routes/session/composer-state").ComposerFlushResult
+		setExternalBusy(busy: boolean, outcome?: "completed" | "failed" | "aborted"): void
 	} | undefined
 	// Focus restoration (spec §10): the dock calls this by ref after layout
 	// when its queue drains. The closure reads `composerRef` at call time —
@@ -701,7 +715,7 @@ function V2SessionPageBody(props: {
 	const confirmStopAll = () => {
 		const runningChildren = (seam.subagentViews?.() ?? []).filter((view) => view.status === "running").length
 		const parts = [
-			...(turnBusy() || composerBusy() ? [t("turn.stop.confirmMain")] : []),
+			...(turnBusy() || hostTurnBusy() || composerBusy() ? [t("turn.stop.confirmMain")] : []),
 			...(runningChildren === 1
 				? [t("turn.stop.confirmChildrenOne")]
 				: runningChildren > 0
@@ -734,6 +748,7 @@ function V2SessionPageBody(props: {
 	// repaint without a restart.
 	const cacheRate = () => {
 		turnBusy()
+		hostTurnBusy()
 		const mode = readCacheHitMode(seam.configLoad?.())
 		return seam.cacheHitRate?.(mode) ?? null
 	}
@@ -745,6 +760,7 @@ function V2SessionPageBody(props: {
 	// Unknown window → null → the segment degrades to the bare `🧠 used`.
 	const ctxTokens = () => {
 		turnBusy()
+		hostTurnBusy()
 		return seam.contextTokens?.() ?? null
 	}
 	const ctxWindow = () => seam.contextWindow?.() ?? null
@@ -883,6 +899,19 @@ function V2SessionPageBody(props: {
 		if (!turnBusy()) {
 			// Each turn boundary gives the next first-turn probe a fresh retry
 			// budget; the turn-end refresh itself paints the authoritative count.
+			resetFooterProbe()
+			refreshFooterData()
+			refreshPresetLabel()
+		}
+	})
+	let sawHostTurn = false
+	createEffect(() => {
+		if (hostTurnBusy()) {
+			sawHostTurn = true
+			return
+		}
+		if (sawHostTurn) {
+			sawHostTurn = false
 			resetFooterProbe()
 			refreshFooterData()
 			refreshPresetLabel()
@@ -1139,7 +1168,11 @@ function V2SessionPageBody(props: {
 	const reloadSession = (sessionId?: string) => {
 		setLastRequest(undefined)
 		// Steer/queue batch: same per-session reset on /fork//resume switches.
+		// Reset deliveries BEFORE releasing external busy so clearing a live
+		// host turn on session switch cannot pump a stale queued prompt.
+		setHostTurnBusy(false)
 		composerRef?.resetDeliveries()
+		composerRef?.setExternalBusy(false)
 		setComposerPending([])
 		// Footer-quickwins: same per-session reset on /fork//resume switches.
 		setTools(0)
@@ -1204,8 +1237,11 @@ function V2SessionPageBody(props: {
 			setLastRequest(undefined)
 			// Steer/queue batch: queued prompts and delivery receipts are
 			// per-session state — a switch drops them (never leaks a stale
-			// queue into the next session).
+			// queue into the next session). Reset deliveries BEFORE clearing
+			// external busy so a stale queue cannot pump into the new session.
+			setHostTurnBusy(false)
 			composerRef?.resetDeliveries()
+			composerRef?.setExternalBusy(false)
 			setComposerPending([])
 			// Footer-quickwins: a session switch resets the LOCAL footer counters
 			// (🛠 tool runs are per-session local; the remote 💬 count re-reads).
@@ -1747,7 +1783,7 @@ function V2SessionPageBody(props: {
 							disabledReason: () => t("recovery.composer.disabled"),
 							frameTitle: () => contextFrameTitle?.() ?? "",
 							onBusyChange: setComposerBusy,
-							ref: (r: { focused(): boolean; focus(): void; node(): import("@opentui/core").TextareaRenderable | undefined; resetDeliveries(): void; flushQueue(): import("../src/routes/session/composer-state").ComposerFlushResult }) => (composerRef = r),
+							ref: (r: { focused(): boolean; focus(): void; node(): import("@opentui/core").TextareaRenderable | undefined; resetDeliveries(): void; flushQueue(): import("../src/routes/session/composer-state").ComposerFlushResult; setExternalBusy(busy: boolean, outcome?: "completed" | "failed" | "aborted"): void }) => (composerRef = r),
 							// Steer/queue batch: busy Enter opens the two-row choice on
 							// the page's dialog stack (Steer highlighted first; Esc keeps
 							// the typed text). The queue lives client-side in the

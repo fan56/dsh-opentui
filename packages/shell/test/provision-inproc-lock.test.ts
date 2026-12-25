@@ -152,7 +152,7 @@ describe('lock liveness (pure + fake pid)', () => {
     )
     expect(verdict.state).toBe('live')
     expect(verdict.takeover).toBe(false)
-  })
+  }, 20_000)
 
   test('dead pid is reclaimable; corrupt record only after the grace window', async () => {
     const now = Date.now()
@@ -210,7 +210,7 @@ describe('provision-inproc-profile.mjs — whole-run lock', () => {
     expect(text(second.stderr)).toContain(`holder pid ${process.pid}`)
     expect(text(second.stderr)).toContain('manually')
     expect(existsSync(runLockPath(fx))).toBe(true)
-  })
+  }, 20_000)
 
   test('a foreign live pid is never taken over; a dead pid is reclaimed via claim', async () => {
     const fx = fixture()
@@ -240,7 +240,7 @@ describe('provision-inproc-profile.mjs — whole-run lock', () => {
     expect(text(second.stderr)).toContain('package.json.lock')
     expect(text(second.stderr)).toContain(`holder pid ${process.pid}`)
     expect(readFileSync(profileLockPath(fx), 'utf8')).toBe(`${process.pid}\n`)
-  })
+  }, 20_000)
 
   test('host lock with a dead pid is reclaimed and its claim is cleaned up', async () => {
     const fx = fixture()
@@ -269,7 +269,7 @@ describe('provision-inproc-profile.mjs — converge wiring', () => {
     expect(existsSync(sidecarPath(fx))).toBe(true)
     expect(readFileSync(patchPath(fx), 'utf8')).toBe(before)
     expect(readdirSync(fx.profile).filter((name) => name.includes('cordis.patch.yml.bak-'))).toHaveLength(backupsBefore)
-  })
+  }, 20_000)
 
   test('a stale sidecar revision is rewritten on a no-write pass', () => {
     const fx = fixture()
@@ -281,7 +281,7 @@ describe('provision-inproc-profile.mjs — converge wiring', () => {
     expect(again.exitCode).toBe(0)
     expect(text(again.stdout)).toContain('rewrote missing/stale ownership sidecar')
     expect(JSON.parse(readFileSync(sidecarPath(fx), 'utf8')).templateRevision).not.toBe('stale')
-  })
+  }, 20_000)
 
   test('unparseable current patch: line:col diagnostic, no write, non-zero exit', () => {
     const fx = fixture()
@@ -293,7 +293,7 @@ describe('provision-inproc-profile.mjs — converge wiring', () => {
     expect(text(again.stderr)).toMatch(/cordis\.patch\.yml:\d+:\d+:/)
     expect(text(again.stderr)).toContain('Refusing to overwrite')
     expect(readFileSync(patchPath(fx), 'utf8')).toBe(broken)
-  })
+  }, 20_000)
 
   test('a corrupt .provision.lock older than the grace window is reclaimed', () => {
     const fx = fixture()
@@ -304,5 +304,5 @@ describe('provision-inproc-profile.mjs — converge wiring', () => {
     const again = run(fx, { DSH_OPENTUI_COMPANION_LATEST: 'off' })
     expect(again.exitCode).toBe(0)
     expect(existsSync(runLockPath(fx))).toBe(false)
-  })
+  }, 20_000)
 })

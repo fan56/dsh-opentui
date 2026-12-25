@@ -176,7 +176,7 @@ function skinRenderNode(
 		fn = (token: any, context: any) => {
 			const host = (hostRenderNode as ((token: any, context: any) => any) | undefined)?.(token, context)
 			if (host !== undefined && host !== null) return host
-			if (token?.type === "code") {
+			if (token?.kind === "code") {
 				const defaulted = context.defaultRender()
 				if (defaulted)
 					return applyCodeBlockSkin(defaulted, isFinal, typeof token.lang === "string" ? token.lang : undefined, ctx, borderColor)
@@ -366,13 +366,10 @@ export function Transcript(props: TranscriptProps) {
 			// while streaming, single frame + language title once final) — host
 			// renderNode still wins for the tokens it handles. 0.23.2: the
 			// frame/rule border rides the code-hue token (see color.codeBorder).
-			renderNode={skinRenderNode(row.key, row.final, props.renderNode, renderer, color.codeBorder())}
+			renderBlock={skinRenderNode(row.key, row.final, props.renderNode, renderer, color.codeBorder())}
 			content={row.text}
 			streaming={!row.final}
-			internalBlockMode="top-level"
-			// Table parity with the vendored TextPart (message-parts.tsx): without
-			// an explicit style the top-level block mode falls back to borderless
-			// "columns" tables — the grid borders never render.
+			// Keep the vendored TextPart grid table face explicit across OpenTUI versions.
 			tableOptions={{ style: "grid", cellPaddingX: 1 }}
 			syntaxStyle={syntaxStyle()}
 			fg={color.text()}
