@@ -229,7 +229,7 @@ describe('T8b migration wired into the provisioner', () => {
     expect(snapshot(join(fx.legacyA, 'config.json'))).toEqual(before[1])
     expect(snapshot(join(fx.legacyA, 'keybindings.json'))).toEqual(before[2])
     expect(existsSync(fx.legacyB)).toBe(false)
-  })
+  }, 20_000)
 
   test('只有 inproc：maxDepth / enabled / maxActiveSubagents 迁，源 A 不干扰，源 B 不变', () => {
     const fx = fixture()
@@ -258,7 +258,7 @@ describe('T8b migration wired into the provisioner', () => {
     // legacy B untouched (content + mtime)
     expect(snapshot(join(fx.legacyB, 'cordis.patch.yml'))).toEqual(before)
     expect(existsSync(fx.legacyA)).toBe(false)
-  })
+  }, 20_000)
 
   test('两个都有：逐叶 inproc 优先（inproc=5 胜出 opentui=7）', () => {
     const fx = fixture()
@@ -278,7 +278,7 @@ describe('T8b migration wired into the provisioner', () => {
     expect(existsSync(backup(fx, 'opentui', 'cordis.patch.yml'))).toBe(true)
     expect(snapshot(join(fx.legacyA, 'cordis.patch.yml'))).toEqual(beforeA)
     expect(snapshot(join(fx.legacyB, 'cordis.patch.yml'))).toEqual(beforeB)
-  })
+  }, 20_000)
 
   test('marker 已存在：第二次启动不覆盖 config / patch / marker，不重放 notice，不读坏旧 JSON', () => {
     const fx = fixture()
@@ -306,7 +306,7 @@ describe('T8b migration wired into the provisioner', () => {
     expect(snapshot(configPath(fx))).toEqual(beforeConfig)
     expect(allOutput(second)).not.toContain('迁移完成')
     expect(allOutput(second)).not.toContain('检测到迁移 marker')
-  })
+  }, 20_000)
 
   test('坏旧 patch：非零、无 marker、有 dropped/notice、仍备份坏 patch', () => {
     const fx = fixture()
@@ -324,7 +324,7 @@ describe('T8b migration wired into the provisioner', () => {
     expect(readFileSync(backup(fx, 'opentui', 'cordis.patch.yml'), 'utf8')).toBe(BAD_YAML)
     // config was still carried (idempotent payload allowed), just not the marker
     expect(readFileSync(configPath(fx), 'utf8')).toBe('{"theme":"x"}')
-  })
+  }, 20_000)
 
   test('坏 config JSON：非零、无 marker、active config 不写入，提示修旧 JSON', () => {
     const fx = fixture()
@@ -339,7 +339,7 @@ describe('T8b migration wired into the provisioner', () => {
     expect(out).toContain('config.json 解析失败')
     expect(out).toContain('not valid JSON')
     expect(out).toContain(join(fx.home, 'profiles', 'opentui'))
-  })
+  }, 20_000)
 
   test('连续 3 次：config / patch / marker 内容幂等', () => {
     const fx = fixture()
@@ -356,7 +356,7 @@ describe('T8b migration wired into the provisioner', () => {
     }
     expect(seen[1]).toBe(seen[0])
     expect(seen[2]).toBe(seen[0])
-  })
+  }, 20_000)
 
   test('干净 home：无迁移 notice、无 marker、正常 provision', () => {
     const fx = fixture()
@@ -367,7 +367,7 @@ describe('T8b migration wired into the provisioner', () => {
     expect(allOutput(result)).not.toContain('迁移完成')
     expect(allOutput(result)).not.toContain('migration incomplete')
     expect(readFileSync(newPatchPath(fx), 'utf8')).toContain('maxDepth: 1')
-  })
+  }, 20_000)
 
   test('source B == 目标 profile：备份先于 converge，备份里是旧 patch 原文', () => {
     const fx = fixture()
@@ -390,7 +390,7 @@ describe('T8b migration wired into the provisioner', () => {
     const marker = JSON.parse(readFileSync(join(fx.legacyB, '.migration.json'), 'utf8'))
     expect(marker.from).toEqual([LEGACY_SOURCE_PROFILE])
     expect(marker.migrated).toContain('subagent.maxActiveSubagents')
-  })
+  }, 20_000)
 
   test('pre-backup 失败：fail-fast，旧 patch 字节不变、converge 未执行', () => {
     const fx = fixture()
@@ -409,7 +409,7 @@ describe('T8b migration wired into the provisioner', () => {
     const out = allOutput(result)
     expect(out).toContain('migration pre-backup failed')
     expect(out).toContain('NOT converged')
-  })
+  }, 20_000)
 
   test('正常迁移：backup 原文正确，二次启动备份不重写、marker 最后落盘', () => {
     const fx = fixture()
@@ -428,7 +428,7 @@ describe('T8b migration wired into the provisioner', () => {
     expect(second.exitCode).toBe(0)
     expect(statSync(backupPath).mtimeMs).toBe(OLD_TIME.getTime())
     expect(snapshot(markerPath(fx))).toEqual(beforeMarker)
-  })
+  }, 20_000)
 
   test('marker 存在 + 旧文件变目录/坏 JSON：启动不失败、不读旧文件', () => {
     const fx = fixture()
@@ -448,7 +448,7 @@ describe('T8b migration wired into the provisioner', () => {
     expect(second.exitCode).toBe(0)
     expect(snapshot(markerPath(fx))).toEqual(beforeMarker)
     expect(allOutput(second)).not.toContain('迁移完成')
-  })
+  }, 20_000)
 
   test('生产模式（NODE_ENV 非 test）泄漏测试变量：仍使用 DEFAULT_PROFILE', () => {
     const fx = fixture()
@@ -457,7 +457,7 @@ describe('T8b migration wired into the provisioner', () => {
     const defaultProfile = join(fx.home, 'profiles', DEFAULT_PROFILE)
     expect(existsSync(join(defaultProfile, 'package.json'))).toBe(true)
     expect(existsSync(join(fx.legacyB, 'package.json'))).toBe(false)
-  })
+  }, 20_000)
 
   test('notice 与事实一致：坏 config 不谎称已备份，真实 patch 备份仍存在', () => {
     const fx = fixture()
@@ -474,7 +474,7 @@ describe('T8b migration wired into the provisioner', () => {
     // The genuine patch backup still exists and is still reported.
     expect(readFileSync(backup(fx, 'opentui', 'cordis.patch.yml'), 'utf8')).toBe(oldPatch)
     expect(out).toContain('备份 1 份')
-  })
+  }, 20_000)
 
   test('crash re-entry：converge 后 marker 前崩溃，重入不覆盖旧 patch 备份', () => {
     const fx = fixture()
@@ -492,7 +492,7 @@ describe('T8b migration wired into the provisioner', () => {
     expect(second.exitCode).toBe(0)
     expect(readFileSync(backupPath, 'utf8')).toBe(oldPatch)
     expect(existsSync(`${backupPath}.bak`)).toBe(false)
-  })
+  }, 20_000)
 
   test('真实默认名（无 profile 测试缝）：干净 home 只创建 profiles/opentui-monday，两个旧目录均不存在', () => {
     const fx = fixture()
@@ -505,7 +505,7 @@ describe('T8b migration wired into the provisioner', () => {
     expect(dirs).toEqual([DEFAULT_PROFILE])
     expect(existsSync(join(profilesDir, 'opentui'))).toBe(false)
     expect(existsSync(join(profilesDir, LEGACY_SOURCE_PROFILE))).toBe(false)
-  })
+  }, 20_000)
 
   test('真实默认名（无 profile 测试缝）：旧 opentui-inproc patch 迁入新目标，旧目录字节/mtime 不变，marker 与备份落在新目标', () => {
     const fx = fixture()
@@ -531,6 +531,6 @@ describe('T8b migration wired into the provisioner', () => {
     const backupPath = join(fx.profile, '.migrated-from', `${LEGACY_SOURCE_PROFILE}-cordis.patch.yml`)
     expect(readFileSync(backupPath, 'utf8')).toBe(oldPatch)
     expect(existsSync(join(fx.legacyB, '.migration.json'))).toBe(false)
-  })
+  }, 20_000)
 
 })

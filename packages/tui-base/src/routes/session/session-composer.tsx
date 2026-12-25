@@ -99,6 +99,8 @@ export type SessionComposerRef = {
 	resetDeliveries(): void
 	/** Deliver the paused queue now (the /flush trigger). */
 	flushQueue(): ComposerFlushResult
+	/** Mirror host-initiated turn activity into the composer's busy/queue state. */
+	setExternalBusy(busy: boolean, outcome?: "completed" | "failed" | "aborted"): void
 }
 
 /** Bare-harness busy top-border title (contract §1): the steer affordance,
@@ -674,6 +676,7 @@ export function SessionComposer(props: SessionComposerProps) {
 						node: () => (value.isDestroyed ? undefined : value),
 						resetDeliveries: () => controller.resetDeliveries(),
 						flushQueue: () => controller.flushQueue(),
+						setExternalBusy: (busy, outcome) => controller.setExternalBusy(busy, outcome),
 					})
 				}}
 			/>

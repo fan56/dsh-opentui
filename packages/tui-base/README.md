@@ -39,7 +39,7 @@ Vendoring `client`/`plugin`/`schema` would cascade into `@opencode/ai`,
 seam work, not a vendoring concern (ADR-0006 negative-consequence note).
 
 `catalog:` pins resolved from upstream `package.json` workspaces catalog:
-`@opentui/core@0.8.1`, `@opentui/keymap@0.8.1`, `@opentui/solid@0.8.1`,
+`@opentui/core@0.9.19`, `@opentui/keymap@0.9.19`, `@opentui/solid@0.9.19`,
 `solid-js@1.9.17`, `effect@4.1.0`, `fuzzysort@3.1.0`,
 `string-width@7.2.0`;
 literals kept: `strip-ansi@7.1.2`;

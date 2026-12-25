@@ -5,7 +5,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [2.6.0] - 2026-12-25
+
+### Changed
+
+- Upgrade `@opentui/core`, `@opentui/keymap`, and `@opentui/solid` from 0.8.1 to 0.9.19 across the workspace (including `@aiwayds/dsh-opentui-kit@0.2.0` peerDependencies), removing the deprecated `glob@9` install chain through `babel-plugin-module-resolver`. OpenTUI Core 0.9 requires Node >=26.4.0, so the launcher now requires Node >=26.13.1 and no longer supports the Node 24 line; the dsh host support window remains `>=0.3.0-rc.1 <0.4.0`.
+
+### Fixed
+
+- Adopt unsolicited host-initiated turns (e.g., background subagent `agent-message` / `subagent-settled` wake-ups and cron turns) in `@aiwayds/dsh-opentui-bridge` on `turn/start` with `source: "host"` and non-streaming `assistant/message` fallback; project them through `BridgeSessionSeam` (`bridge.hostTurn.*`, `interrupt()`, `bridge.dead`) and render them live in `seam-rows` with composer external-busy and footer refresh synchronization.
 
 ## [2.5.0] - 2026-12-23
 

@@ -37,7 +37,7 @@ Prerequisites:
 
 - [Bun](https://bun.sh) >= 1.3.14 (`npm i -g bun`) — the client bundle's runtime
 - The dsh CLI (`npm i -g @deepseek-ai/dsh`) — the session carrier; the supported host window is `>=0.3.0-rc.1 <0.4.0`
-- Node >= 26.13.1 (the 24.22 LTS line also works) — runs the `dsh-opentui` launcher
+- Node >= 26.13.1 — runs the `dsh-opentui` launcher
 
 ```bash
 npm i -g @aiwayds/dsh-opentui

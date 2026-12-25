@@ -1853,6 +1853,8 @@ export class BridgeSessionSeam implements SessionSeam {
 	#ensureSessionInFlight: Promise<string | undefined> | undefined
 	/** Turn id of the single in-flight turn (drives interrupt()/status()). */
 	#inFlightTurnId: string | undefined
+	/** Non-undefined while an unsolicited host-initiated turn is in flight. */
+	#hostTurnId: string | undefined
 	/** 025-w2-1 /btw: single in-flight side call + last throwaway id (domain
 	 *  SEPARATE from #currentSessionId / SessionBinding — a side session never
 	 *  rewrites the bound main session). */
@@ -2570,6 +2572,13 @@ export class BridgeSessionSeam implements SessionSeam {
 			}
 			// Let turn() finish and status() report idle — the abort failed, so
 			// waiting on a terminal frame that may never come is a deadlock.
+			if (this.#hostTurnId === turnId) {
+				this.#hostTurnId = undefined
+				this.#emitEvent({
+					type: "bridge.hostTurn.end",
+					details: { sessionID: this.#currentSessionId ?? "", turnId, errored: true, code },
+				})
+			}
 			if (this.#inFlightTurnId === turnId) {
 				this.#inFlightTurnId = undefined
 				this.#turn = "idle"
@@ -4893,6 +4902,7 @@ export class BridgeSessionSeam implements SessionSeam {
 		this.#turnDone?.()
 		this.#turnDone = undefined
 		this.#inFlightTurnId = undefined
+		this.#hostTurnId = undefined
 		this.#inFlightGeneration = 0
 		this.#inFlightPartial = ""
 		this.#deadInFlight = undefined
@@ -5578,6 +5588,14 @@ export class BridgeSessionSeam implements SessionSeam {
 			this.#bridgeLink = "dead"
 			this.#connection = "disconnected"
 			this.#turn = "idle"
+			if (this.#hostTurnId !== undefined) {
+				const deadId = this.#hostTurnId
+				this.#hostTurnId = undefined
+				this.#emitEvent({
+					type: "bridge.hostTurn.end",
+					details: { sessionID: this.#currentSessionId ?? "", turnId: deadId, errored: true, code: "INTERRUPTED" },
+				})
+			}
 			// 027: a dead bridge invalidates the hostCommands catalog — the next
 			// palette open must re-probe instead of serving cached rows.
 			this.#resetHostCommands()
@@ -5605,17 +5623,43 @@ export class BridgeSessionSeam implements SessionSeam {
 		}
 
 		const payload = asRecord(frame.payload)
+		const sessionId = this.#currentSessionId ?? ""
+		const cb = this.#activeCallbacks
 		// status state machine (no reconnect precision — D3: idle on ambiguity).
 		if (frame.type === "turn.start") {
 			this.#turn = "starting"
 			// A new turn opens a fresh decode window (closed at turn.end).
 			this.#decodeWindowStart = undefined
+			if (cb === undefined && payload.source === "host" && typeof payload.turnId === "string" && payload.turnId !== "") {
+				this.#inFlightTurnId = payload.turnId
+				this.#hostTurnId = payload.turnId
+				this.#emitEvent({
+					type: "bridge.hostTurn.start",
+					details: { sessionID: sessionId, turnId: payload.turnId },
+				})
+			}
 		}
 		if (frame.type === "turn.token" || frame.type === "turn.tool") this.#turn = "running"
 		if (frame.type === "turn.end" || frame.type === "turn.error") {
 			this.#turn = "idle"
 			const endedTurnId = typeof payload.turnId === "string" ? payload.turnId : this.#inFlightTurnId
 			this.#inFlightTurnId = undefined
+			if (cb === undefined && this.#hostTurnId !== undefined) {
+				const hostTurnId = this.#hostTurnId
+				this.#hostTurnId = undefined
+				this.#emitEvent({
+					type: "bridge.hostTurn.end",
+					details: {
+						sessionID: sessionId,
+						turnId: hostTurnId,
+						errored: frame.type === "turn.error",
+						...(frame.type === "turn.error"
+							? { code: typeof payload.code === "string" ? payload.code : "INTERNAL" }
+							: {}),
+						...(typeof payload.text === "string" ? { text: payload.text } : {}),
+					},
+				})
+			}
 			// Turn terminal frame is the upper bound for its asks (A1/D5).
 			if (endedTurnId !== undefined) this.#cancelAsksForTurn(endedTurnId)
 			this.#turnDone?.()
@@ -5665,7 +5709,6 @@ export class BridgeSessionSeam implements SessionSeam {
 		}
 
 		// live turn callbacks (double-paint law: content goes through turn()).
-		const cb = this.#activeCallbacks
 		if (cb !== undefined) {
 			if (frame.type === "turn.token") {
 				const text = typeof payload.text === "string" ? payload.text : ""
@@ -5698,10 +5741,44 @@ export class BridgeSessionSeam implements SessionSeam {
 			} else if (frame.type === "turn.error") {
 				cb.onError(typeof payload.message === "string" ? payload.message : "turn failed")
 			}
+		} else if (this.#hostTurnId !== undefined) {
+			// Unsolicited host-initiated turn: forward content/tool deltas over
+			// dedicated events so seam-rows paints them without violating the
+			// double-paint law for client-initiated turn() calls.
+			if (frame.type === "turn.token") {
+				const text = typeof payload.text === "string" ? payload.text : ""
+				if (text !== "") {
+					this.#emitEvent({
+						type: "bridge.hostTurn.token",
+						details: {
+							sessionID: sessionId,
+							turnId: this.#hostTurnId,
+							kind: payload.kind === "reasoning" ? "reasoning" : "text",
+							text,
+						},
+					})
+				}
+			} else if (frame.type === "turn.tool") {
+				const name = typeof payload.name === "string" ? payload.name : "tool"
+				const callId = typeof payload.callId === "string" ? payload.callId : undefined
+				this.#emitEvent({
+					type: "bridge.hostTurn.tool",
+					details: {
+						sessionID: sessionId,
+						turnId: this.#hostTurnId,
+						name,
+						...(callId !== undefined ? { callId } : {}),
+						...(payload.input !== undefined ? { input: JSON.stringify(payload.input) } : {}),
+						...(payload.output !== undefined
+							? { output: typeof payload.output === "string" ? payload.output : "", isError: payload.isError === true }
+							: {}),
+					},
+				})
+			}
 		}
 
 		// project the lifecycle/error events to onSessionEvent listeners.
-		const events = projectBridgeEvent(frame, this.#currentSessionId ?? "")
+		const events = projectBridgeEvent(frame, sessionId)
 		for (const event of events) {
 			for (const listener of this.#listeners) {
 				try {

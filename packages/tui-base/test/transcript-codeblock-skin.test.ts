@@ -1,5 +1,5 @@
 /**
- * Skin code-block forms on the REAL render path (@opentui 0.8.1 test
+ * Skin code-block forms on the REAL render path (@opentui 0.9.19 test
  * renderer + the module's own skin logic — no pure-function mocks).
  *
  * Root cause this pins (skin-codeblock fix): markdown's
@@ -40,9 +40,8 @@ async function paint(content: string, isFinal: boolean) {
 	const md = new MarkdownRenderable(renderer, {
 		width: WIDTH,
 		content,
-		internalBlockMode: "top-level",
-		renderNode: (token: any, context: any) => {
-			if (token?.type !== "code") return undefined
+		renderBlock: (token: any, context: any) => {
+			if (token?.kind !== "code") return undefined
 			const defaulted = context.defaultRender()
 			return applyCodeBlockSkin(
 				defaulted,
@@ -57,7 +56,7 @@ async function paint(content: string, isFinal: boolean) {
 	return setup.captureCharFrame()
 }
 
-describe("skin code-block forms (real render path, @opentui 0.8.1)", () => {
+describe("skin code-block forms (real render path, @opentui 0.9.19)", () => {
 	test("streaming: heavy left rule ┃ on the code rows, no frame glyphs", async () => {
 		const frame = await paint(OPEN_CODE, false)
 		expect(frame).toContain("┃")
@@ -82,7 +81,6 @@ describe("skin code-block forms (real render path, @opentui 0.8.1)", () => {
 		const md = new MarkdownRenderable(renderer, {
 			width: WIDTH,
 			content: CLOSED_CODE,
-			internalBlockMode: "top-level",
 		})
 		renderer.root.add(md)
 		await flush()
@@ -91,16 +89,15 @@ describe("skin code-block forms (real render path, @opentui 0.8.1)", () => {
 		expect(frame).not.toContain("┌")
 	})
 
-	test("streaming increments keep the wrapper stable (no renderNode churn)", async () => {
+	test("streaming increments rebuild and repaint the wrapped code rows", async () => {
 		await using setup = await createTestRenderer({ width: WIDTH, height: HEIGHT, useMouse: false })
 		const { renderer, flush } = setup
 		let codeCalls = 0
 		const md = new MarkdownRenderable(renderer, {
 			width: WIDTH,
 			content: OPEN_CODE,
-			internalBlockMode: "top-level",
-			renderNode: (token: any, context: any) => {
-				if (token?.type !== "code") return undefined
+			renderBlock: (token: any, context: any) => {
+				if (token?.kind !== "code") return undefined
 				codeCalls++
 				const defaulted = context.defaultRender()
 				return applyCodeBlockSkin(defaulted, false, typeof token.lang === "string" ? token.lang : undefined, renderer)
@@ -109,21 +106,20 @@ describe("skin code-block forms (real render path, @opentui 0.8.1)", () => {
 		renderer.root.add(md)
 		await flush()
 		expect(setup.captureCharFrame()).toContain("┃")
-		// Core shields a stable block via token identity: content growth that
-		// keeps the block intact does not re-enter renderNode — the wrapper box
-		// is NOT rebuilt per increment (contract §2.6, harness cadence).
+		// OpenTUI 0.9 calls renderBlock when the growing code block changes.
 		const before = codeCalls
 		md.content = `${OPEN_CODE}\nconst c = 3`
 		await flush()
-		expect(codeCalls).toBe(before)
+		expect(codeCalls).toBeGreaterThan(before)
 		expect(setup.captureCharFrame()).toContain("┃")
+		expect(setup.captureCharFrame()).toContain("const c = 3")
 	})
 })
 
 describe("skin code-block source shape (transcript.tsx wires the live path)", () => {
 	test("assistantRow passes the renderer ctx into the skin wrapper", () => {
 		const source = src("src/routes/session/transcript.tsx")
-		const start = source.indexOf("renderNode={skinRenderNode(", source.indexOf("const assistantRow"))
+		const start = source.indexOf("renderBlock={skinRenderNode(", source.indexOf("const assistantRow"))
 		expect(start).toBeGreaterThan(0)
 		const wiring = source.slice(start, source.indexOf("}", start))
 		expect(wiring).toContain("renderer")

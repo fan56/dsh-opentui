@@ -11,13 +11,13 @@
  * `{ style: "grid", cellPaddingX: 1 }` — the transcript must match.
  *
  * Two layers, mirroring transcript-layout.test.ts:
- *  - behavior (pinned 0.8.1 test renderer): a top-level markdown with the
+ *  - behavior (pinned 0.9.19 test renderer): a top-level markdown with the
  *    TextPart tableOptions paints box-drawing borders; the red control
- *    (same table, no tableOptions) paints none — the assertion has teeth;
+ *    (same table, explicit columns) paints none — the assertion has teeth;
  *  - source shape: transcript.tsx assistantRow carries the grid tableOptions.
  */
 import { describe, expect, test } from "bun:test"
-import { MarkdownRenderable } from "@opentui/core"
+import { MarkdownRenderable, RGBA, SyntaxStyle } from "@opentui/core"
 import { createTestRenderer } from "@opentui/core/testing"
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
@@ -27,16 +27,17 @@ const src = (file: string) => readFileSync(join(import.meta.dir, "..", file), "u
 const WIDTH = 60
 const HEIGHT = 20
 
-const TABLE = ["| A | B |", "| - | - |", "| a1 | b1 |", "| a2 | b2 |", ""].join("\n")
+const TABLE = ["| A | B |", "| --- | --- |", "| a1 | b1 |", "| a2 | b2 |", ""].join("\n")
 
 /** Paint a top-level markdown block with optional tableOptions; return frame. */
 async function paintTable(tableOptions: Record<string, unknown> | undefined) {
 	await using setup = await createTestRenderer({ width: WIDTH, height: HEIGHT, useMouse: false })
 	const { renderer, flush } = setup
+	const syntaxStyle = SyntaxStyle.fromStyles({ default: { fg: RGBA.fromHex("#e6e6e6") } }, renderer.nativeScene)
 	const md = new MarkdownRenderable(renderer, {
 		width: WIDTH,
 		content: TABLE,
-		internalBlockMode: "top-level",
+		syntaxStyle,
 		...(tableOptions ? { tableOptions } : {}),
 	})
 	renderer.root.add(md)
@@ -44,7 +45,7 @@ async function paintTable(tableOptions: Record<string, unknown> | undefined) {
 	return setup.captureCharFrame()
 }
 
-describe("transcript markdown tables (@opentui 0.8.1, top-level blocks)", () => {
+describe("transcript markdown tables (@opentui 0.9.19, top-level blocks)", () => {
 	test("grid tableOptions paint box-drawing borders", async () => {
 		const frame = await paintTable({ style: "grid", cellPaddingX: 1 })
 		expect(frame).toContain("│")
@@ -52,8 +53,8 @@ describe("transcript markdown tables (@opentui 0.8.1, top-level blocks)", () => 
 		expect(frame).toMatch(/A/)
 	})
 
-	test("red control — no tableOptions: borderless columns, no box glyphs", async () => {
-		const frame = await paintTable(undefined)
+	test("red control — explicit columns: no box glyphs", async () => {
+		const frame = await paintTable({ style: "columns", cellPaddingX: 1 })
 		expect(frame).not.toContain("│")
 		expect(frame).not.toContain("┌")
 	})

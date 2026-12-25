@@ -101,8 +101,12 @@ async function openPanel(source: string, curated: string, onClosed: () => void, 
 		exitOnCtrlC: false,
 	})
 	openSkillsPanel()
-	await settle(setup, 8)
-	return setup
+	for (let attempt = 0; attempt < 50; attempt += 1) {
+		await settle(setup, 2)
+		const frame = setup.captureCharFrame()
+		if (frame.includes("STATE") && !frame.includes("scanning…")) return setup
+	}
+	throw new Error("skills panel did not render scanned rows")
 }
 
 describe("/skills discard confirm (ft)", () => {
@@ -186,7 +190,7 @@ describe("/skills discard confirm (ft)", () => {
 			for (let i = 0; i < 9; i += 1) {
 				setup.mockInput.pressKey(" ")
 				if (i < 8) setup.mockInput.pressArrow("down")
-				await settle(setup, 2)
+				await settle(setup)
 			}
 			setup.mockInput.pressEscape()
 			await settle(setup)

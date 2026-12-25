@@ -630,10 +630,9 @@ export function OrchestratorPhaseCard(props: {
 									}
 								>
 									<markdown
-										renderNode={props.renderNode}
+										renderBlock={props.renderNode}
 										content={reply()}
 										streaming={false}
-										internalBlockMode="top-level"
 										tableOptions={{ style: "grid", cellPaddingX: 1 }}
 										syntaxStyle={props.syntaxStyle!}
 										fg={base()}
@@ -666,10 +665,9 @@ export function OrchestratorPhaseCard(props: {
 									}
 								>
 									<markdown
-										renderNode={props.renderNode}
+										renderBlock={props.renderNode}
 										content={notes()}
 										streaming={false}
-										internalBlockMode="top-level"
 										tableOptions={{ style: "grid", cellPaddingX: 1 }}
 										syntaxStyle={props.syntaxStyle!}
 										fg={base()}
@@ -722,10 +720,9 @@ export function OrchestratorPhaseCard(props: {
 										}
 									>
 										<markdown
-											renderNode={props.renderNode}
+											renderBlock={props.renderNode}
 											content={plan()}
 											streaming={false}
-											internalBlockMode="top-level"
 											tableOptions={{ style: "grid", cellPaddingX: 1 }}
 											syntaxStyle={props.syntaxStyle!}
 											fg={base()}
@@ -888,10 +885,9 @@ export function OrchestratorFinalCard(props: {
 			<Show when={props.entry.summary !== ""}>
 				<box paddingLeft={1} paddingRight={1} paddingTop={1} paddingBottom={1}>
 					<markdown
-						renderNode={props.renderNode}
+						renderBlock={props.renderNode}
 						content={props.entry.summary}
 						streaming={false}
-						internalBlockMode="top-level"
 						tableOptions={{ style: "grid", cellPaddingX: 1 }}
 						syntaxStyle={props.syntaxStyle}
 						fg={text()}
