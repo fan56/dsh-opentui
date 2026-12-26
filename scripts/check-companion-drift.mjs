@@ -6,8 +6,9 @@
  *
  * The inproc profile's companion catalog guards `latest` against a declared
  * caret range (major, plus minor while 0.x). Every time a first-party package
- * ships past that range, a fresh HOME silently installs fewer than 18
- * companions and the Pack/cold-start gate goes red. This script queries each
+ * ships a new MAJOR past that range, a fresh HOME silently installs fewer than
+ * 18 companions and the Pack/cold-start gate goes red. Minor/patch drift (incl.
+ * 0.x minors) is admitted by the catalog and never reported. This script queries each
  * default-on companion's `latest` and fails when the catalog would skip it,
  * printing the suggested replacement range. It reuses the catalog's own
  * `decideCompanionInstall` so the rule has exactly one source of truth.
