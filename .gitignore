@@ -9,6 +9,10 @@ packages/shell/LICENSE
 packages/shell/NOTICE
 packages/shell/README.md
 packages/shell/CHANGELOG.md
+packages/panel-kit/LICENSE
+packages/panel-kit/NOTICE
+packages/ui-protocol/LICENSE
+packages/ui-protocol/NOTICE
 
 # real-client gate artifacts (verify/agents-mount-repro.mjs)
 verify/agents-mount-out/

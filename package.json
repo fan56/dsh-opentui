@@ -1,5 +1,6 @@
 {
   "name": "dsh-opentui-monorepo",
+  "license": "SEE LICENSE IN LICENSE",
   "private": true,
   "type": "module",
   "packageManager": "pnpm@10.18.3",

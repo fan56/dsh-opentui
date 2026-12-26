@@ -4,7 +4,6 @@
   <p>
     <a href="https://www.npmjs.com/package/@aiwayds/dsh-opentui"><img src="https://img.shields.io/npm/v/@aiwayds/dsh-opentui" alt="npm version"></a>
     <a href="https://github.com/fan56/dsh-opentui/actions/workflows/ci.yml"><img src="https://github.com/fan56/dsh-opentui/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-    <a href="https://github.com/fan56/dsh-opentui/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-2f6f4f" alt="License: Apache-2.0"></a>
     <a href="https://github.com/fan56/dsh-opentui/stargazers"><img src="https://img.shields.io/github/stars/fan56/dsh-opentui" alt="GitHub stars"></a>
   </p>
   <p>English | <a href="README.zh.md">简体中文</a></p>
@@ -72,5 +71,5 @@ The first launch provisions the `opentui-monday` profile automatically and boots
 <div align="center">
   <p><strong>If this TUI makes your terminal feel like the app</strong></p>
   <p><a href="https://github.com/fan56/dsh-opentui/stargazers">Star it on GitHub</a> · <a href="https://xhslink.cn/o/Qf1iWPJZiM">Follow the author on Xiaohongshu</a></p>
-  <p><sub>Apache-2.0 License · <a href="https://github.com/fan56/dsh-opentui">fan56/dsh-opentui</a></sub></p>
+  <p><sub>Apache 2.0-NC License · <a href="https://github.com/fan56/dsh-opentui">fan56/dsh-opentui</a></sub></p>
 </div>
