@@ -7,9 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.6.0] - 2026-12-26
+
 ### Changed
 
 - Switch license from Apache-2.0 to Apache 2.0-NC (source-available, No Claude exclusion; see LICENSE).
+
+### Fixed
+
+- Companion guard is now major-only: 0.x minor drift is admitted by `decideCompanionInstall`, so an upstream first-party minor publish can no longer shrink the fresh-HOME roster or redden the Pack gate / drift watchdog. `declaredRange` is kept for the major guard only.
+- Admit `@aiwayds/dsh-dcp` (`^0.20.0`) and `@aiwayds/dsh-subagent-registry` (`^0.29.0`) in `inproc-companions.mjs`; main's Companion dist-tag drift check and Pack cold-start gate were red because npm latest had moved past the declared ranges.
 
 ## [2.5.0] - 2026-12-23
 
