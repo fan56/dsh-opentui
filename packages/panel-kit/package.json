@@ -4,7 +4,7 @@
   "version": "0.1.0",
   "description": "Shared OpenTUI 0.8.1 modal panel kit, native components, and Tier-A surface renderer for dsh-opentui and Tier-B plugins (ADR-0015)",
   "type": "module",
-  "license": "Apache-2.0",
+  "license": "SEE LICENSE IN LICENSE",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/fan56/dsh-opentui.git",
@@ -24,9 +24,12 @@
   },
   "files": [
     "src",
-    "README.md"
+    "README.md",
+    "LICENSE",
+    "NOTICE"
   ],
   "scripts": {
+    "prepack": "node scripts/pack-meta.mjs",
     "typecheck": "tsc --noEmit",
     "test": "bun test"
   },

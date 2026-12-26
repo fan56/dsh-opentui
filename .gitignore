@@ -5,10 +5,15 @@ build/
 .DS_Store
 build/
 # publish-time copies of the root metadata files (scripts/pack-meta.mjs)
+# the same applies to packages/panel-kit and packages/ui-protocol
 packages/shell/LICENSE
 packages/shell/NOTICE
 packages/shell/README.md
 packages/shell/CHANGELOG.md
+packages/panel-kit/LICENSE
+packages/panel-kit/NOTICE
+packages/ui-protocol/LICENSE
+packages/ui-protocol/NOTICE
 
 # real-client gate artifacts (verify/agents-mount-repro.mjs)
 verify/agents-mount-out/
@@ -28,3 +33,5 @@ verify/ui-matrix-out/
 # local verification/proof artifacts — never commit, never upload
 .proof/
 aiwayds-dsh-opentui-*.tgz
+aiwayds-dsh-opentui-kit-*.tgz
+aiwayds-dsh-ui-protocol-*.tgz
