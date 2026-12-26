@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.5.1] - 2026-12-26
+
+### Fixed
+
+- Admit `@aiwayds/dsh-dcp` (`^0.20.0`) and `@aiwayds/dsh-subagent-registry` (`^0.29.0`) in `inproc-companions.mjs`; main's Companion dist-tag drift check and Pack cold-start gate were red because npm latest had moved past the declared ranges.
+
 ## [2.5.0] - 2026-12-23
 
 ### Added

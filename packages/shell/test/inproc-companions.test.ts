@@ -60,7 +60,8 @@ describe('inproc companion catalog', () => {
     // Catalog ranges admit the verified npm releases carrying ADR-0015 UI surfaces.
     const admitted = [
       ['orchestrator', '1.14.0', '^1.14.0'],
-      ['dcp', '0.17.0', '^0.17.0'],
+      ['dcp', '0.20.1', '^0.20.0'],
+      ['registry', '0.29.0', '^0.29.0'],
       ['feishu', '0.29.1', '^0.29.0'],
       ['llm-proxy', '0.10.8', '^0.10.8'],
       ['topics-memory', '0.31.0', '^0.31.0'],
@@ -124,7 +125,7 @@ describe('inproc companion catalog', () => {
     expect(registry?.short).toBe('registry')
     expect(registry?.reason).toContain('use_agent')
     // The guard range must admit the shipped latest but stop the next 0.x minor.
-    expect(registry?.declaredRange).toBe('^0.28.0')
+    expect(registry?.declaredRange).toBe('^0.29.0')
   })
 })
 
