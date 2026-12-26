@@ -71,5 +71,6 @@ dsh-opentui
 <div align="center">
   <p><strong>如果这个 TUI 让你的终端像了个真正的应用</strong></p>
   <p><a href="https://github.com/fan56/dsh-opentui/stargazers">去 GitHub 点个 Star</a> · <a href="https://xhslink.cn/o/Qf1iWPJZiM">到小红书关注作者</a></p>
-  <p><sub>Apache 2.0-NC License · <a href="https://github.com/fan56/dsh-opentui">fan56/dsh-opentui</a></sub></p>
+  <p><sub><a href="./LICENSE">Apache 2.0-NC License</a> · <a href="https://github.com/fan56/dsh-opentui">fan56/dsh-opentui</a></sub></p>
+  <p><sub>NC 指 No Claude，不是 Non-Commercial。该许可证为 source-available 许可，不是 OSI 认可的开源许可证。</sub></p>
 </div>

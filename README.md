@@ -71,5 +71,6 @@ The first launch provisions the `opentui-monday` profile automatically and boots
 <div align="center">
   <p><strong>If this TUI makes your terminal feel like the app</strong></p>
   <p><a href="https://github.com/fan56/dsh-opentui/stargazers">Star it on GitHub</a> · <a href="https://xhslink.cn/o/Qf1iWPJZiM">Follow the author on Xiaohongshu</a></p>
-  <p><sub>Apache 2.0-NC License · <a href="https://github.com/fan56/dsh-opentui">fan56/dsh-opentui</a></sub></p>
+  <p><sub><a href="./LICENSE">Apache 2.0-NC License</a> · <a href="https://github.com/fan56/dsh-opentui">fan56/dsh-opentui</a></sub></p>
+  <p><sub>NC = No Claude, not Non-Commercial. Source-available, not an OSI-approved open-source license.</sub></p>
 </div>
