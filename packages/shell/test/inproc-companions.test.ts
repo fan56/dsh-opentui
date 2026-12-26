@@ -4,7 +4,7 @@
  * Pure: no network, no real profile, no process spawn. The policy module takes
  * its environment and registry answer as arguments; this file pins the
  * D2 default roster, the kill switch, the override list and the no-downgrade
- * / idempotence / breaking-version guards (major, plus minor in 0.x) that keep
+ * / idempotence / breaking-version guard (major only; 0.x minor drift is admitted) that keep
  * a `latest` install safe.
  */
 import { describe, expect, test } from 'bun:test'
@@ -60,7 +60,8 @@ describe('inproc companion catalog', () => {
     // Catalog ranges admit the verified npm releases carrying ADR-0015 UI surfaces.
     const admitted = [
       ['orchestrator', '1.14.0', '^1.14.0'],
-      ['dcp', '0.17.0', '^0.17.0'],
+      ['dcp', '0.20.1', '^0.20.0'],
+      ['registry', '0.29.0', '^0.29.0'],
       ['feishu', '0.29.1', '^0.29.0'],
       ['llm-proxy', '0.10.8', '^0.10.8'],
       ['topics-memory', '0.31.0', '^0.31.0'],
@@ -79,15 +80,14 @@ describe('inproc companion catalog', () => {
     expect(decideCompanionInstall({
       packageName: '@aiwayds/dsh-orchestrator', declaredRange: '^1.2.0', resolved: '2.0.0',
     }).reason).toContain('cross_major')
-    expect(decideCompanionInstall({
-      packageName: '@aiwayds/dsh-feishu', declaredRange: '^0.27.0', resolved: '0.28.0',
-    }).reason).toContain('cross_minor')
-    expect(decideCompanionInstall({
-      packageName: '@aiwayds/dsh-vault', declaredRange: '^0.9.0', resolved: '0.10.0',
-    }).reason).toContain('cross_minor')
-    expect(decideCompanionInstall({
-      packageName: '@aiwayds/dsh-llm-proxy', declaredRange: '^0.10.0', resolved: '0.11.0',
-    }).reason).toContain('cross_minor')
+    // 0.x minor drift is admitted (2026-12-26): only a major change is skipped.
+    for (const [name, declaredRange, resolved] of [
+      ['@aiwayds/dsh-feishu', '^0.27.0', '0.28.0'],
+      ['@aiwayds/dsh-vault', '^0.9.0', '0.10.0'],
+      ['@aiwayds/dsh-llm-proxy', '^0.10.0', '0.11.0'],
+    ] as const) {
+      expect(decideCompanionInstall({ packageName: name, declaredRange, resolved }).action).toBe('install')
+    }
   })
 
   test('catalog reasons do not contradict the D2 default decision', () => {
@@ -101,7 +101,7 @@ describe('inproc companion catalog', () => {
   test('the two formerly stale 0.x minors now admit their verified npm latest', () => {
     expect(COMPANIONS.find((entry) => entry.short === 'ask-router')?.declaredRange).toBe('^0.9.0')
     expect(COMPANIONS.find((entry) => entry.short === 'model-sync')?.declaredRange).toBe('^0.17.5')
-    // Guard semantics stay intact: the next 0.x minor is still rejected.
+    // The next 0.x minor is admitted too (no minor guard).
     for (const short of ['ask-router', 'model-sync']) {
       const entry = COMPANIONS.find((c) => c.short === short)!
       const [major, minor] = entry.declaredRange.slice(1).split('.').map(Number)
@@ -114,7 +114,7 @@ describe('inproc companion catalog', () => {
         packageName: entry.name,
         declaredRange: entry.declaredRange,
         resolved: `0.${minor + 1}.0`,
-      }).reason).toContain('cross_minor')
+      }).action).toBe('install')
       expect(major).toBe(0)
     }
   })
@@ -124,7 +124,7 @@ describe('inproc companion catalog', () => {
     expect(registry?.short).toBe('registry')
     expect(registry?.reason).toContain('use_agent')
     // The guard range must admit the shipped latest but stop the next 0.x minor.
-    expect(registry?.declaredRange).toBe('^0.28.0')
+    expect(registry?.declaredRange).toBe('^0.29.0')
   })
 })
 
@@ -187,17 +187,18 @@ describe('decideCompanionInstall', () => {
     expect(cross.reason).toContain('cross_major')
   })
 
-  test('0.x minor bumps are breaking: a newer minor is skipped, same minor is allowed', () => {
+  test('0.x minor bumps are admitted: a newer minor and the same minor both install', () => {
     const cross = decideCompanionInstall({ ...base, resolved: '0.22.0' })
-    expect(cross.action).toBe('skip')
-    expect(cross.reason).toContain('cross_minor')
+    expect(cross).toEqual({
+      action: 'install', spec: '@aiwayds/dsh-subagent-registry@0.22.0', reason: 'latest',
+    })
     const sameMinor = decideCompanionInstall({ ...base, resolved: '0.21.9' })
     expect(sameMinor).toEqual({
       action: 'install', spec: '@aiwayds/dsh-subagent-registry@0.21.9', reason: 'latest',
     })
   })
 
-  test('model-sync guard admits 0.11.0 (fresh and 0.10.x upgrade) but stops 0.12.0', () => {
+  test('model-sync guard admits 0.11.0 (fresh and 0.10.x upgrade) and later 0.x minors', () => {
     const modelSync = { packageName: '@aiwayds/dsh-model-sync', declaredRange: '^0.11.0' }
     // Fresh home: nothing installed yet -> install the exact declared latest.
     expect(decideCompanionInstall({ ...modelSync, resolved: '0.11.0' })).toEqual({
@@ -209,10 +210,8 @@ describe('decideCompanionInstall', () => {
     })
     // Re-running on the admitted version is a no-op.
     expect(decideCompanionInstall({ ...modelSync, resolved: '0.11.0', currentPin: '0.11.0' }).reason).toBe('idempotent')
-    // The next 0.x minor is still a breaking boundary and stays skipped.
-    const cross = decideCompanionInstall({ ...modelSync, resolved: '0.12.0' })
-    expect(cross.action).toBe('skip')
-    expect(cross.reason).toContain('cross_minor')
+    // The next 0.x minor is admitted as well (no minor guard).
+    expect(decideCompanionInstall({ ...modelSync, resolved: '0.12.0' }).action).toBe('install')
   })
 
   test('at 1.x the guard stays major-only (minor jumps are allowed)', () => {

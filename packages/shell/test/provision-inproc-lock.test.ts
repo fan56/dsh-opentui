@@ -32,7 +32,7 @@ const tempDirs: string[] = []
 
 // The stub npm answers the registry companion's declared latest so exactly one
 // companion is in guard range and the install (and its ADD_SLEEP) holds the
-// lock window; the others stay cross_minor-skipped as in production drift.
+// lock window; the others are given the same version (all admitted; the install is idempotent).
 const STUB_LATEST = COMPANIONS.find((entry) => entry.short === 'registry')!.declaredRange.slice(1)
 
 const STUB_DSH = `#!/usr/bin/env node

@@ -36,14 +36,15 @@ export const COMPANIONS_ENV = 'DSH_OPENTUI_COMPANIONS'
  *
  * `short` is the catalog ID accepted by DSH_OPENTUI_COMPANIONS. `declaredRange`
  * is the caret range used ONLY as a breaking-version guard against a moved
- * `latest` dist-tag (major, plus minor while still 0.x) — it is never
- * installed. `defaultOn` marks the D2 default roster.
+ * `latest` dist-tag (major only; minor/patch drift is always admitted, 2026-12-26,
+ * so an upstream first-party publish can never silently shrink the roster) — it
+ * is never installed. `defaultOn` marks the D2 default roster.
  */
 export const COMPANIONS = Object.freeze([
   Object.freeze({
     name: '@aiwayds/dsh-subagent-registry',
     short: 'registry',
-    declaredRange: '^0.28.0',
+    declaredRange: '^0.29.0',
     defaultOn: true,
     reason: 'registers the `use_agent` (by-name custom-agent dispatch) and `ask_agent` follow-up tools; the inproc delegation roster and the APPEND_SYSTEM.md "subagent" vocabulary need a named dispatch entry. Its own cordis.patch.yml mounts it when its bundle is selected.',
   }),
@@ -134,7 +135,7 @@ export const COMPANIONS = Object.freeze([
   Object.freeze({
     name: '@aiwayds/dsh-dcp',
     short: 'dcp',
-    declaredRange: '^0.17.0',
+    declaredRange: '^0.20.0',
     defaultOn: true,
     reason: 'added as default companion for context compression (/dcp) with pressure, round and model-switch triggers.',
   }),
@@ -228,8 +229,8 @@ const install = (spec, reason) => ({ action: 'install', spec, reason })
  *
  * - unresolved dist-tag + already installed => skip (offline: keep the pin)
  * - unresolved dist-tag + nothing installed => install `@latest` (pnpm resolves)
- * - breaking latest vs declaredRange => skip (major change, or minor change
- *   while 0.x — under 0.x the minor IS the breaking boundary)
+ * - breaking latest vs declaredRange => skip (major change only; minor drift,
+ *   including 0.x minors, is admitted — no per-publish catalog bump needed)
  * - installed version === latest => skip (idempotent, no add on every launch)
  * - installed version > latest => skip (never downgrade)
  * - otherwise => install the exact `pkg@<resolved>` spec
@@ -250,11 +251,6 @@ export function decideCompanionInstall({
   }
   if (resolvedCore.major !== declaredCore.major) {
     return skip(`cross_major (${normalized} outside ${declaredRange})`)
-  }
-  // `^0.22.0` excludes 0.23.0: while major is 0 the minor is the breaking
-  // boundary, so a major-only guard would let breaking bumps into the profile.
-  if (resolvedCore.major === 0 && resolvedCore.minor !== declaredCore.minor) {
-    return skip(`cross_minor (${normalized} outside ${declaredRange})`)
   }
   if (currentPin) {
     const cmp = compareCore(normalized, currentPin)
