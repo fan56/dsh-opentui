@@ -33,7 +33,7 @@ const REQUIRED_HOST_METHODS = [
     methods: [
       'session/list',
       'session/selectModel',
-      'session/search',
+      'session/searchStream',
       'session/fork',
       'session/observeEvent',
       'session/observeState',

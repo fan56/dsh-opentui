@@ -5,9 +5,8 @@
  * The incident this pins: the bridge advertised an exact `0.2.2-rc.3` peer; on
  * an rc.4 host the loader recorded the bundle as skipped without a usable
  * error, so bridge.hello timed out. Two invariants must hold now:
- *   1. the supported window opens at 0.3.0-rc.1 (the adapted host) and caps
- *      at 0.4.0; the whole 0.2.x line is out, because 0.3.0 moved the session
- *      store seam the bridge binds to;
+ *   1. the supported window opens at 0.4.0-rc.1 (the adapted host) and caps
+ *      at 0.5.0; the whole 0.3.x line and below are out;
  *   2. provisioning either grants an exact exemption in-window or fails loud
  *      (diagnosis + repair command + mode notice) OUTSIDE it — never a
  *      silent skip, never an unconditional --accept-risk.
@@ -46,21 +45,24 @@ function assertThreeElements(stderr: string, diagnosisNeedle: string): void {
 // --- 1. The window itself ---------------------------------------------------
 describe('host compatibility window', () => {
   test('HOST_PEER_RANGE pins the exact advertised range', () => {
-    expect(HOST_PEER_RANGE).toBe('>=0.3.0-rc.1 <0.4.0')
+    expect(HOST_PEER_RANGE).toBe('>=0.4.0-rc.1 <0.5.0')
   })
 
   test('type definition diff rationale: floor, rc.4, stable and cap behaviour matches host semver', () => {
     // Mirrors semver.satisfies(v, HOST_PEER_RANGE, { includePrerelease: true }).
     const cases: Array<[string, boolean]> = [
-      ['0.2.2-rc.4', false], // the whole 0.2.x line is below the floor
+      ['0.2.2-rc.4', false],
       ['0.2.2', false],
-      ['0.3.0-rc.0', false], // below floor
-      ['0.3.0-rc.1', true],  // floor
-      ['0.3.0-rc.2', true],  // prereleases participate in ranges
-      ['0.3.0', true],       // stable release of the same minor
-      ['0.3.9', true],
-      ['0.4.0-rc.1', true],  // includePrerelease: a cap prerelease still satisfies <0.4.0
-      ['0.4.0', false],      // cap is exclusive
+      ['0.3.0-rc.1', false],
+      ['0.3.0-rc.5', false],
+      ['0.3.9', false],
+      ['0.4.0-rc.0', false], // below floor
+      ['0.4.0-rc.1', true],  // floor
+      ['0.4.0-rc.2', true],  // prereleases participate in ranges
+      ['0.4.0', true],       // stable release of the same minor
+      ['0.4.9', true],
+      ['0.5.0-rc.1', true],  // includePrerelease: a cap prerelease still satisfies <0.5.0
+      ['0.5.0', false],      // cap is exclusive
       ['0.1.0', false],
       ['not-a-version', false],
     ]
@@ -80,12 +82,12 @@ describe('host compatibility window', () => {
   test('only canonical exact versions qualify for an exemption', () => {
     expect(isExactVersion('0.2.2-rc.4')).toBe(true)
     expect(isExactVersion('0.2.2')).toBe(true)
-    expect(isExactVersion('>=0.3.0-rc.1 <0.4.0')).toBe(false)
+    expect(isExactVersion('>=0.4.0-rc.1 <0.5.0')).toBe(false)
     expect(isExactVersion('0.2.2-rc.04')).toBe(false)
   })
 
   test('detectHostVersion honours an explicit override', () => {
-    expect(detectHostVersion({ env: { [HOST_VERSION_ENV]: '0.3.0-rc.1' } })).toBe('0.3.0-rc.1')
+    expect(detectHostVersion({ env: { [HOST_VERSION_ENV]: '0.4.0-rc.1' } })).toBe('0.4.0-rc.1')
     expect(() => detectHostVersion({ env: { [HOST_VERSION_ENV]: 'latest' } })).toThrow(/exact semantic version/)
     expect(() => detectHostVersion({ env: {}, spawn: () => ({ error: new Error('missing dsh') }) })).toThrow(/could not determine/)
   })
@@ -175,13 +177,13 @@ describe('provision-inproc-profile.mjs host gate', () => {
   test('in-window host: exemption granted before any mutation, PASS', () => {
     const root = mkdtempSync(join(tmpdir(), 'dsh-compat-inwindow-'))
     try {
-      const run = runProvision(root, { [HOST_VERSION_ENV]: '0.3.0-rc.1' })
+      const run = runProvision(root, { [HOST_VERSION_ENV]: '0.4.0-rc.1' })
       expect(run.status).toBe(0)
       expect(run.stdout).toContain('[1/8] host')
       expect(run.stdout).toContain('granted exact-version exemption')
       expect(run.stdout).toContain('PASS')
       const compat = JSON.parse(readFileSync(join(root, 'profiles', DEFAULT_PROFILE, COMPATIBILITY_FILENAME), 'utf8'))
-      expect(compat[BRIDGE_PKG]).toContain('0.3.0-rc.1')
+      expect(compat[BRIDGE_PKG]).toContain('0.4.0-rc.1')
     } finally {
       rmSync(root, { recursive: true, force: true })
     }
@@ -190,9 +192,9 @@ describe('provision-inproc-profile.mjs host gate', () => {
   test('out-of-window host: explicit failure with three elements, no mutation', () => {
     const root = mkdtempSync(join(tmpdir(), 'dsh-compat-outwindow-'))
     try {
-      const run = runProvision(root, { [HOST_VERSION_ENV]: '0.4.0' })
+      const run = runProvision(root, { [HOST_VERSION_ENV]: '0.5.0' })
       expect(run.status).toBe(1)
-      assertThreeElements(run.stderr, 'expected >=0.3.0-rc.1 <0.4.0, actual 0.4.0')
+      assertThreeElements(run.stderr, 'expected >=0.4.0-rc.1 <0.5.0, actual 0.5.0')
       expect(run.stderr).toContain('BRIDGE_TIMEOUT')
       // Fail-fast happens before manifest/symlink work: no profile was created.
       expect(existsSync(join(root, 'profiles', DEFAULT_PROFILE, 'package.json'))).toBe(false)
