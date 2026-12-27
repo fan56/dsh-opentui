@@ -11,7 +11,7 @@
  *
  * No `semver` import: the shipped provision script runs under plain Node in a
  * published package with no workspace node_modules. The comparison below
- * mirrors `semver.satisfies(v, '>=0.3.0-rc.1 <0.4.0', { includePrerelease: true })`
+ * mirrors `semver.satisfies(v, '>=0.4.0-rc.1 <0.5.0', { includePrerelease: true })`
  * for the canonical versions this project deals with (numeric core + dotted
  * prerelease identifiers).
  */
@@ -31,7 +31,7 @@ export const HOST_PEER_NAME = '@deepseek-ai/dsh-base'
  * replaced `store.create` / `Session.create` with the
  * `prepare` -> `enter` -> `announce` seam, so the bridge cannot run on 0.2.x.
  */
-export const HOST_PEER_RANGE = '>=0.3.0-rc.1 <0.4.0'
+export const HOST_PEER_RANGE = '>=0.4.0-rc.1 <0.5.0'
 
 /** Host-owned file that carries exact version exemptions (profile-local). */
 export const COMPATIBILITY_FILENAME = 'compatibility.json'
@@ -102,8 +102,8 @@ export function compareVersions(left, right) {
 }
 
 /** The floor and cap of HOST_PEER_RANGE, kept literal here and pinned by tests. */
-export const SUPPORTED_FLOOR = '0.3.0-rc.1'
-export const SUPPORTED_CAP = '0.4.0'
+export const SUPPORTED_FLOOR = '0.4.0-rc.1'
+export const SUPPORTED_CAP = '0.5.0'
 
 /**
  * Whether `version` is inside the supported host window. Mirrors the host's

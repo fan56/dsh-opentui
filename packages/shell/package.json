@@ -1,6 +1,6 @@
 {
   "name": "@aiwayds/dsh-opentui",
-  "version": "2.6.0",
+  "version": "2.7.0",
   "license": "SEE LICENSE IN LICENSE",
   "repository": {
     "type": "git",
@@ -36,11 +36,11 @@
     "yaml": "2.9.1"
   },
   "devDependencies": {
-    "@deepseek-ai/cordis": "4.2.0",
-    "@deepseek-ai/dsh-llm": "0.3.0-rc.4",
-    "@deepseek-ai/dsh-tool-web": "0.3.0-rc.4",
-    "@deepseek-ai/dsh-web": "0.3.0-rc.4",
-    "@deepseek-ai/schemastery": "3.20.0",
+    "@deepseek-ai/cordis": "4.3.0",
+    "@deepseek-ai/dsh-llm": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-tool-web": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-web": "0.4.0-rc.1",
+    "@deepseek-ai/schemastery": "3.21.0",
     "@types/bun": "latest",
     "typescript": "^5.7.0"
   },

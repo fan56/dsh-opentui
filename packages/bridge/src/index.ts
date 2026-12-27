@@ -428,6 +428,19 @@ interface SessionControllerModelLike extends SessionControllerLike {
   initializeDefaultModel?(): Promise<void>
   // 025-w1b — additive optional members; resolveSessionController's `list`
   // membership test is unchanged, a host without them degrades to NOT_WIRED.
+  searchStream?(
+    request: {
+      query: string
+      archived?: 'exclude' | 'include' | 'only'
+      expanded?: boolean
+      seen?: readonly string[]
+      continuation?: boolean
+    },
+    signal: AbortSignal,
+  ): AsyncIterable<
+    | { readonly type: 'matches'; readonly items: readonly { sessionId: string; snippet: string }[] }
+    | { readonly type: 'done'; readonly hasMore: boolean; readonly available: boolean; readonly complete: boolean }
+  >
   search?(request: { query: string }, signal: AbortSignal): Promise<SessionSearchValueLike>
   fork?(request: { sessionId: string; atSeq?: number; allowMigration?: boolean }): Promise<SessionForkValueLike>
 }
@@ -892,9 +905,6 @@ export function createCapHostInvoke(
         // ---- 025-w1b B/C: search / fork (unary, read-only except fork seeds a
         // new session). Both optional on the host; a missing method is NOT_WIRED.
         case '@deepseek-ai/dsh-api-session-controller#session/search': {
-          if (typeof controller.search !== 'function') {
-            throw new Error(`NOT_WIRED: sessionController.search unavailable for ${methodId}`)
-          }
           const p = params as { query?: unknown } | undefined
           if (typeof p?.query !== 'string') {
             throw new Error('BAD_PARAMS: session.search query must be a string')
@@ -902,7 +912,25 @@ export function createCapHostInvoke(
           // The host read takes an AbortSignal; a unary stdio frame carries no
           // caller signal, so use an owned, never-aborted one (mirrors other
           // unary reads — no transport cancellation channel for a single frame).
-          return controller.search({ query: p.query }, new AbortController().signal)
+          const signal = new AbortController().signal
+          // dsh 0.4.0-rc.1 replaced unary `search` with streamed `searchStream`.
+          if (typeof controller.searchStream === 'function') {
+            const items: { sessionId: string; snippet: string }[] = []
+            let hasMore = false
+            for await (const frame of controller.searchStream({ query: p.query, archived: 'include' }, signal)) {
+              if (frame.type === 'matches') {
+                items.push(...frame.items)
+              } else if (frame.type === 'done') {
+                hasMore = frame.hasMore
+                break
+              }
+            }
+            return { items, hasMore }
+          }
+          if (typeof controller.search !== 'function') {
+            throw new Error(`NOT_WIRED: sessionController.searchStream/search unavailable for ${methodId}`)
+          }
+          return controller.search({ query: p.query }, signal)
         }
         case '@deepseek-ai/dsh-api-session-controller#session/fork': {
           if (typeof controller.fork !== 'function') {

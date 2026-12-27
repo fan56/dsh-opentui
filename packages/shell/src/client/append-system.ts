@@ -178,8 +178,6 @@ ${APPEND_SYSTEM_MARKER} persona suffix = $DSH_HOME/APPEND_SYSTEM.md, evaluated b
           - id: delegation
             name: cordis:group
             group: true
-            isolate:
-              workflowEngine: true
             config:
               # The by-name custom-agent entrances (use_agent / ask_agent) are
               # registered globally by the @aiwayds/dsh-subagent-registry
@@ -187,7 +185,7 @@ ${APPEND_SYSTEM_MARKER} persona suffix = $DSH_HOME/APPEND_SYSTEM.md, evaluated b
               # double-mount the plugin. Its delegation-guidance listener also
               # rewrites the host delegation section to point at the roster, so
               # do not duplicate that prose here. This group only carries the
-              # native subagent/workflow tools.
+              # native subagent tools.
               - id: tool-subagent-control
                 name: '@deepseek-ai/dsh-tool-subagent-control'
                 config:
@@ -204,12 +202,6 @@ ${APPEND_SYSTEM_MARKER} persona suffix = $DSH_HOME/APPEND_SYSTEM.md, evaluated b
                 config:
                   provider: fork
                   toolName: subagent_fork
-              - id: workflow-ptc
-                name: '@deepseek-ai/dsh-workflow-ptc'
-                config:
-                  provider: spawn
-              - id: tool-workflow
-                name: '@deepseek-ai/dsh-tool-workflow'
           - id: tool-ask-user
             name: '@deepseek-ai/dsh-tool-ask-user'
           - id: tool-todo
