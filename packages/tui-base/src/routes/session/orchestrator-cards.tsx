@@ -13,7 +13,7 @@
 import { For, Show, createSignal, type JSX } from "solid-js"
 import { onAnimationTick, useRenderer } from "@opentui/solid"
 import { parseColor, type BoxRenderable, type RGBA, type SyntaxStyle } from "@opentui/core"
-import type { FinalCardEntry, OrchestratorReason, PhaseCardEntry } from "./orchestrator-state"
+import type { FinalCardEntry, OrchestratorReason, PhaseCardEntry, PhaseTimelineSnapshot, TimelineTaskStatus } from "./orchestrator-state"
 import { selectionModelLabel, sortedToolPairs, stripMarkdownLine } from "./orchestrator-state"
 import { SPINNER_FRAMES } from "../../component/spinner-frames"
 import { useThemeOptional } from "../../context/theme"
@@ -162,6 +162,7 @@ export interface PhaseCardDisplayModel {
 	todoDone: number
 	todoTotal: number
 	todoItems: Array<{ mark: string; no: number; text: string; status: "pending" | "in_progress" | "completed" }>
+	timeline?: PhaseTimelineSnapshot
 	previewReplies: string[]
 	expandedReply?: string
 	replyPreview?: string
@@ -327,6 +328,7 @@ export function buildPhaseCardDisplay(entry: PhaseCardEntry, nowMs = Date.now())
 		todoDone,
 		todoTotal,
 		todoItems,
+		...(entry.timeline !== undefined && entry.timeline.tasks.length > 0 ? { timeline: entry.timeline } : {}),
 		previewReplies,
 		...(expandedReply !== undefined && expandedReply !== "" ? { expandedReply } : {}),
 		...(replyPreview !== undefined ? { replyPreview } : {}),
@@ -415,7 +417,8 @@ export function OrchestratorPhaseCard(props: {
 	const hasBody = () => {
 		const m = model()
 		return (
-			m.todoItems.length > 0
+			m.timeline !== undefined
+			|| m.todoItems.length > 0
 			|| m.todoLine !== undefined
 			|| props.entry.latestTool !== null
 			|| m.askBatches.length > 0
@@ -486,7 +489,95 @@ export function OrchestratorPhaseCard(props: {
 
 			<Show when={!collapsed() && hasBody()}>
 				<box paddingLeft={1} paddingRight={1} paddingTop={1} flexDirection="column" gap={1}>
-					<Show when={model().todoItems.length > 0}>
+					<Show when={model().timeline}>
+						{(tl) => {
+							const barWidth = 18
+							const counts = tl().counts
+							const leafTotal = Math.max(1, counts.total)
+							const segDone = Math.round((counts.done / leafTotal) * barWidth)
+							const segActive = counts.active > 0 ? Math.max(1, Math.round((counts.active / leafTotal) * barWidth)) : 0
+							const segPaused = (counts.paused + counts.blocked) > 0 ? Math.max(1, Math.round(((counts.paused + counts.blocked) / leafTotal) * barWidth)) : 0
+							const segPending = Math.max(0, barWidth - segDone - segActive - segPaused)
+							const pct = Math.round(tl().progress * 100)
+							const glyph = (st: TimelineTaskStatus) => st === "done" ? "✓" : st === "active" ? "●" : st === "paused" ? "⏸" : st === "blocked" ? "⊘" : st === "retired" ? "−" : "○"
+							const stColor = (st: TimelineTaskStatus) => st === "done" ? success() : st === "active" ? accentColor() : (st === "paused" || st === "blocked") ? warning() : muted()
+							const byParent = new Map<string | null, PhaseTimelineSnapshot["tasks"]>()
+							for (const item of tl().tasks) {
+								const list = byParent.get(item.parent)
+								if (list === undefined) byParent.set(item.parent, [item])
+								else list.push(item)
+							}
+							const ordered: Array<{ item: PhaseTimelineSnapshot["tasks"][number]; prefix: string }> = []
+							const visit = (parent: string | null, prefix: string) => {
+								const kids = byParent.get(parent) ?? []
+								kids.forEach((item, idx) => {
+									const isLast = idx === kids.length - 1
+									ordered.push({ item, prefix: `${prefix}${isLast ? "└─ " : "├─ "}` })
+									if (item.kind === "group") visit(item.id, `${prefix}${isLast ? "   " : "│  "}`)
+								})
+							}
+							visit(null, "")
+							return (
+								<box
+									backgroundColor={palette().insetBg}
+									paddingLeft={1}
+									paddingRight={1}
+									flexDirection="column"
+								>
+									<box flexDirection="row" justifyContent="space-between" alignItems="center" gap={1}>
+										<text fg={props.entry.role === "planner" ? accentColor() : success()} wrapMode="none">
+											<b>{`🌳 ${tl().title}`}</b>
+										</text>
+										<text wrapMode="none">
+											<span style={{ fg: success() }}>{"█".repeat(segDone)}</span>
+											<span style={{ fg: accentColor() }}>{"▓".repeat(segActive)}</span>
+											<span style={{ fg: warning() }}>{"▒".repeat(segPaused)}</span>
+											<span style={{ fg: palette().divider }}>{"░".repeat(segPending)}</span>
+											<span style={{ fg: muted() }}>
+												{` ${pct}% (${counts.done}/${counts.total})${counts.paused > 0 ? ` · ${counts.paused} paused` : ""}${counts.blocked > 0 ? ` · ${counts.blocked} blocked` : ""}`}
+											</span>
+										</text>
+									</box>
+									<For each={ordered}>
+										{({ item, prefix }) => (
+											<>
+												<text wrapMode="word">
+													<span style={{ fg: muted() }}>{prefix}</span>
+													<span style={{ fg: stColor(item.status) }}>{`${glyph(item.status)} `}</span>
+													<Show when={item.kind === "leaf"}>
+														<span style={{ fg: muted() }}>{`[${item.id}] `}</span>
+													</Show>
+													<Show
+														when={item.status === "active" || item.kind === "group"}
+														fallback={<span style={{ fg: item.status === "done" ? muted() : base() }}>{item.title}</span>}
+													>
+														<span style={{ fg: base() }}>
+															<b>{item.title}</b>
+														</span>
+													</Show>
+													<Show when={item.priority}>
+														{(p) => (
+															<span style={{ fg: p() === "P0" ? error() : warning() }}>{` [${p()}]`}</span>
+														)}
+													</Show>
+													<span style={{ fg: muted() }}>{` ${Math.round(item.progress * 100)}%`}</span>
+												</text>
+												<Show when={item.kind === "leaf" && (item.status === "active" || item.status === "paused" || item.status === "blocked") && item.note}>
+													{(note) => (
+														<text fg={muted()} wrapMode="word">
+															{`${prefix.replace(/├─ $|└─ $/, "   ")}   └ ${note()}`}
+														</text>
+													)}
+												</Show>
+											</>
+										)}
+									</For>
+								</box>
+							)
+						}}
+					</Show>
+
+					<Show when={!model().timeline && model().todoItems.length > 0}>
 						<box
 							backgroundColor={palette().insetBg}
 							paddingLeft={1}
@@ -538,7 +629,7 @@ export function OrchestratorPhaseCard(props: {
 						</box>
 					</Show>
 
-					<Show when={model().todoItems.length === 0 && model().todoLine}>
+					<Show when={!model().timeline && model().todoItems.length === 0 && model().todoLine}>
 						{(line) => (
 							<text fg={muted()} wrapMode="word">
 								{line()}

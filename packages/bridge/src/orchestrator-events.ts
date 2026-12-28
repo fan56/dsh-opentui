@@ -28,10 +28,20 @@ export const ORCHESTRATOR_PLUGIN_RECORD_TYPES: ReadonlySet<string> = new Set([
  */
 export const ORCHESTRATOR_ASK_RECORD = 'plugin:dsh-orchestrator/ask'
 
+export const TIMELINE_PLUGIN_RECORD_TYPES: ReadonlySet<string> = new Set([
+  'plugin:timeline/tree',
+  'plugin:timeline/select',
+  'plugin:timeline/import',
+  'plugin:timeline/import-ready',
+  'plugin:timeline/remove',
+  'plugin:timeline/priority',
+])
+
 export const ORCHESTRATOR_TRACKED_EVENT_TYPES: ReadonlySet<string> = new Set([
   'plugin:dsh-orchestrator/role',
   'plugin:dsh-orchestrator/phase',
   ORCHESTRATOR_ASK_RECORD,
+  ...TIMELINE_PLUGIN_RECORD_TYPES,
   'step/start',
   'todo/write',
   'turn/start',
@@ -105,6 +115,37 @@ export function projectOrchestratorEventData(
 
   if (ORCHESTRATOR_PLUGIN_RECORD_TYPES.has(type)) {
     return data
+  }
+
+  if (TIMELINE_PLUGIN_RECORD_TYPES.has(type)) {
+    const out: Record<string, unknown> = {}
+    if (typeof data.treeId === 'string') out.treeId = data.treeId
+    if (typeof data.taskId === 'string') out.taskId = data.taskId
+    if (typeof data.callId === 'string') out.callId = data.callId
+    if (data.prepared === true) out.prepared = true
+    if (data.priority === null || typeof data.priority === 'string') out.priority = data.priority
+    if (isRecord(data.tree)) {
+      const t = data.tree
+      const tasks = Array.isArray(t.tasks)
+        ? t.tasks.filter(isRecord).slice(0, 200).map((item) => ({
+          id: typeof item.id === 'string' ? item.id : '',
+          parent: item.parent === null || typeof item.parent === 'string' ? item.parent : null,
+          title: typeof item.title === 'string' ? item.title : '',
+          status: typeof item.status === 'string' ? item.status : 'pending',
+          done: Array.isArray(item.done) && item.done.length === 2 ? item.done : [0, 1],
+          timeShare: typeof item.timeShare === 'number' ? item.timeShare : 1,
+          priority: item.priority === null || typeof item.priority === 'string' ? item.priority : null,
+          note: typeof item.note === 'string' ? item.note.slice(0, 240) : '',
+        }))
+        : []
+      out.tree = {
+        id: typeof t.id === 'string' ? t.id : '',
+        title: typeof t.title === 'string' ? t.title : '',
+        description: typeof t.description === 'string' ? t.description : '',
+        tasks,
+      }
+    }
+    return out
   }
 
   switch (type) {

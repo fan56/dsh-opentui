@@ -139,7 +139,30 @@ export function buildInspectorTabSegments(tab: InspectorTabId, state: Orchestrat
 			segments.push(mdSegment(state.notes))
 		}
 
-		if (state.sessionTodos.length > 0) {
+		if (state.timelineSnapshot !== null && state.timelineSnapshot.tasks.length > 0) {
+			const tl = state.timelineSnapshot
+			segments.push(lineSegment(""))
+			segments.push(lineSegment(`# Timeline · ${tl.title} (${Math.round(tl.progress * 100)}% · ${tl.counts.done}/${tl.counts.total})`, true))
+			const byParent = new Map<string | null, typeof tl.tasks>()
+			for (const item of tl.tasks) {
+				const list = byParent.get(item.parent)
+				if (list === undefined) byParent.set(item.parent, [item])
+				else list.push(item)
+			}
+			const visit = (parent: string | null, prefix: string) => {
+				const kids = byParent.get(parent) ?? []
+				kids.forEach((item, idx) => {
+					const isLast = idx === kids.length - 1
+					const branch = parent === null ? "" : `${prefix}${isLast ? "└─ " : "├─ "}`
+					const next = parent === null ? "" : `${prefix}${isLast ? "   " : "│  "}`
+					const prio = item.priority ? ` [${item.priority}]` : ""
+					const glyph = item.status === "done" ? "✓" : item.status === "active" ? "●" : item.status === "paused" ? "⏸" : item.status === "blocked" ? "⊘" : "○"
+					segments.push(lineSegment(`${branch}${glyph} ${item.kind === "leaf" ? `[${item.id}] ` : ""}${item.title}${prio} (${Math.round(item.progress * 100)}%)`))
+					if (item.kind === "group") visit(item.id, next)
+				})
+			}
+			visit(null, "")
+		} else if (state.sessionTodos.length > 0) {
 			segments.push(lineSegment(""))
 			segments.push(lineSegment(`# ${t("orchestrator.view.section.todos")}`, true))
 			for (const todo of state.sessionTodos) {

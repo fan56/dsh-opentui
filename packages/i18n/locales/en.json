@@ -1268,6 +1268,7 @@
   "orchestrator.card.askDone": "ask_user_question · {count} answered",
   "orchestrator.card.askWaiting": "ask_user_question · waiting",
   "orchestrator.card.todoTitle": "Plan tasks",
+  "orchestrator.card.timelineTitle": "Timeline",
   "orchestrator.card.plannerTodoTitle": "Planning checklist (Todo)",
   "orchestrator.card.reviewTodoTitle": "Review checklist (Todo)",
   "orchestrator.card.handoffPlanLabel": "Handoff · Plan",

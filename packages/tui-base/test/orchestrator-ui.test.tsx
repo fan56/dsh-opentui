@@ -1494,4 +1494,91 @@ describe("orchestrator UI, seam-rows & routing (E4, E5, E7, E9)", () => {
 		expect(r1Frame).not.toContain("1. Edit file")
 		r1Setup.renderer.destroy()
 	})
+
+	test("renders embedded Timeline task tree in Planner & Executor cards, Dock, and Inspector", async () => {
+		const fold = new OrchestratorStateFold()
+		fold.applyEvent({
+			seq: 1,
+			time: 1000,
+			type: ORCHESTRATOR_ROLE_RECORD,
+			data: {
+				role: "planner",
+				prev: null,
+				reason: "user",
+				plan: null,
+				notes: null,
+				reviewRound: 0,
+				selection: { provider: "anthropic", model: "opus", reasoningEffort: "max" },
+			},
+		})
+		const tlUpdate = fold.applyEvent({
+			seq: 2,
+			time: 1500,
+			type: "plugin:timeline/tree",
+			data: {
+				tree: {
+					id: "tree-ui",
+					title: "Migrate Todo to Timeline",
+					tasks: [
+						{ id: "g1", parent: null, title: "Core", status: "active", done: [0, 1], timeShare: 1, priority: "P0" },
+						{ id: "t1", parent: "g1", title: "Update fold", status: "done", done: [1, 1], timeShare: 1, priority: "P0" },
+						{ id: "t2", parent: "g1", title: "Render cards", status: "active", done: [1, 2], timeShare: 1, priority: "P0", note: "Wiring ANSI bar" },
+					],
+				},
+			},
+		})
+		const plannerEntry = tlUpdate.updatedCards.find((c): c is Extract<typeof c, { kind: "phase" }> => c.kind === "phase")!
+		expect(plannerEntry.timeline?.title).toBe("Migrate Todo to Timeline")
+
+		const plannerSetup = await testRender(
+			() => <OrchestratorPhaseCard entry={plannerEntry} />,
+			{ width: 96, height: 18 },
+		)
+		await plannerSetup.renderOnce()
+		const plannerFrame = plannerSetup.captureCharFrame()
+		expect(plannerFrame).toContain("🌳 Migrate Todo to Timeline")
+		expect(plannerFrame).toContain("75% (1/2)")
+		expect(plannerFrame).toContain("[t1]")
+		expect(plannerFrame).toContain("[t2]")
+		expect(plannerFrame).toContain("[P0]")
+		expect(plannerFrame).toContain("Wiring ANSI bar")
+		plannerSetup.renderer.destroy()
+
+		const handoff = fold.applyEvent({
+			seq: 3,
+			time: 2000,
+			type: ORCHESTRATOR_ROLE_RECORD,
+			data: {
+				role: "executor",
+				prev: "planner",
+				reason: "handoff",
+				plan: "# Plan\n## Steps\n1. Legacy todo step",
+				notes: null,
+				reviewRound: 1,
+				selection: { provider: "zai", model: "glm-5.3", reasoningEffort: "high" },
+			},
+		})
+		const execEntry = handoff.openedCard!
+		const execSetup = await testRender(
+			() => <OrchestratorPhaseCard entry={execEntry} />,
+			{ width: 96, height: 18 },
+		)
+		await execSetup.renderOnce()
+		const execFrame = execSetup.captureCharFrame()
+		expect(execFrame).toContain("🌳 Migrate Todo to Timeline")
+		expect(execFrame).toContain("75% (1/2)")
+		expect(execFrame).toContain("[t2]")
+		expect(execFrame).not.toContain("Legacy todo step")
+		execSetup.renderer.destroy()
+
+		const dockPlain = formatOrchestratorDockPlain(buildOrchestratorDockLayout(fold.getState(), { innerWidth: 120, isRunning: true }))
+		expect(dockPlain).toContain("Timeline 75% (1/2)")
+
+		const inspectorLines = buildInspectorTabLines("plan", fold.getState())
+		const inspectorText = inspectorLines.join("\n")
+		expect(inspectorText).toContain("Migrate Todo to Timeline")
+		expect(inspectorText).toContain("[t1]")
+		expect(inspectorText).toContain("[t2]")
+		expect(inspectorText).toContain("[P0]")
+	})
 })

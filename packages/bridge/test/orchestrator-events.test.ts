@@ -112,6 +112,32 @@ describe("bridge orchestrator-events projection (E1)", () => {
 		expect(emitted[0]?.type).toBe("orchestrator.event")
 	})
 
+	test("projects plugin:timeline/* records with bounded whitelisted fields", () => {
+		const out = projectOrchestratorEventData("plugin:timeline/tree", {
+			sessionId: "s-1",
+			extraSecret: "drop-me",
+			tree: {
+				id: "tree-1",
+				title: "Ship Timeline",
+				description: "desc",
+				tasks: [
+					{ id: "t1", parent: null, title: "Policy", status: "done", done: [1, 1], timeShare: 1, priority: "P0", note: "done" },
+				],
+			},
+		})
+		expect(out).toEqual({
+			tree: {
+				id: "tree-1",
+				title: "Ship Timeline",
+				description: "desc",
+				tasks: [
+					{ id: "t1", parent: null, title: "Policy", status: "done", done: [1, 1], timeShare: 1, priority: "P0", note: "done" },
+				],
+			},
+		})
+		expect(projectOrchestratorEventData("plugin:timeline/select", { treeId: "tree-1", ignored: 1 })).toEqual({ treeId: "tree-1" })
+	})
+
 	test("forwards finite journal seq on session.modelSelection and omits non-finite seq", () => {
 		const emitted: Array<{ type: string; payload: Record<string, unknown> }> = []
 		const binding = initOrchestratorTracking({
