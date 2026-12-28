@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.8.0] - 2026-12-28
+
+### Added
+
+- Project `plugin:timeline/{tree,select,import,import-ready,remove,priority}` session records through `packages/bridge/src/orchestrator-events.ts` with field-level sanitization.
+- Fold Timeline task trees incrementally in `OrchestratorStateFold`, preserving `timelineSnapshot` across phase transitions and disabling synthetic `step/start` todo activation when a Timeline tree is bound.
+- Render embedded inset Timeline task trees (segmented `█▓▒░` progress bar, `% (done/total)`, paused/blocked counters, tree connectors, status glyphs, `[id]`, `[P0–P3]`, and active/paused/blocked `note`) inside both Planner and Executor `OrchestratorPhaseCard` components, falling back to Todo checklists when no Timeline is active.
+- Show Timeline progress badges in `OrchestratorDock` and hierarchical Timeline task trees in `OrchestratorInspector`'s Plan tab.
+
 ## [2.6.0] - 2026-12-26
 
 ### Changed

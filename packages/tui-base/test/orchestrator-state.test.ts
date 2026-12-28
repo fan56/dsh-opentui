@@ -120,6 +120,48 @@ describe("OrchestratorStateFold (E3)", () => {
 		expect(dockTaskBadgeOf(state, false)).toEqual({ kind: "tasks", state: "plan", done: 1, total: 2 })
 	})
 
+	test("folds plugin:timeline/* into state and phase card without synthetic step/start activation", () => {
+		const fold = new OrchestratorStateFold()
+		fold.applyEvent({
+			seq: 1,
+			time: 100,
+			type: ORCHESTRATOR_ROLE_RECORD,
+			data: { role: "planner", prev: null, reason: "new-turn", plan: null, notes: null, reviewRound: 0, selection: null },
+		})
+		fold.applyEvent({
+			seq: 2,
+			time: 200,
+			type: "plugin:timeline/tree",
+			data: {
+				tree: {
+					id: "tree-1",
+					title: "Timeline Tree",
+					description: "",
+					tasks: [
+						{ id: "g1", parent: null, title: "Core", status: "pending", done: [0, 1], timeShare: 2, priority: null, note: "" },
+						{ id: "a", parent: "g1", title: "Alpha", status: "done", done: [1, 1], timeShare: 1, priority: null, note: "" },
+						{ id: "b", parent: "g1", title: "Beta", status: "paused", done: [0, 1], timeShare: 1, priority: "P0", note: "wait" },
+					],
+				},
+			},
+		})
+		expect(fold.getState().timelinePlanTreeId).toBe("tree-1")
+		expect(fold.getState().timelineSnapshot?.counts).toEqual({ done: 1, active: 0, pending: 0, blocked: 0, paused: 1, total: 2 })
+		expect(fold.getState().openCard?.timeline?.treeId).toBe("tree-1")
+		expect(dockTaskBadgeOf(fold.getState(), true)).toEqual({
+			kind: "timeline",
+			state: "plan",
+			progress: 0.5,
+			done: 1,
+			total: 2,
+			paused: 1,
+			blocked: 0,
+		})
+		// Ensure step/start does not mutate Timeline statuses
+		fold.applyEvent({ seq: 3, time: 300, type: "step/start", data: {} })
+		expect(fold.getState().timelineSnapshot?.tasks.find((t) => t.id === "b")?.status).toBe("paused")
+	})
+
 	test("applies phase seal cards, ask replies, stream delta previews, and direct answers", () => {
 		const fold = new OrchestratorStateFold()
 		fold.applyEvent({

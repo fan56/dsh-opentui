@@ -46,6 +46,14 @@ function fitText(text: string, maxCols: number): string {
 }
 
 function formatBadgeText(badge: DockTaskBadge, compact: boolean): string {
+	if (badge.kind === "timeline") {
+		const pct = Math.round(badge.progress * 100)
+		if (compact) return `${pct}% ${badge.done}/${badge.total}`
+		const extras: string[] = []
+		if (badge.paused > 0) extras.push(`${badge.paused} paused`)
+		if (badge.blocked > 0) extras.push(`${badge.blocked} blocked`)
+		return `Timeline ${pct}% (${badge.done}/${badge.total})${extras.length > 0 ? ` · ${extras.join(" · ")}` : ""}`
+	}
 	if (badge.kind === "tasks") {
 		return compact
 			? `${badge.done}/${badge.total}`

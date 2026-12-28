@@ -1268,6 +1268,7 @@
   "orchestrator.card.askDone": "ask_user_question · 已答 {count} 题",
   "orchestrator.card.askWaiting": "ask_user_question · 等待回答",
   "orchestrator.card.todoTitle": "规划任务",
+  "orchestrator.card.timelineTitle": "Timeline 任务树",
   "orchestrator.card.plannerTodoTitle": "规划清单（Todo）",
   "orchestrator.card.reviewTodoTitle": "复核清单（Todo）",
   "orchestrator.card.handoffPlanLabel": "交接输出 · Plan",
