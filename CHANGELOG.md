@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.8.1] - 2026-12-29
+
+### Fixed
+
+- Aligned `ORCHESTRATOR_LIMITS` and default normalization in `packages/tui-base/src/routes/session/orchestrator-config.tsx` with `@aiwayds/dsh-orchestrator`: `executorStepCap` (`0..500`, fallback `0`), `maxReviewRounds` (`1..20`, fallback `10`), and `workspaceScoped` defaulting to `true` unless explicitly `false`.
+
 ## [2.8.0] - 2026-12-28
 
 ### Added

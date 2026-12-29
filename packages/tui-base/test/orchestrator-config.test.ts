@@ -29,6 +29,11 @@ describe("orchestrator configuration logic (E6)", () => {
 		})
 		expect(global.executorStepCap).toBe(40)
 		expect(global.toolFailThreshold).toBe(ORCHESTRATOR_LIMITS.toolFailThreshold.fallback)
+		const defaults = normalizeOrchestratorConfig({})
+		expect(defaults.workspaceScoped).toBe(true)
+		expect(defaults.executorStepCap).toBe(0)
+		expect(defaults.maxReviewRounds).toBe(10)
+		expect(normalizeOrchestratorConfig({ workspaceScoped: false }).workspaceScoped).toBe(false)
 
 		const merged = appliedWorkspaceConfig(global, {
 			enabled: false,
@@ -58,8 +63,12 @@ describe("orchestrator configuration logic (E6)", () => {
 		const sameModel = { ...valid, executor: { ...valid.planner } }
 		expect(validateOrchestratorConfig(sameModel).length).toBeGreaterThan(0)
 
-		const badCap = { ...valid, executorStepCap: 2 }
+		const zeroCap = { ...valid, executorStepCap: 0 }
+		expect(validateOrchestratorConfig(zeroCap)).toEqual([])
+		const badCap = { ...valid, executorStepCap: -1 }
 		expect(validateOrchestratorConfig(badCap).length).toBe(1)
+		expect(validateOrchestratorConfig({ ...valid, maxReviewRounds: 20 })).toEqual([])
+		expect(validateOrchestratorConfig({ ...valid, maxReviewRounds: 21 }).length).toBe(1)
 
 		expect(
 			filterSelectableOrchestratorModels([

@@ -40,9 +40,9 @@ export const ORCHESTRATOR_PROVIDER = "dsh-orchestrator"
 export const GLOBAL_SCOPE = "__global__"
 
 export const ORCHESTRATOR_LIMITS = {
-	executorStepCap: { min: 5, max: 500, fallback: 30 },
+	executorStepCap: { min: 0, max: 500, fallback: 0 },
 	toolFailThreshold: { min: 1, max: 20, fallback: 2 },
-	maxReviewRounds: { min: 1, max: 10, fallback: 2 },
+	maxReviewRounds: { min: 1, max: 20, fallback: 10 },
 } as const
 
 export type LimitKey = keyof typeof ORCHESTRATOR_LIMITS
@@ -123,7 +123,7 @@ export function normalizeOrchestratorConfig(raw: unknown): OrchestratorConfigDra
 	const obj = isObj(raw) ? raw : {}
 	return {
 		enabled: obj.enabled === true,
-		workspaceScoped: obj.workspaceScoped === true,
+		workspaceScoped: workspaceScopedOf(obj),
 		planner: normalizeRoute(obj.planner),
 		executor: normalizeRoute(obj.executor),
 		executorStepCap: intOr(obj.executorStepCap, ORCHESTRATOR_LIMITS.executorStepCap.fallback),
@@ -133,7 +133,7 @@ export function normalizeOrchestratorConfig(raw: unknown): OrchestratorConfigDra
 }
 
 export function workspaceScopedOf(raw: unknown): boolean {
-	return isObj(raw) && raw.workspaceScoped === true
+	return !(isObj(raw) && raw.workspaceScoped === false)
 }
 
 export function workspaceOverridesOf(raw: unknown): WorkspaceOverridesMap {
