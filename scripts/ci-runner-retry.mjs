@@ -35,9 +35,20 @@ export const STRATEGY_CANCEL = "strategy configuration was canceled";
 // Only hosted macOS labels are eligible. A starved ubuntu job is left red on purpose
 // (never observed; keep the re-run surface as narrow as possible).
 export const HOSTED_MACOS_LABEL = /^macos-/;
+// Only runs of the CI workflow are eligible. workflow_dispatch accepts any run id,
+// so the path guard keeps a misdirected dispatch from re-running another workflow.
+export const CI_WORKFLOW_PATH = ".github/workflows/ci.yml";
 
 function parseArgs(argv) {
-  const out = { maxAttempts: 3, apply: false };
+  // Env fallbacks first (the workflow passes dispatch inputs via step env, never
+  // interpolated into the shell script); explicit CLI flags still win.
+  const envMax = process.env.CI_RETRY_MAX_ATTEMPTS;
+  const out = {
+    runId: process.env.CI_RUN_ID || undefined,
+    repo: process.env.CI_REPO || undefined,
+    maxAttempts: envMax ? Number(envMax) : 3,
+    apply: process.env.CI_APPLY === "true",
+  };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     const next = () => {
@@ -51,7 +62,7 @@ function parseArgs(argv) {
     else if (a === "--fixture-dir") out.fixtureDir = next();
     else throw new Error(`unknown argument: ${a}`);
   }
-  if (!out.runId) throw new Error("--run-id is required");
+  if (!out.runId) throw new Error("--run-id is required (or CI_RUN_ID)");
   if (!out.repo && !out.fixtureDir) out.repo = process.env.GITHUB_REPOSITORY;
   if (!out.repo && !out.fixtureDir) throw new Error("--repo is required (or GITHUB_REPOSITORY)");
   if (!Number.isInteger(out.maxAttempts) || out.maxAttempts < 1) throw new Error("--max-attempts must be an integer >= 1");
@@ -61,7 +72,7 @@ function parseArgs(argv) {
   return out;
 }
 
-async function api(token, method, endpoint, { allow404 = false } = {}) {
+async function api(token, method, endpoint) {
   if (!token) throw new Error("GITHUB_TOKEN is not set");
   const res = await fetch(`https://api.github.com/${endpoint}`, {
     method,
@@ -74,8 +85,9 @@ async function api(token, method, endpoint, { allow404 = false } = {}) {
   });
   if (!res.ok) {
     const body = await res.text().catch(() => "");
-    if (allow404 && res.status === 404) return null;
-    throw new Error(`${method} ${endpoint} failed: HTTP ${res.status}${body ? ` ${body.slice(0, 300)}` : ""}`);
+    const err = new Error(`${method} ${endpoint} failed: HTTP ${res.status}${body ? ` ${body.slice(0, 300)}` : ""}`);
+    err.status = res.status;
+    throw err;
   }
   if (res.status === 204) return null;
   const text = await res.text();
@@ -117,12 +129,31 @@ function makeClient(opts) {
       return { total_count: total ?? all.length, jobs: all };
     },
     // A job id doubles as its check-run id (job.check_run_url).
-    annotations: async (jobId) => {
-      const body = await api(token, "GET", `${base}/check-runs/${jobId}/annotations`, { allow404: true });
-      return Array.isArray(body) ? body : [];
-    },
+    annotations: (jobId) => api(token, "GET", `${base}/check-runs/${jobId}/annotations`),
     rerunFailed: (id) => api(token, "POST", `${base}/actions/runs/${id}/rerun-failed-jobs`),
   };
+}
+
+/**
+ * Collect annotations for non-success jobs only (success/skipped jobs can never
+ * be starved or real failures, so skip those API calls). A 404 from the
+ * annotations endpoint degrades to an empty list — which makes the job a
+ * real-failure, never starved. `fetchAnnotations` is an injected client call.
+ */
+export async function collectAnnotations(jobs, fetchAnnotations) {
+  const map = new Map();
+  for (const job of jobs ?? []) {
+    if (job.conclusion === "success" || job.conclusion === "skipped") continue;
+    let anns;
+    try {
+      anns = await fetchAnnotations(job.id);
+    } catch (err) {
+      if (err?.status === 404) anns = [];
+      else throw err;
+    }
+    map.set(String(job.id), Array.isArray(anns) ? anns : []);
+  }
+  return map;
 }
 
 /** Pure: classify one job from its API shape + annotation list. */
@@ -175,6 +206,9 @@ export function evaluate(jobs, annotationsByJobId, opts = {}) {
   };
   const settle = (action, reason) => ({ ...base, action, reason });
 
+  if (run && run.path !== CI_WORKFLOW_PATH) {
+    return settle("stop", `run path ${run.path ?? "(missing)"} is not ${CI_WORKFLOW_PATH}`);
+  }
   if (!run || run.status !== "completed") {
     return settle("skip", `run status is ${run?.status ?? "unknown"}`);
   }
@@ -202,12 +236,7 @@ async function main() {
     throw new Error(`run id mismatch: asked ${opts.runId}, got ${run?.id}`);
   }
   const jobs = (await client.jobs(opts.runId))?.jobs ?? [];
-  // Only non-success jobs can be starved or real failures; skip the annotation calls for the rest.
-  const annotationsByJobId = new Map();
-  for (const job of jobs) {
-    if (job.conclusion === "success" || job.conclusion === "skipped") continue;
-    annotationsByJobId.set(String(job.id), await client.annotations(job.id));
-  }
+  const annotationsByJobId = await collectAnnotations(jobs, (jobId) => client.annotations(jobId));
 
   const verdict = evaluate(jobs, annotationsByJobId, { run, maxAttempts: opts.maxAttempts });
   const applied = verdict.action === "rerun" && opts.apply;

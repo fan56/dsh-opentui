@@ -55,19 +55,18 @@ jobs:
         with:
           # Never use the triggering workflow_run's head sha/ref — always main.
           ref: ${{ github.event.repository.default_branch }}
+          # No git push/deploy step here; do not leave the token in .git/config.
+          persist-credentials: false
           sparse-checkout: scripts/ci-runner-retry.mjs
           sparse-checkout-cone-mode: false
       - name: Decide (and re-run only when every non-success job is a starved hosted macOS job)
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          # All dispatch inputs arrive via env, never interpolated into the shell script.
+          CI_RUN_ID: ${{ github.event.workflow_run.id || inputs.ci_run_id }}
+          CI_REPO: ${{ github.event.workflow_run.repository.full_name || github.repository }}
+          CI_RETRY_MAX_ATTEMPTS: ${{ vars.CI_RETRY_MAX_ATTEMPTS || 3 }}
+          CI_APPLY: ${{ github.event_name == 'workflow_dispatch' && inputs.apply == true || 'false' }}
         run: |
           set -euo pipefail
-          APPLY=""
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.apply }}" = "true" ]; then
-            APPLY="--apply"
-          fi
-          node scripts/ci-runner-retry.mjs \
-            --run-id "${{ github.event.workflow_run.id || inputs.ci_run_id }}" \
-            --repo "${{ github.event.workflow_run.repository.full_name || github.repository }}" \
-            --max-attempts "${{ vars.CI_RETRY_MAX_ATTEMPTS || 3 }}" \
-            $APPLY
+          node scripts/ci-runner-retry.mjs

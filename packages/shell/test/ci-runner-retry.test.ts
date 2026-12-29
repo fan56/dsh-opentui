@@ -1,17 +1,20 @@
 /**
  * CI runner starvation retry — decision logic tests.
  *
- * The fixtures under test/fixtures/ci-runner-retry/ are real GitHub Actions
- * API shapes (runs + jobs + check-run annotations), captured from historical CI
- * runs. Tests exercise the pure evaluate()/classifyJob() functions plus the
- * CLI's fixture dry-run path; no network, no GitHub writes.
+ * The fixtures under test/fixtures/ci-runner-retry/ are GitHub Actions API
+ * shapes (runs + jobs + check-run annotations). Five scenarios are real
+ * captures from historical CI runs (starved, real-mac-failure, fail-fast,
+ * starved-plus-pack-failure, max-attempts-reached); two are synthetic variants
+ * shaped like the real API (starved-non-macos, in-progress — no such historical
+ * run exists). Tests exercise the pure evaluate()/classifyJob() functions plus
+ * the CLI's fixture dry-run path; no network, no GitHub writes.
  */
 import { describe, expect, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { classifyJob, evaluate, NOT_ACQUIRED, STRATEGY_CANCEL } from '../../../scripts/ci-runner-retry.mjs'
+import { classifyJob, collectAnnotations, evaluate, NOT_ACQUIRED, STRATEGY_CANCEL } from '../../../scripts/ci-runner-retry.mjs'
 
 const SCRIPT = fileURLToPath(new URL('../../../scripts/ci-runner-retry.mjs', import.meta.url))
 const FIXTURES = fileURLToPath(new URL('./fixtures/ci-runner-retry', import.meta.url))
@@ -94,7 +97,7 @@ describe('ci-runner-retry decision', () => {
   })
 
   test('run with no non-success job -> skip', () => {
-    const run = { id: 1, status: 'completed', conclusion: 'success', run_attempt: 1 }
+    const run = { id: 1, path: '.github/workflows/ci.yml', status: 'completed', conclusion: 'success', run_attempt: 1 }
     const jobs = [
       { id: 10, name: 'a', conclusion: 'success', labels: ['ubuntu-latest'], runner_name: 'r', runner_id: 1, steps: [{}] },
       { id: 11, name: 'b', conclusion: 'skipped', labels: ['ubuntu-latest'], runner_name: null, runner_id: null, steps: [] },
@@ -102,6 +105,34 @@ describe('ci-runner-retry decision', () => {
     const verdict = evaluate(jobs, new Map(), { run, maxAttempts: 3 })
     expect(verdict.action).toBe('skip')
     expect(verdict.reason).toContain('nothing failed')
+  })
+
+  test('run of another workflow (path != ci.yml) -> stop', () => {
+    const { run, jobs, annotationsByJobId } = loadFixture('starved')
+    const foreignRun = { ...run, path: '.github/workflows/release.yml' }
+    const verdict = evaluate(jobs, annotationsByJobId, { run: foreignRun, maxAttempts: 3 })
+    expect(verdict.action).toBe('stop')
+    expect(verdict.reason).toContain('is not .github/workflows/ci.yml')
+  })
+
+  test('classifyJob: cancelled-with-annotation-but-not-not-acquired is real-failure', () => {
+    const starvedJob = { conclusion: 'cancelled', runner_name: '', runner_id: 0, steps: [] }
+    expect(classifyJob(starvedJob, [{ message: 'The job was cancelled by user' }])).toBe('real-failure')
+  })
+
+  test('annotations endpoint 404 degrades to empty list and classifies as real-failure', async () => {
+    const { run, jobs } = loadFixture('starved')
+    const notFound = async () => {
+      const err = new Error('GET check-runs failed: HTTP 404')
+      err.status = 404
+      throw err
+    }
+    const annotationsByJobId = await collectAnnotations(jobs, notFound)
+    const mac = jobs.find((j) => j.name === 'test (macos-latest)')!
+    expect(annotationsByJobId.get(String(mac.id))).toEqual([])
+    const verdict = evaluate(jobs, annotationsByJobId, { run, maxAttempts: 3 })
+    expect(verdict.action).toBe('stop')
+    expect(verdict.reason).toContain('real failure(s) present: test (macos-latest)')
   })
 
   test('classifyJob requires every starvation signal', () => {
