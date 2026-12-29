@@ -1,11 +1,11 @@
 {
   "comment": "Per-layer/per-domain serial case-count baseline for scripts/test-parallel.mjs (issue #74). The runner reconciles every non-serial run against it and exits 1 on case-count drift; resolution priority is --baseline <path> > this file > the newest run-dir baseline. Update flow: run 'node scripts/test-parallel.mjs --serial-baseline --tier unit,ft', verify the numbers, then update this file via PR with the serial-run evidence cited in the commit message (docs/testing.md §1.4). Numbers are 'Ran N tests' totals; bun counts skipped tests in N, so skipIf flips on another machine do not shift totals.",
-  "generatedAt": "2026-12-28T08:51:00.000Z",
-  "source": "2.8.0 release run adding Timeline event projection (+1 unit-bridge), Timeline fold test (+1 unit-tui-base), and Timeline UI card/dock/inspector test (+1 ft-tui-base-2); unit 3403 / ft 663.",
+  "generatedAt": "2026-12-29T03:05:30.000Z",
+  "source": "local run of node scripts/test-parallel.mjs --only unit-shell (run-20261229T030530Z) for ci-runner-retry: unit-shell 76 files / 1203 cases (+1 file, +12 cases: packages/shell/test/ci-runner-retry.test.ts); unit 3415 cases / 216 files.",
   "selection": { "tiers": ["unit","ft"], "only": [] },
   "domains": {
     "unit-bridge": { "files": 50, "cases": 604 },
-    "unit-shell": { "files": 75, "cases": 1191 },
+    "unit-shell": { "files": 76, "cases": 1203 },
     "unit-tui-base": { "files": 82, "cases": 1512 },
     "unit-misc": { "files": 8, "cases": 96 },
     "ft-tui-base-1": { "files": 21, "cases": 211 },
@@ -14,7 +14,7 @@
     "ft-shell-panelkit": { "files": 23, "cases": 181 }
   },
   "totals": {
-    "unit": { "files": 215, "cases": 3403 },
+    "unit": { "files": 216, "cases": 3415 },
     "ft": { "files": 84, "cases": 663 }
   }
 }

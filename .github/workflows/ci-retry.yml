@@ -1,0 +1,73 @@
+# CI runner retry — auto re-run of jobs cancelled by GitHub-hosted runner starvation.
+#
+# Fires after every completed "CI" run. If the run failed ONLY because a GitHub-hosted
+# macOS runner was never acquired (cancelled + no runner + 0 steps + the
+# "not acquired by Runner of type hosted" annotation, and no matrix fail-fast
+# cancellation), re-run its failed jobs on the SAME run id (attempt +1).
+# Any real failure anywhere in the run => no re-run, the run stays red.
+#
+# SECURITY (edit invariant): a workflow_run-triggered workflow always runs the
+# DEFAULT BRANCH version of this file and receives a write token even when the
+# triggering CI run came from a PR/fork. This workflow must ONLY run the fixed
+# script scripts/ci-runner-retry.mjs from the default branch and call the REST
+# API. It must NEVER check out or execute any PR code (no PR head sha, no PR
+# ref, no arbitrary scripts from the triggering run). Keep that invariant if editing.
+#
+# ci.yml needs no change for this to work.
+name: CI runner retry
+
+on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      ci_run_id:
+        description: "CI run id to evaluate (any past run; used for testing the decision logic)"
+        required: true
+        type: string
+      apply:
+        description: "false = dry-run, print the decision only (default). true = actually re-run."
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  actions: write # POST /actions/runs/{id}/rerun-failed-jobs
+  checks: read   # GET /check-runs/{job_id}/annotations (conservative; see PR unverified list)
+
+concurrency:
+  # One decision per CI run id; a slow decision must never be cancelled by a newer one.
+  group: ci-retry-${{ github.event.workflow_run.id || inputs.ci_run_id }}
+  cancel-in-progress: false
+
+jobs:
+  retry:
+    # 'completed' fires for success too; skip those cheaply before the job starts.
+    # (On workflow_dispatch the left side is empty, so the dispatch path always runs.)
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion != 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout the retry script (default branch only, single file)
+        uses: actions/checkout@v4
+        with:
+          # Never use the triggering workflow_run's head sha/ref — always main.
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: scripts/ci-runner-retry.mjs
+          sparse-checkout-cone-mode: false
+      - name: Decide (and re-run only when every non-success job is a starved hosted macOS job)
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          APPLY=""
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.apply }}" = "true" ]; then
+            APPLY="--apply"
+          fi
+          node scripts/ci-runner-retry.mjs \
+            --run-id "${{ github.event.workflow_run.id || inputs.ci_run_id }}" \
+            --repo "${{ github.event.workflow_run.repository.full_name || github.repository }}" \
+            --max-attempts "${{ vars.CI_RETRY_MAX_ATTEMPTS || 3 }}" \
+            $APPLY
