@@ -94,7 +94,8 @@ describe("OrchestratorConfigHost scrolling & filtering (panel-kit)", () => {
 			await settle(setup)
 			expect(setup.captureCharFrame()).toContain("Orchestrator Configuration")
 
-			// main rows: 0=Enabled, 1=Per-workspace overrides, 2=Planner model
+			// main rows: 0=Scope, 1=Enabled, 2=Per-workspace overrides, 3=Planner model
+			setup.mockInput.pressArrow("down")
 			setup.mockInput.pressArrow("down")
 			setup.mockInput.pressArrow("down")
 			await settle(setup, 2)
@@ -186,13 +187,13 @@ describe("OrchestratorConfigHost scrolling & filtering (panel-kit)", () => {
 			openOrchestratorConfigPanel()
 			await settle(setup)
 
-			// 17 - 13 = 4 visible rows initially -> "Save changes" (row 9) is offscreen
+			// 17 - 13 = 4 visible rows initially -> "Save changes" (row 10) is offscreen
 			const topFrame = setup.captureCharFrame()
-			expect(topFrame).toContain("› Enabled")
+			expect(topFrame).toContain("› Scope")
 			expect(topFrame).not.toContain("Save changes")
 
-			// Move down to "Save changes" (row 9)
-			for (let i = 0; i < 9; i += 1) {
+			// Move down to "Save changes" (row 10)
+			for (let i = 0; i < 10; i += 1) {
 				setup.mockInput.pressArrow("down")
 			}
 			await settle(setup)
