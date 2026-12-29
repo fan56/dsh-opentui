@@ -26,6 +26,7 @@ import { ThemeProvider, createThemeSource } from "../src/context/theme"
 import { DockProvider, DockSeat, useDock, type DockApi, type DockHandle } from "../src/routes/session/dock-host"
 import { AskPanel } from "../src/routes/session/ask-panel"
 import { TurnOverlayController } from "../src/routes/session/turn-overlay-controller"
+import { waitForCondition, waitForFrameText } from "./support/wait"
 
 beforeAll(() => {
 	const { languages } = loadLocales({ bundledDir: bundledLocalesDir() })
@@ -66,17 +67,9 @@ async function mount(options: { width: number; height: number; themed?: boolean 
 			),
 		{ width: options.width, height: options.height, exitOnCtrlC: false },
 	)
-	await settle(setup)
+	await waitForCondition(setup, "dock api capture (dock api missing if absent)", () => api !== undefined)
 	if (api === undefined) throw new Error("dock api missing")
 	return { setup, api }
-}
-
-/** Flush Solid effects, layout, the dock's after-layout focus and the paint. */
-async function settle(setup: Setup, rounds = 6): Promise<void> {
-	for (let index = 0; index < rounds; index += 1) {
-		await new Promise((resolve) => setTimeout(resolve, 5))
-		await setup.renderOnce()
-	}
 }
 
 const frame = (setup: Setup): string => setup.captureCharFrame()
@@ -134,7 +127,7 @@ describe("ask panel body (spec §2-§5, §8)", () => {
 			const controller = new TurnOverlayController()
 			controller.answer([{ id: "q1", prompt: "pick one", options: [{ label: "a" }] }])
 			const handle = openAsk(api, controller)
-			await settle(setup)
+			await waitForFrameText(setup, "ask panel body painted", (text) => text.includes("│ pick one") && text.includes("ASK"))
 
 			const lines = frame(setup).split("\n")
 			expect(lines[0]).toBe(`╭${"─".repeat(78)}╮`)
@@ -163,7 +156,9 @@ describe("ask panel body (spec §2-§5, §8)", () => {
 				},
 			])
 			const handle = openAsk(api, controller)
-			await settle(setup)
+			await waitForFrameText(setup, "ask panel options painted", (text) =>
+				text.includes("managed, battle tested") && text.includes("postgres  [Recommended]"),
+			)
 
 			const painted = frame(setup)
 			expect(painted).toContain("ASK")
@@ -200,7 +195,9 @@ describe("ask panel body (spec §2-§5, §8)", () => {
 				{ id: "q1", prompt: "engine?", options: [{ label: "sqlite（推荐）" }, { label: "duckdb（beta）" }] },
 			])
 			const handle = openAsk(api, controller)
-			await settle(setup)
+			await waitForFrameText(setup, "zh-CN badge painted", (text) =>
+				text.includes("1. sqlite") && text.includes("duckdb（beta）") && text.includes("[推荐]"),
+			)
 			const painted = frame(setup)
 			expect(painted).toContain("1. sqlite")
 			expect(painted).toContain("[推荐]")
@@ -224,12 +221,14 @@ describe("ask panel body (spec §2-§5, §8)", () => {
 				{ id: "q3", prompt: "third question", options: [{ label: "c" }] },
 			])
 			const handle = openAsk(api, controller)
-			await settle(setup)
+			await waitForFrameText(setup, "ask tab strip painted", (text) => text.includes("[1] · 2 · 3"))
 			expect(frame(setup)).toContain("[1] · 2 · 3")
 
 			// Answer question 1: the controller auto-advances to tab 2.
 			controller.toggle("a")
-			await settle(setup)
+			await waitForFrameText(setup, "first tab answered and tab 2 active", (text) =>
+				text.includes("1 ✓ · [2] · 3") && text.includes("second question"),
+			)
 			const painted = frame(setup)
 			expect(painted).toContain("1 ✓ · [2] · 3")
 			expect(painted).toContain("second question")
@@ -246,7 +245,14 @@ describe("ask panel body (spec §2-§5, §8)", () => {
 			const controller = new TurnOverlayController()
 			controller.answer([{ id: "q1", prompt: "pick one", options: [{ label: "a" }, { label: "b" }] }])
 			const handle = openAsk(api, controller)
-			await settle(setup)
+			await waitForCondition(setup, "options phase painted with focus", () => {
+				const text = frame(setup)
+				return (
+					text.includes("Type something.") &&
+					text.includes("esc: decline") &&
+					setup.renderer.currentFocusedRenderable !== null
+				)
+			})
 
 			const painted = frame(setup)
 			expect(painted).toContain("✎")
@@ -263,7 +269,9 @@ describe("ask panel body (spec §2-§5, §8)", () => {
 			const listFocus = setup.renderer.currentFocusedRenderable
 
 			controller.focusInput()
-			await settle(setup)
+			await waitForFrameText(setup, "input phase painted", (text) =>
+				text.includes("esc: back to options") && text.includes("⏎ confirm") && text.includes("› ○ 1. a"),
+			)
 			expect(frame(setup)).toContain("esc: back to options")
 			expect(frame(setup)).toContain("⏎ confirm")
 			// The list keeps a muted marker on its last position while the
@@ -272,7 +280,10 @@ describe("ask panel body (spec §2-§5, §8)", () => {
 
 			// The resident row paints the live buffer (a real input, value-bound).
 			controller.setInlineText("free text answer")
-			await settle(setup)
+			await waitForCondition(setup, "inline buffer painted and input focused", () => {
+				const focused = setup.renderer.currentFocusedRenderable
+				return frame(setup).includes("free text answer") && focused !== null && focused !== listFocus
+			})
 			expect(frame(setup)).toContain("free text answer")
 			// The renderer focus moved to the resident input.
 			const focused = setup.renderer.currentFocusedRenderable
@@ -292,7 +303,9 @@ describe("ask panel body (spec §2-§5, §8)", () => {
 				{ id: "q1", prompt: "checks?", options: [{ label: "lint" }, { label: "smoke" }], multiSelect: true },
 			])
 			const handle = openAsk(api, controller)
-			await settle(setup)
+			await waitForFrameText(setup, "multi-select options painted", (text) =>
+				text.includes("[Multi-select]") && text.includes("□ 1. lint") && text.includes("space/1-9 toggle"),
+			)
 			expect(frame(setup)).toContain("[Multi-select]")
 			expect(frame(setup)).toContain("□ 1. lint")
 			expect(frame(setup)).toContain("□ 2. smoke")
@@ -300,7 +313,9 @@ describe("ask panel body (spec §2-§5, §8)", () => {
 			expect(frame(setup)).toContain("space/1-9 toggle")
 
 			controller.toggle("lint")
-			await settle(setup)
+			await waitForFrameText(setup, "lint toggled to filled box", (text) =>
+				text.includes("■ 1. lint") && text.includes("□ 2. smoke"),
+			)
 			const painted = frame(setup)
 			expect(painted).toContain("■ 1. lint")
 			expect(painted).toContain("□ 2. smoke")
@@ -319,11 +334,13 @@ describe("ask panel body (spec §2-§5, §8)", () => {
 				{ id: "q2", prompt: "second question", options: [{ label: "x" }, { label: "y" }] },
 			])
 			const handle = openAsk(api, controller)
-			await settle(setup)
+			await waitForFrameText(setup, "first question painted", (text) => text.includes("first question"))
 
 			controller.toggle("a") // answers q1, advances to q2
 			expect(controller.enterReview()).toBe(true)
-			await settle(setup)
+			await waitForFrameText(setup, "review page painted", (text) =>
+				text.includes("Review answers") && text.includes("1/2 answered") && text.includes("› ⏎ Submit answers"),
+			)
 
 			const painted = frame(setup)
 			expect(painted).toContain("Review answers")
@@ -347,7 +364,9 @@ describe("ask panel body (spec §2-§5, §8)", () => {
 			const controller = new TurnOverlayController()
 			controller.answer([{ id: "q1", prompt: "anything else?", options: [] }])
 			const handle = openAsk(api, controller)
-			await settle(setup)
+			await waitForFrameText(setup, "zero-option input phase painted", (text) =>
+				text.includes("anything else?") && text.includes("✎") && text.includes("esc: decline"),
+			)
 
 			const painted = frame(setup)
 			expect(painted).toContain("anything else?")
@@ -370,9 +389,11 @@ describe("ask panel body (spec §2-§5, §8)", () => {
 				{ id: "q2", prompt: "anything else?", options: [] },
 			])
 			const handle = openAsk(api, controller)
-			await settle(setup)
+			await waitForFrameText(setup, "first question painted", (text) => text.includes("first question"))
 			controller.switchFocus(1)
-			await settle(setup)
+			await waitForFrameText(setup, "second question stage painted", (text) =>
+				text.includes("esc: previous question"),
+			)
 			expect(controller.pendingAsk?.index).toBe(1)
 			expect(controller.pendingAsk?.phase).toBe("input")
 			const painted = frame(setup)
@@ -392,7 +413,9 @@ describe("ask panel body (spec §2-§5, §8)", () => {
 			const controller = new TurnOverlayController()
 			controller.answer([{ id: "q1", prompt: "Same heading", header: "Same heading", options: [{ label: "a" }] }])
 			const handle = openAsk(api, controller)
-			await settle(setup)
+			await waitForFrameText(setup, "header-only question painted", (text) =>
+				text.includes("Same heading") && text.includes("1. a"),
+			)
 			// The eyebrow is suppressed; the title still paints.
 			expect(frame(setup).split("Same heading").length - 1).toBe(1)
 			handle.close()
@@ -408,7 +431,9 @@ describe("ask panel body (spec §2-§5, §8)", () => {
 			controller.answer([{ id: "q1", prompt: "pick one", options: [{ label: "a" }] }])
 			const handle = openAsk(api, controller)
 			const queued = openAsk(api, new TurnOverlayController())
-			await settle(setup)
+			await waitForFrameText(setup, "queue indicator painted", (text) =>
+				text.includes("1 more waiting") && text.includes("pick one"),
+			)
 			expect(frame(setup)).toContain("1 more waiting")
 			handle.close()
 			queued.close()
@@ -429,7 +454,9 @@ describe("ask panel body (spec §2-§5, §8)", () => {
 				},
 			])
 			const handle = openAsk(api, controller)
-			await settle(setup)
+			await waitForFrameText(setup, "narrow wrapped panel painted", (text) =>
+				text.includes("cut off at the") && text.includes("wraps") && text.includes("[Recommended]"),
+			)
 
 			const painted = frame(setup)
 			// Wrapped title, not truncated.
@@ -458,7 +485,18 @@ describe("ask panel body (spec §2-§5, §8)", () => {
 			const controller = new TurnOverlayController()
 			controller.answer([{ id: "q1", prompt: "pick one", options: [{ label: "alpha" }, { label: "bravo" }] }])
 			const handle = openAsk(api, controller)
-			await settle(setup)
+			await waitForCondition(setup, "themed options phase painted with cursor band", () => {
+				const text = frame(setup)
+				const cursorBandNow = spanWith(setup, "alpha")?.bg
+				const plainBandNow = spanWith(setup, "bravo")?.bg
+				return (
+					text.includes("› ○ 1. alpha") &&
+					text.includes("bravo") &&
+					cursorBandNow !== undefined &&
+					plainBandNow !== undefined &&
+					!sameColor(cursorBandNow, plainBandNow)
+				)
+			})
 
 			// Options phase: row 1 owns the cursor and must be banded; row 2 not.
 			const cursorBand = spanWith(setup, "alpha")?.bg
@@ -474,7 +512,14 @@ describe("ask panel body (spec §2-§5, §8)", () => {
 
 			// The inline input's focused row is the reference: same band.
 			controller.focusInput()
-			await settle(setup)
+			await waitForCondition(setup, "themed input phase painted with shared band", () => {
+				const inputBandNow = spanWith(setup, "Type something.")?.bg
+				return (
+					frame(setup).includes("esc: back to options") &&
+					inputBandNow !== undefined &&
+					sameColor(cursorBand, inputBandNow)
+				)
+			})
 			const inputBand = spanWith(setup, "Type something.")?.bg
 			expect(inputBand).toBeDefined()
 			expect(sameColor(cursorBand, inputBand)).toBe(true)
@@ -500,7 +545,19 @@ describe("ask panel body (spec §2-§5, §8)", () => {
 				},
 			])
 			const handle = openAsk(api, controller)
-			await settle(setup)
+			await waitForCondition(setup, "initial option rows painted with cursor band", () => {
+				const text = frame(setup)
+				const alphaBg = spanWith(setup, "alpha")?.bg
+				const bravoBg = spanWith(setup, "bravo")?.bg
+				return (
+					text.includes("› ○ 1. alpha") &&
+					text.includes("○ 2. bravo") &&
+					text.includes("○ 3. charlie") &&
+					alphaBg !== undefined &&
+					bravoBg !== undefined &&
+					!sameColor(alphaBg, bravoBg)
+				)
+			})
 
 			// Cursor starts on recommended option (row 0), hollow dot until picked.
 			expect(frame(setup)).toContain("› ○ 1. alpha")
@@ -509,7 +566,19 @@ describe("ask panel body (spec §2-§5, §8)", () => {
 			controller.toggle("alpha (Recommended)")
 			controller.backToQuestions(0)
 			controller.setCursor(2)
-			await settle(setup)
+			await waitForCondition(setup, "selected-but-idle rows painted with shared tone", () => {
+				const text = frame(setup)
+				const alphaFg = spanWith(setup, "alpha")?.fg
+				const bravoFg = spanWith(setup, "bravo")?.fg
+				return (
+					text.includes("● 1. alpha") &&
+					text.includes("○ 2. bravo") &&
+					text.includes("› ○ 3. charlie") &&
+					alphaFg !== undefined &&
+					bravoFg !== undefined &&
+					sameColor(alphaFg, bravoFg)
+				)
+			})
 			const painted = frame(setup)
 			expect(painted).toContain("● 1. alpha")
 			expect(painted).toContain("○ 2. bravo")
@@ -530,16 +599,18 @@ describe("ask panel body (spec §2-§5, §8)", () => {
 			const controller = new TurnOverlayController()
 			controller.answer([{ id: "q1", prompt: "pick one", options: [{ label: "alpha (Recommended)" }, { label: "bravo" }] }])
 			const handle = openAsk(api, controller)
-			await settle(setup)
+			await waitForFrameText(setup, "initial option rows painted", (text) =>
+				text.includes("› ○ 1. alpha") && text.includes("2. bravo"),
+			)
 			controller.toggle("alpha (Recommended)")
 			controller.backToQuestions(0)
-			await settle(setup)
+			await waitForFrameText(setup, "selected cursor row painted", (text) => text.includes("› ● 1. alpha"))
 			expect(frame(setup)).toContain("› ● 1. alpha")
 			// Back from row 2: the cursor row is still the selected one.
 			controller.setCursor(1)
-			await settle(setup)
+			await waitForFrameText(setup, "cursor moved to row 2", (text) => text.includes("› ○ 2. bravo"))
 			controller.setCursor(0)
-			await settle(setup)
+			await waitForFrameText(setup, "cursor back on selected row", (text) => text.includes("› ● 1. alpha"))
 			expect(frame(setup)).toContain("› ● 1. alpha")
 			handle.close()
 		} finally {
@@ -560,7 +631,9 @@ describe("ask panel body (spec §2-§5, §8)", () => {
 				},
 			])
 			const handle = openAsk(api, controller)
-			await settle(setup)
+			await waitForFrameText(setup, "card layout painted", (text) =>
+				text.includes("1. alpha") && text.includes("desc text") && text.includes("esc: decline"),
+			)
 
 			const lines = frame(setup).split("\n")
 			expect(lines[0]).toBe(`╭${"─".repeat(78)}╮`)
@@ -605,7 +678,11 @@ describe("ask panel body (spec §2-§5, §8)", () => {
 				},
 			])
 			const handle = openAsk(api, controller)
-			await settle(setup)
+			await waitForFrameText(setup, "50-column wrapped panel painted", (text) =>
+				text.includes("a description that also") &&
+				text.includes("2. second option") &&
+				text.includes("[Recommended]"),
+			)
 
 			const painted = frame(setup)
 			expect(painted).not.toContain("…")
@@ -641,7 +718,9 @@ describe("ask panel body (spec §2-§5, §8)", () => {
 				},
 			])
 			const handle = openAsk(api, controller)
-			await settle(setup)
+			await waitForFrameText(setup, "long-label wrapped panel painted", (text) =>
+				text.includes("[Recommended]") && text.includes("a long option label"),
+			)
 			const badgeLine = lineWith(setup, "[Recommended]")
 			expect(badgeLine).toBeDefined()
 			expect(badgeLine).not.toContain("a long option label")
@@ -662,16 +741,20 @@ describe("ask panel body (spec §2-§5, §8)", () => {
 				{ id: "q2", prompt: "second question", options: [{ label: "x" }] },
 			])
 			const handle = openAsk(api, controller)
-			await settle(setup)
+			await waitForFrameText(setup, "first question painted", (text) =>
+				text.includes("first question") && text.includes("1. a"),
+			)
 
 			controller.setInlineText("draft-one")
-			await settle(setup)
+			await waitForFrameText(setup, "draft painted", (text) => text.includes("draft-one"))
 			expect(frame(setup)).toContain("draft-one")
 
 			// Esc stage 1 (list owns keys again), then → to question 2.
 			controller.focusOptions()
 			controller.switchFocus(1)
-			await settle(setup)
+			await waitForFrameText(setup, "second question painted without draft", (text) =>
+				text.includes("second question") && !text.includes("draft-one"),
+			)
 			expect(controller.pendingAsk?.index).toBe(1)
 			expect(controller.inlineText).toBe("")
 			expect(frame(setup)).not.toContain("draft-one")
@@ -679,7 +762,7 @@ describe("ask panel body (spec §2-§5, §8)", () => {
 
 			// Back on Q1 the draft is still its own.
 			controller.switchFocus(-1)
-			await settle(setup)
+			await waitForFrameText(setup, "first question draft restored", (text) => text.includes("draft-one"))
 			expect(frame(setup)).toContain("draft-one")
 			handle.close()
 		} finally {
@@ -698,10 +781,12 @@ describe("ask panel body (spec §2-§5, §8)", () => {
 				{ id: "q2", prompt: "which extras?", options: [{ label: "Cache" }] },
 			])
 			const handle = openAsk(api, controller)
-			await settle(setup)
+			await waitForFrameText(setup, "first question painted", (text) => text.includes("which engine?"))
 			controller.toggle("SQLite (Recommended)")
 			expect(controller.enterReview()).toBe(true)
-			await settle(setup)
+			await waitForFrameText(setup, "review page painted", (text) =>
+				text.includes("→ SQLite") && text.includes("Review answers"),
+			)
 			const painted = frame(setup)
 			expect(painted).toContain("→ SQLite")
 			expect(painted).not.toContain("(Recommended)")
@@ -735,26 +820,34 @@ describe("ask panel body (spec §2-§5, §8)", () => {
 					},
 				])
 				const handle = openAsk(api, controller)
-				await settle(setup)
+				await waitForFrameText(setup, "bilingual first question painted", (text) =>
+					text.includes(lang === "en" ? "ASK" : "提问") && text.includes("1/2"),
+				)
 				const q1Frame = frame(setup)
 				expect(q1Frame).toContain(lang === "en" ? "ASK" : "提问")
 				expect(q1Frame).toContain("1/2")
 
 				controller.focusInput()
-				await settle(setup)
+				await waitForFrameText(setup, "bilingual input phase painted", (text) => text.includes("› ✎"))
 				const inputFrame = frame(setup)
 				expect(inputFrame).toContain("› ✎")
 
 				controller.focusOptions()
 				controller.toggle(lang === "en" ? "PostgreSQL (Recommended)" : "PostgreSQL（推荐）")
-				await settle(setup)
+				await waitForFrameText(setup, "bilingual second question painted", (text) =>
+					text.includes(lang === "en" ? "[Multi-select]" : "[多选]") &&
+					text.includes(lang === "en" ? "⏎ Review answers" : "⏎ 确认回答"),
+				)
 				const q2Frame = frame(setup)
 				expect(q2Frame).toContain(lang === "en" ? "[Multi-select]" : "[多选]")
 				expect(q2Frame).toContain(lang === "en" ? "⏎ Review answers" : "⏎ 确认回答")
 
 				controller.toggle("Auth")
 				controller.confirmQuestion()
-				await settle(setup)
+				await waitForFrameText(setup, "bilingual review painted", (text) =>
+					text.includes(lang === "en" ? "Review answers" : "确认回答") &&
+					text.includes(lang === "en" ? "› ⏎ Submit answers" : "› ⏎ 确认并发送"),
+				)
 				const reviewFrame = frame(setup)
 				expect(reviewFrame).toContain(lang === "en" ? "Review answers" : "确认回答")
 				expect(reviewFrame).toContain(lang === "en" ? "› ⏎ Submit answers" : "› ⏎ 确认并发送")
@@ -772,10 +865,12 @@ describe("ask panel body (spec §2-§5, §8)", () => {
 			const controller = new TurnOverlayController()
 			controller.answer([{ id: "q1", prompt: "pick one", options: [{ label: "a" }] }])
 			const handle = openAsk(api, controller)
-			await settle(setup)
+			await waitForFrameText(setup, "dock took the composer seat", (text) =>
+				text.includes("pick one") && !text.includes("composer seat"),
+			)
 			expect(frame(setup)).not.toContain("composer seat")
 			handle.close()
-			await settle(setup)
+			await waitForFrameText(setup, "composer seat restored", (text) => text.includes("composer seat"))
 			expect(frame(setup)).toContain("composer seat")
 		} finally {
 			await setup.dispose()
