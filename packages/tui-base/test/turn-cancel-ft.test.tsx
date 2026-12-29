@@ -25,6 +25,7 @@ import { ClipboardProvider, type ClipboardService } from "../src/context/clipboa
 import { ToastProvider } from "../src/ui/toast"
 import { DialogProvider, useDialog } from "../src/ui/dialog"
 import { TurnCancelKeys } from "../src/routes/session/turn-cancel"
+import { waitForCondition, waitForFrameText } from "./support/wait"
 
 beforeAll(() => {
 	const { languages } = loadLocales({ bundledDir: bundledLocalesDir() })
@@ -58,46 +59,6 @@ function expectAnswerButtons(frameText: string, yes: string, no: string): void {
 const clipboard: ClipboardService = { read: async () => undefined, write: async () => {} }
 
 type Setup = Awaited<ReturnType<typeof testRender>>
-
-const WAIT_TIMEOUT_MS = 4000
-const POLL_MS = 10
-
-/**
- * Poll a condition against a wall-clock deadline instead of a fixed sleep.
- * Each pass renders a frame and checks the predicate, then yields through a
- * short poll tick so the renderer can parse mock stdin (parsed a tick after
- * the emit); a ready condition returns on the first pass, and a timeout
- * throws with the condition it waited for plus the last frame — never a
- * silent continue.
- */
-async function waitFor(
-	setup: Setup,
-	described: string,
-	predicate: () => boolean,
-	options: { timeoutMs?: number } = {},
-): Promise<void> {
-	const timeoutMs = options.timeoutMs ?? WAIT_TIMEOUT_MS
-	const deadline = Date.now() + timeoutMs
-	for (;;) {
-		await setup.renderOnce()
-		if (predicate()) return
-		if (Date.now() > deadline) {
-			throw new Error(
-				`waitFor: timed out after ${timeoutMs}ms waiting for ${described}\nlast frame:\n${setup.captureCharFrame()}`,
-			)
-		}
-		await new Promise((resolveTick) => setTimeout(resolveTick, POLL_MS))
-	}
-}
-
-function waitForFrame(
-	setup: Setup,
-	described: string,
-	predicate: (frameText: string) => boolean,
-	options: { timeoutMs?: number } = {},
-): Promise<void> {
-	return waitFor(setup, described, () => predicate(setup.captureCharFrame()), options)
-}
 
 type ActiveKey = { key: string; title?: string; description?: string }
 
@@ -138,7 +99,7 @@ async function waitForInputReady(
 	probe: ActiveProbe,
 	expectedKeys: readonly string[],
 ): Promise<void> {
-	await waitFor(setup, `keymap bindings [${[...expectedKeys, PROBE_KEY].join(", ")}] to be active`, () => {
+	await waitForCondition(setup, `keymap bindings [${[...expectedKeys, PROBE_KEY].join(", ")}] to be active`, () => {
 		const active = probe.active
 		if (active === undefined) return false
 		const keys = active().map((key) => key.key)
@@ -153,7 +114,7 @@ async function sendKey(setup: Setup, probe: ActiveProbe, key: PressKey): Promise
 	if (key === "escape") setup.mockInput.pressEscape()
 	else if (key === "enter") setup.mockInput.pressEnter()
 	else setup.mockInput.pressCtrlC()
-	await waitFor(setup, `${key} keypress to reach the keymap`, () => probe.keypresses > before)
+	await waitForCondition(setup, `${key} keypress to reach the keymap`, () => probe.keypresses > before)
 	await setup.renderOnce()
 }
 
@@ -249,13 +210,13 @@ describe("turn-cancel U6 stop-confirm (real renderer, Keymap layer)", () => {
 			expect(frame()).not.toContain(ESC_HINT)
 
 			await press("escape")
-			await waitForFrame(setup, `esc arm hint "${ESC_HINT}"`, (text) => text.includes(ESC_HINT))
+			await waitForFrameText(setup, `esc arm hint "${ESC_HINT}"`, (text) => text.includes(ESC_HINT))
 			expect(frame()).toContain(ESC_HINT)
 			expect(calls).toEqual([])
 
 			await press("escape")
-			await waitFor(setup, "confirmStop call", () => calls.length > 0)
-			await waitForFrame(setup, `esc arm hint "${ESC_HINT}" to clear`, (text) => !text.includes(ESC_HINT))
+			await waitForCondition(setup, "confirmStop call", () => calls.length > 0)
+			await waitForFrameText(setup, `esc arm hint "${ESC_HINT}" to clear`, (text) => !text.includes(ESC_HINT))
 			expect(calls).toEqual(["confirmStop"])
 			// The arm consumed itself: the hint row is gone (the dialog owns esc now).
 			expect(frame()).not.toContain(ESC_HINT)
@@ -269,14 +230,14 @@ describe("turn-cancel U6 stop-confirm (real renderer, Keymap layer)", () => {
 		const { setup, frame, press } = await mount({ busy: () => true, calls })
 		try {
 			await press("escape")
-			await waitForFrame(setup, `esc arm hint "${ESC_HINT}"`, (text) => text.includes(ESC_HINT))
+			await waitForFrameText(setup, `esc arm hint "${ESC_HINT}"`, (text) => text.includes(ESC_HINT))
 			// Outlive the 500ms arm window before the second press: wait for the
 			// expiry timer to disarm (the hint row disappears).
-			await waitForFrame(setup, `esc arm hint "${ESC_HINT}" to expire`, (text) => !text.includes(ESC_HINT))
+			await waitForFrameText(setup, `esc arm hint "${ESC_HINT}" to expire`, (text) => !text.includes(ESC_HINT))
 			expect(frame()).not.toContain(ESC_HINT)
 
 			await press("escape")
-			await waitForFrame(setup, `esc re-arm hint "${ESC_HINT}"`, (text) => text.includes(ESC_HINT))
+			await waitForFrameText(setup, `esc re-arm hint "${ESC_HINT}"`, (text) => text.includes(ESC_HINT))
 			expect(calls).toEqual([]) // re-armed, never confirmed
 			expect(frame()).toContain(ESC_HINT)
 		} finally {
@@ -315,9 +276,9 @@ describe("turn-cancel U6 stop-confirm (real renderer, Keymap layer)", () => {
 		const { setup, frame, press } = await mount({ busy: () => true, calls })
 		try {
 			await press("escape")
-			await waitForFrame(setup, `esc arm hint "${ESC_HINT}"`, (text) => text.includes(ESC_HINT))
+			await waitForFrameText(setup, `esc arm hint "${ESC_HINT}"`, (text) => text.includes(ESC_HINT))
 			await press("ctrl+c")
-			await waitFor(setup, "interrupt call and esc hint cleared", () => {
+			await waitForCondition(setup, "interrupt call and esc hint cleared", () => {
 				return calls.length > 0 && !frame().includes(ESC_HINT)
 			})
 			// ctrl+c interrupted the busy turn and cleared the esc arm — no quit hint.
@@ -337,7 +298,7 @@ describe("turn-cancel ctrl+c quit dialog (real renderer, DialogConfirm stack)", 
 		try {
 			expect(frame()).not.toContain(QUIT_TITLE)
 			await press("ctrl+c")
-			await waitForFrame(setup, `quit dialog title "${QUIT_TITLE}"`, (text) => text.includes(QUIT_TITLE))
+			await waitForFrameText(setup, `quit dialog title "${QUIT_TITLE}"`, (text) => text.includes(QUIT_TITLE))
 			expect(frame()).toContain(QUIT_TITLE)
 			expect(calls).toEqual([])
 			expect(frame()).not.toContain(QUIT_HINT)
@@ -351,7 +312,7 @@ describe("turn-cancel ctrl+c quit dialog (real renderer, DialogConfirm stack)", 
 		const { setup, frame, press } = await mountQuit({ busy: () => false, calls })
 		try {
 			await press("ctrl+c")
-			await waitForFrame(setup, `quit dialog title "${QUIT_TITLE}"`, (text) => text.includes(QUIT_TITLE))
+			await waitForFrameText(setup, `quit dialog title "${QUIT_TITLE}"`, (text) => text.includes(QUIT_TITLE))
 			expect(frame()).toContain(QUIT_TITLE)
 			// The ambiguous Cancel button is gone; the title still says Quit.
 			expect(frame()).not.toContain("Cancel")
@@ -369,7 +330,7 @@ describe("turn-cancel ctrl+c quit dialog (real renderer, DialogConfirm stack)", 
 			const { setup, frame, press } = await mountQuit({ busy: () => false, calls })
 			try {
 				await press("ctrl+c")
-				await waitForFrame(setup, `quit dialog title "退出 dsh-opentui？"`, (text) => text.includes("退出 dsh-opentui？"))
+				await waitForFrameText(setup, `quit dialog title "退出 dsh-opentui？"`, (text) => text.includes("退出 dsh-opentui？"))
 				expect(frame()).toContain("退出 dsh-opentui？")
 				expectAnswerButtons(frame(), "是", "否")
 				expect(calls).toEqual([])
@@ -386,11 +347,11 @@ describe("turn-cancel ctrl+c quit dialog (real renderer, DialogConfirm stack)", 
 		const { setup, frame, press } = await mountQuit({ busy: () => false, calls })
 		try {
 			await press("ctrl+c")
-			await waitForFrame(setup, `quit dialog title "${QUIT_TITLE}"`, (text) => text.includes(QUIT_TITLE))
+			await waitForFrameText(setup, `quit dialog title "${QUIT_TITLE}"`, (text) => text.includes(QUIT_TITLE))
 			expect(frame()).toContain(QUIT_TITLE)
 			await press("enter")
-			await waitFor(setup, "quit call", () => calls.length > 0)
-			await waitForFrame(setup, `quit dialog title "${QUIT_TITLE}" to close`, (text) => !text.includes(QUIT_TITLE))
+			await waitForCondition(setup, "quit call", () => calls.length > 0)
+			await waitForFrameText(setup, `quit dialog title "${QUIT_TITLE}" to close`, (text) => !text.includes(QUIT_TITLE))
 			expect(calls).toEqual(["quit"])
 			expect(frame()).not.toContain(QUIT_TITLE)
 		} finally {
@@ -403,12 +364,12 @@ describe("turn-cancel ctrl+c quit dialog (real renderer, DialogConfirm stack)", 
 		const { setup, frame, press } = await mountQuit({ busy: () => true, calls })
 		try {
 			await press("ctrl+c")
-			await waitFor(setup, "interrupt call", () => calls.length > 0)
+			await waitForCondition(setup, "interrupt call", () => calls.length > 0)
 			expect(calls).toEqual(["interrupt"])
 			expect(frame()).not.toContain(QUIT_TITLE)
 
 			await press("ctrl+c")
-			await waitForFrame(setup, `quit dialog title "${QUIT_TITLE}"`, (text) => text.includes(QUIT_TITLE))
+			await waitForFrameText(setup, `quit dialog title "${QUIT_TITLE}"`, (text) => text.includes(QUIT_TITLE))
 			expect(frame()).toContain(QUIT_TITLE)
 			expect(calls).toEqual(["interrupt"]) // still no quit until confirmed
 		} finally {
@@ -421,11 +382,11 @@ describe("turn-cancel ctrl+c quit dialog (real renderer, DialogConfirm stack)", 
 		const { setup, frame, press } = await mountQuit({ busy: () => false, calls })
 		try {
 			await press("ctrl+c")
-			await waitForFrame(setup, `quit dialog title "${QUIT_TITLE}"`, (text) => text.includes(QUIT_TITLE))
+			await waitForFrameText(setup, `quit dialog title "${QUIT_TITLE}"`, (text) => text.includes(QUIT_TITLE))
 			expect(frame()).toContain(QUIT_TITLE)
 
 			await press("escape")
-			await waitForFrame(setup, `quit dialog title "${QUIT_TITLE}" to close`, (text) => !text.includes(QUIT_TITLE))
+			await waitForFrameText(setup, `quit dialog title "${QUIT_TITLE}" to close`, (text) => !text.includes(QUIT_TITLE))
 			expect(frame()).not.toContain(QUIT_TITLE)
 			expect(calls).toEqual([]) // no quit, no interrupt
 		} finally {
