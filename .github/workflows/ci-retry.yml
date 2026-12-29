@@ -66,7 +66,12 @@ jobs:
           CI_RUN_ID: ${{ github.event.workflow_run.id || inputs.ci_run_id }}
           CI_REPO: ${{ github.event.workflow_run.repository.full_name || github.repository }}
           CI_RETRY_MAX_ATTEMPTS: ${{ vars.CI_RETRY_MAX_ATTEMPTS || 3 }}
-          CI_APPLY: ${{ github.event_name == 'workflow_dispatch' && inputs.apply == true || 'false' }}
+          # Apply on the automatic workflow_run path, dry-run by default on dispatch.
+          # GitHub expression semantics: (A || B) && 'true' || 'false'
+          #   workflow_run          -> A true           -> true  && 'true' -> 'true'  (auto re-run)
+          #   dispatch apply=true   -> A false, B true  -> true  && 'true' -> 'true'
+          #   dispatch apply=false  -> A false, B false -> false && 'true' -> false || 'false' -> 'false'
+          CI_APPLY: ${{ (github.event_name != 'workflow_dispatch' || inputs.apply == true) && 'true' || 'false' }}
         run: |
           set -euo pipefail
           node scripts/ci-runner-retry.mjs
